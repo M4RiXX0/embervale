@@ -150,9 +150,26 @@ odpowiedniej umiejętności (maks. 10). Każda ranga Rzemiosła zwiększa tempo 
 pasującym narzędziem o 2,5%, Uprawy przyspiesza wzrost o 3%, a Walki atak o 1%.
 Nagrody XP za zbiory i wytwarzanie maleją wraz z odpowiednią rangą.
 
-Format zapisu v13 używa nadal generatora i katalogu `saves-v12`. Przy pierwszym
-zapisie po migracji gra tworzy kopię starego pliku. Starszy program nie odczyta v13.
+Format zapisu v14 używa nadal generatora i katalogu `saves-v12`. Przy pierwszym
+zapisie po migracji gra tworzy kopię starego pliku. Starszy program nie odczyta v14.
 Podgląd bez użycia własnego świata: `cargo run --locked -- --smoke-test --training-view`.
+
+## Magia w przetrwaniu — E → Magia
+
+Kliknij zaklęcie, zamknij plecak i naciśnij **R** (lub przypisany wcześniej klawisz
+leczenia). Prawy górny róg pokazuje przygotowany czar, koszt i czas aktywnych efektów.
+Po udanym rzuceniu odczekaj 0,6 s. Nieudana próba nie zużywa many.
+
+| Zaklęcie | Poziom | Koszt | Działanie |
+|---|---:|---:|---|
+| Iskra | 1 | 3 MP | Pocisk leci do 15 bloków, zadaje 6 obrażeń + 1 za każde 2 punkty Intelektu. Zatrzymuje się na stałych blokach. |
+| Świetlik | 1 | 2 MP | Rozjaśnia powierzchnie terenu do 8 bloków od gracza przez 45 s. Nie rzuca cieni. |
+| Osłona | 2 | 4 MP | Blokuje jeden atak widma w ciągu 12 s. Nie chroni przed upadkiem. |
+| Leczenie | 3 | 5 MP | Przywraca do 5 HP plus premie Intelektu i Uzdrowiciela. |
+
+Nowa postać zaczyna z Iskrą. Po migracji postacie od poziomu 3 zachowują Leczenie
+pod dotychczasowym skrótem. Świat zapamiętuje wybór czaru, nie trwające efekty.
+Podgląd: `cargo run --locked -- --smoke-test --spellbook-view`.
 
 ## Życie, mana i doświadczenie
 
@@ -172,8 +189,7 @@ przelicza zasoby proporcjonalnie (HP w dół, minimum 1 dla żywej postaci).
 
 
 W przetrwaniu w lewym górnym rogu są paski życia (HP) i many (MP).
-Na poziomie 3 (200 XP) automatycznie uczysz się leczenia. **R** przywraca bazowo do 5 HP
-za 5 MP. Mana odnawia się bazowo w tempie 1 MP co 3 sekundy aktywnej gry.
+Mana odnawia się bazowo w tempie 1 MP co 3 sekundy aktywnej gry.
 Skrót można zmienić w sterowaniu. **F3** pokazuje podpowiedzi i diagnostykę.
 
 Niebieski pierścień wokół numeru poziomu wypełnia się przeciwnie do ruchu wskazówek zegara co 100 XP. Zbieranie surowców,
@@ -203,7 +219,7 @@ i ogranicz zasięg widoku.
 
 ## Ekwipunek
 
-**E** otwiera plecak (27 pól) i pasek (9 pól). Po lewej są zakładki **Postać**, **Rozwój** (przetrwanie)
+**E** otwiera plecak (27 pól) i pasek (9 pól). Po lewej są zakładki **Postać**, **Rozwój** i **Magia** (przetrwanie)
 i **Warsztat**. Strzałki zmieniają strony: materiały, części, narzędzia proste,
 narzędzia kamienne, ubrania, drewno i żelazo. W trybie kreatywnym dostępne są
 trzy ostatnie strony bez kosztów. E lub Esc zamyka okno.

@@ -18,6 +18,7 @@ pub struct View {
     keys: Controls,
     capture: Option<CommandKey>,
     workshop: Option<usize>,
+    magic: (bool, crate::magic::Spell),
     training: (bool, crate::game::Training, u32),
     picked: Option<inventory::Pick>,
     chest: Option<crate::pack::Chest>,
@@ -83,6 +84,7 @@ pub fn render(
         keys: m.keys,
         capture: m.capture,
         workshop: m.workshop,
+        magic: (m.spellbook, s.stats.spell),
         training: (m.training, s.stats.training, s.stats.xp),
         picked: m.picked,
         chest: m

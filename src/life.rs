@@ -78,6 +78,17 @@ impl Stats {
     }
 }
 impl Session {
+    pub(crate) fn hit_spirit(&mut self, damage: u8) {
+        if self.encounter.hp == 0 {
+            return;
+        }
+        if self.encounter.hurt(damage) {
+            let xp = self.stats.practice(crate::game::Discipline::Combat, 30);
+            self.reward(xp, "reward.spirit");
+        } else if self.encounter.target.is_some() {
+            self.encounter.target = Some(self.encounter.hp);
+        }
+    }
     pub fn reward(&mut self, amount: u32, what: &'static str) {
         let level = self.stats.gain(amount).then(|| self.stats.level());
         self.notify(crate::i18n::Message::Reward {
@@ -95,6 +106,7 @@ pub struct Encounter {
     spawn: f32,
     attack: f32,
     pub strike: Option<Strike>,
+    pub magic: crate::magic::Magic,
 }
 /// Fixed timing per swing: the render pose and hit window share the same phase.
 #[derive(Clone, Copy)]
@@ -165,6 +177,7 @@ pub fn tick(
         return;
     }
     let dt = time.delta_secs();
+    s.tick_magic(&world, dt);
     let growth = s.stats.growth_rate();
     for c in &mut s.stats.crops {
         c.age = (c.age + dt * growth).min(GROW);
@@ -214,6 +227,11 @@ pub fn tick(
         }
     } else if e.attack <= 0. && clear(&world, eye, d) {
         e.attack = 2.5;
+        if e.magic.ward > 0. {
+            e.magic.ward = 0.;
+            s.notify("magic.blocked");
+            return;
+        }
         s.stats.take_damage(2);
         s.notify("reward.attack");
     }
@@ -244,7 +262,11 @@ pub fn interact(
     if d.length_squared() < 1.0 {
         let away = d.try_normalize().unwrap_or(*camera.forward());
         if !clear(world, eye, away) || !world.editable((eye + away).floor().as_ivec3()) {
-            *e = Encounter::fresh();
+            // Losing the target against a wall is not a player respawn.
+            *e = Encounter {
+                magic: std::mem::take(&mut e.magic),
+                ..Encounter::fresh()
+            };
             return false;
         }
         e.pos = eye + away;
@@ -276,12 +298,7 @@ pub fn interact(
             s.stats.wear(i);
         }
 
-        if e.hurt(damage) {
-            let xp = s.stats.practice(crate::game::Discipline::Combat, 30);
-            s.reward(xp, "reward.spirit");
-        } else {
-            e.target = Some(e.hp);
-        }
+        s.hit_spirit(damage);
     }
     true
 }

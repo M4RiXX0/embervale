@@ -135,7 +135,7 @@ pub fn animate(
         || (menu.page == Page::Inventory
             && menu.chest.is_none()
             && menu.workshop.is_none()
-            && (!menu.training || session.stats.creative));
+            && ((!menu.training && !menu.spellbook) || session.stats.creative));
     let (cam, lens) = &mut *studio;
     if matches!(**lens, Projection::Perspective(_)) != hand {
         **lens = projection(hand);
@@ -259,6 +259,11 @@ pub fn animate(
     tf.rotation = Quat::from_rotation_z(roll + 0.16 * swing)
         * Quat::from_rotation_x(pitch - 0.31 * swing)
         * Quat::from_rotation_y(yaw);
+    if !session.stats.creative && session.encounter.magic.cooldown > 0. {
+        let pulse = (session.encounter.magic.cooldown / 0.6 * std::f32::consts::PI).sin();
+        tf.translation += Vec3::new(-1.6, 2.4, -2.) * pulse;
+        tf.rotation = Quat::from_rotation_z(0.34 * pulse) * tf.rotation;
+    }
     if let Some(action) = strike {
         let t = action.phase;
         let contact = crate::life::Strike::CONTACT;

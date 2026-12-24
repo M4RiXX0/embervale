@@ -31,7 +31,7 @@ pub fn edit_blocks(
     }
     if !s.stats.creative {
         if controls.tap(&keys, Key::Heal)
-            && let Err(msg) = s.stats.heal()
+            && let Err(msg) = s.cast(camera.0)
         {
             s.notify(msg);
         }

@@ -15,13 +15,18 @@ impl Style<'_> {
             .workshop
             .map(|i| if stats.creative { i.max(4) } else { i });
         let training = m.training && !stats.creative;
-        let width = if stats.creative { 185. } else { 120. };
-        p.spawn(row()).with_children(|q| {
+        let book = m.spellbook && !stats.creative;
+        let width = if stats.creative { 185. } else { 90. };
+        p.spawn(Node {
+            column_gap: px(7),
+            ..row()
+        })
+        .with_children(|q| {
             self.button(
                 q,
                 self.locale.text("inventory.armor"),
                 Action::Workshop(None),
-                page.is_none() && !training,
+                page.is_none() && !training && !book,
                 width,
             );
             if !stats.creative {
@@ -30,6 +35,13 @@ impl Style<'_> {
                     self.locale.text("rpg.title"),
                     Action::Training,
                     training,
+                    width,
+                );
+                self.button(
+                    q,
+                    self.locale.text("magic.tab"),
+                    Action::Spellbook,
+                    book,
                     width,
                 );
             }
@@ -43,13 +55,59 @@ impl Style<'_> {
                 );
             }
         });
-        if training {
+        if book {
+            self.spellbook(p, stats);
+        } else if training {
             self.training_panel(p, stats);
         } else if let Some(page) = page {
             self.workshop(p, stats, page, icons);
         } else {
             self.armor(p, stats, m, icons);
         }
+    }
+    fn spellbook(&self, p: &mut ChildSpawnerCommands, s: &Stats) {
+        self.text(
+            p,
+            format!(
+                "{}   ·   {} / {} MP",
+                self.locale.text("magic.title"),
+                s.mana.0 as u32,
+                s.pools().mp
+            ),
+            21.,
+            GOLD,
+        );
+        for spell in crate::magic::Spell::ALL {
+            let known = s.level() >= spell.level();
+            let active = s.spell == spell;
+            self.list_entry(p, Action::Prepare(spell), active, |r| {
+                let tint = if known {
+                    spell.color()
+                } else {
+                    Color::srgb_u8(149, 162, 183)
+                };
+                r.spawn(Node {
+                    align_items: AlignItems::Start,
+                    ..column(2.)
+                })
+                .with_children(|col| {
+                    self.text(col, self.locale.text(spell.key()), 18., tint);
+                    self.text(
+                        col,
+                        self.locale.text(&format!("{}_hint", spell.key())),
+                        14.,
+                        CREAM,
+                    );
+                });
+                let cost = if known {
+                    format!("{} MP", spell.cost())
+                } else {
+                    format!("{} {}", self.locale.text("hud.level"), spell.level())
+                };
+                self.text(r, cost, 16., tint);
+            });
+        }
+        self.text(p, self.locale.text("magic.choose"), 15., GOLD);
     }
     fn list_entry(
         &self,
@@ -128,11 +186,11 @@ impl Style<'_> {
                     "MP  {}/{}    ·    {}",
                     s.mana.0 as u32,
                     pools.mp,
-                    self.locale.text(if s.level() < 3 {
-                        "error.heal_locked"
-                    } else {
-                        "skill.heal"
-                    })
+                    format_args!(
+                        "{}  ·  {} MP",
+                        self.locale.text(s.spell.key()),
+                        s.spell.cost()
+                    )
                 ),
                 15.,
                 Color::srgb_u8(138, 208, 255),

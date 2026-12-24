@@ -35,6 +35,8 @@ pub struct Stats {
     pub pack: Pack,
     #[serde(default)]
     pub training: Training,
+    #[serde(default)]
+    pub spell: crate::magic::Spell,
     #[serde(skip)]
     pub sprinting: bool,
     #[serde(default)]

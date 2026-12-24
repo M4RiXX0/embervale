@@ -59,6 +59,7 @@ pub struct Menu {
     keys: Controls,
     capture: Option<CommandKey>,
     pub(super) training: bool,
+    pub(super) spellbook: bool,
     pub(super) workshop: Option<usize>,
     picked: Option<inventory::Pick>,
     drag: Option<((Block, bool), Vec2)>,
@@ -110,6 +111,8 @@ pub(super) enum Action {
     Tailor(crate::game::Layer, usize),
     Workshop(Option<usize>),
     Training,
+    Spellbook,
+    Prepare(crate::magic::Spell),
     Invest(usize),
     Talent(u8),
     Vsync(bool),
@@ -256,7 +259,7 @@ impl Style<'_> {
                 if let Some(icon) = icon {
                     self.image(p, icon, 20., 20.);
                 }
-                self.text(p, label, 19., CREAM);
+                self.text(p, label, if w == 90. { 16. } else { 19. }, CREAM);
             });
     }
 }

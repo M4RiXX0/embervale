@@ -574,6 +574,8 @@ fn v12_training_upgrade_preserves_xp_and_rejects_overspending() {
     fs::write(&path, old).unwrap();
     let (mut data, _) = Save::read(&path).unwrap();
     assert_eq!(data.stats.available(), 4);
+    assert_eq!(data.stats.spell, crate::magic::Spell::Heal);
+    data.stats.spell = crate::magic::Spell::Ward;
     data.version = SAVE_VERSION;
     data.stats.invest(2);
     data.stats.invest(4);
@@ -583,6 +585,7 @@ fn v12_training_upgrade_preserves_xp_and_rejects_overspending() {
     data.write(&path).unwrap();
     let (restored, _) = Save::read(&path).unwrap();
     assert_eq!(restored.stats.training, data.stats.training);
+    assert_eq!(restored.stats.spell, crate::magic::Spell::Ward);
     assert_eq!(
         (restored.stats.hp, restored.stats.mana.0, restored.stats.xp),
         (22, 11., 235)

@@ -11,6 +11,7 @@ mod library;
 mod life;
 mod lighting;
 mod loot;
+mod magic;
 mod menu;
 mod nameplates;
 mod pack;
@@ -43,7 +44,10 @@ struct TerrainMaterial(Handle<StandardMaterial>, Handle<ChunkMaterial>);
 type ChunkMaterial = bevy::pbr::ExtendedMaterial<StandardMaterial, TerrainLighting>;
 
 #[derive(Asset, bevy::render::render_resource::AsBindGroup, Reflect, Debug, Clone)]
-struct TerrainLighting {}
+struct TerrainLighting {
+    #[uniform(100)]
+    lantern: f32,
+}
 
 impl bevy::pbr::MaterialExtension for TerrainLighting {
     fn fragment_shader() -> bevy::shader::ShaderRef {
@@ -58,7 +62,12 @@ impl bevy::pbr::MaterialExtension for TerrainLighting {
 fn main() {
     let smoke = std::env::args().any(|a| a == "--smoke-test");
     let preview = smoke && std::env::args().any(|a| a == "--training-view");
+    let book = smoke && std::env::args().any(|a| a == "--spellbook-view");
     let mut ui = menu::Menu::start();
+    if book {
+        ui.page = menu::Page::Inventory;
+        ui.spellbook = true;
+    }
     if preview {
         ui.page = menu::Page::Inventory;
         ui.training = true;
@@ -83,8 +92,8 @@ fn main() {
             menu: !smoke,
             slot: usize::from(!smoke),
             stats: game::Stats {
-                creative: !preview,
-                xp: if preview { 490 } else { 0 },
+                creative: !(preview || book),
+                xp: if preview || book { 490 } else { 0 },
                 hp: 20,
                 ..default()
             },
@@ -135,6 +144,7 @@ fn main() {
                 hud::setup,
                 impact::setup,
                 life::setup,
+                magic::setup,
             ),
         )
         .add_systems(
@@ -152,7 +162,7 @@ fn main() {
                     .chain()
                     .run_if(game::playing),
                 game::manage,
-                (loot::display, life::display),
+                (loot::display, life::display, magic::display, magic::hud),
                 graphics::display,
                 graphics::apply,
                 rebuild_chunks,
@@ -186,6 +196,9 @@ fn setup(
 ) {
     if session.slot == 0 {
         session.stats.migrate();
+        if std::env::args().any(|arg| arg == "--lantern-view") {
+            session.encounter.magic.light = 45.;
+        }
     }
     commands.insert_resource(loot::models(&mut meshes));
     let atlas = textures::atlas();
@@ -211,7 +224,7 @@ fn setup(
         materials.add(base.clone()),
         terrain.add(ChunkMaterial {
             base,
-            extension: TerrainLighting {},
+            extension: TerrainLighting { lantern: 0. },
         }),
     ));
     if session.menu {

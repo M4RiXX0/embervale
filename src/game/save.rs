@@ -10,7 +10,7 @@ use std::{
     path::Path,
 };
 const MAX_BYTES: usize = 64 * 1024 * 1024;
-pub(super) const SAVE_VERSION: u8 = 13;
+pub(super) const SAVE_VERSION: u8 = 14;
 #[derive(Serialize, Deserialize)]
 pub(super) struct Save {
     pub(super) version: u8,
@@ -61,6 +61,9 @@ impl Save {
     pub(super) fn read(path: &Path) -> io::Result<(Self, World)> {
         let mut save: Self = ron::de::from_bytes(&crate::paths::read_limited(path, MAX_BYTES)?)
             .map_err(io::Error::other)?;
+        if save.version < 14 && save.stats.level() >= 3 {
+            save.stats.spell = crate::magic::Spell::Heal;
+        }
         let pools = save.stats.pools();
         let (max_hp, max_mp) = if save.version < 8 {
             (20, 100)
@@ -72,6 +75,7 @@ impl Save {
         if !matches!(save.version, 1..=SAVE_VERSION)
             || (save.version != 1 && !save.blocks.is_empty())
             || (save.version == 1 && (!save.edits.is_empty() || save.blocks.len() > 64 * 64 * 48))
+            || save.stats.spell.level() > save.stats.level()
             || !save.stats.valid_training()
             || (save.version < 13 && save.stats.training != Training::default())
             || !save.stats.pack.valid()

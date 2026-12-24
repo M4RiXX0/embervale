@@ -5,6 +5,8 @@
     pbr_bindings::{base_color_texture, base_color_sampler},
 }
 
+@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> lantern: f32;
+
 @fragment
 fn fragment(v: VertexOutput) -> @location(0) vec4<f32> {
     let texel = textureSample(base_color_texture, base_color_sampler, v.uv) * v.color;
@@ -33,6 +35,11 @@ fn fragment(v: VertexOutput) -> @location(0) vec4<f32> {
     let forward = max(0.0, -dot(eye,l)/max(distance,0.001));
     let green = smoothstep(0.035,0.16,texel.g-max(texel.r,texel.b));
     light += green * vec3(0.078,0.045,0.012) * (0.42 + forward*forward);
+    if lantern > 0.0 && distance < 8.0 {
+        let facing = max(dot(n,eye) / max(distance,0.001),0.0);
+        let falloff = 1.0 - smoothstep(0.0,8.0,distance);
+        light += vec3(0.46,0.29,0.10) * falloff * (0.32 + 0.68 * facing);
+    }
     let lit = texel.rgb * light * (*sun).color.rgb * scene::view.exposure;
     let haze = smoothstep(5.0,scene::fog.be.y,distance);
     let air = mix(vec3(0.33,0.52,0.76),vec3(1.12,0.75,0.42),forward*forward*forward);
