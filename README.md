@@ -6,6 +6,9 @@ i wgpu, bez przeglądarki. Renderer dopuszcza natywne backendy `Backends::PRIMAR
 ilustracji z `assets/menu` i fontu Lato Bold (`assets/menu/Lato-license.txt`).
 Podgląd postaci używa osobnej kamery 3D. Teren pojawia się dopiero po wyborze świata.
 
+Ten plik opisuje obecny stan prototypu. Docelową wizję gry (technika, magia,
+drużyny, dungeony) opisuje [DESIGN.md](DESIGN.md).
+
 ## Język / Language
 
 Wybierz **Polski** lub **English** na dole menu głównego albo w pauzie (Esc).
