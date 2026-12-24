@@ -1,0 +1,359 @@
+use crate::{
+    TerrainMaterial,
+    controls::{CommandKey, Controls},
+    game::{Session, Stats},
+    pack::Stack,
+    player::Player,
+    world::{Block, MAX_Y, MIN_Y, Settings, World},
+};
+use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
+
+pub const MAX_DROPS: usize = 256;
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct DropItem {
+    item: Stack,
+    pos: [f32; 3],
+    velocity: [f32; 3],
+    delay: f32,
+    #[serde(skip)]
+    resting: bool,
+}
+impl DropItem {
+    pub fn valid(&self, s: Settings) -> bool {
+        let p = Vec3::from_array(self.pos);
+        let r = s.radius as f32;
+        self.item.valid()
+            && (-r..r).contains(&p.x)
+            && (-r..r).contains(&p.z)
+            && (MIN_Y as f32 - 1. ..=MAX_Y as f32 + 8.).contains(&p.y)
+            && self.velocity.iter().all(|v| v.abs() <= 32.)
+            && (0. ..=2.).contains(&self.delay)
+    }
+    fn advance(&mut self, w: &World, dt: f32) {
+        self.delay = (self.delay - dt).max(0.);
+        if self.resting && w.dirty.is_empty() {
+            return;
+        }
+        self.resting = false;
+        let mut p = Vec3::from_array(self.pos);
+        let mut v = Vec3::from_array(self.velocity);
+        let n = (dt * 120.).ceil().max(1.) as usize;
+        let step = dt / n as f32;
+        for _ in 0..n {
+            v.y = (v.y - 20. * step).max(-24.);
+            for axis in [0, 2, 1] {
+                if v[axis] == 0. {
+                    continue;
+                }
+                let mut next = p;
+                next[axis] += v[axis] * step;
+                w.settings.cross(&mut next);
+                let probe = if axis == 1 && v.y < 0. {
+                    next - Vec3::Y * 0.15
+                } else {
+                    next
+                };
+                let cell = probe.floor().as_ivec3();
+                if w.settings.canonical(cell).is_none() || w.solid(cell) || probe.y < MIN_Y as f32 {
+                    if axis == 1 && v.y < 0. {
+                        self.resting = true;
+                        p.y = cell.y as f32 + 1.15;
+                        v = Vec3::ZERO;
+                    } else {
+                        v[axis] = 0.;
+                    }
+                } else {
+                    p = next;
+                }
+            }
+            if v == Vec3::ZERO {
+                break;
+            }
+        }
+        self.pos = p.to_array();
+        self.velocity = v.to_array();
+    }
+}
+pub fn spill(stats: &mut Stats, w: &World, mut p: Vec3, b: Block) -> bool {
+    if stats.drops.len() >= MAX_DROPS {
+        return false;
+    }
+    w.settings.cross(&mut p);
+    stats.drops.push(DropItem {
+        item: Stack {
+            condition: None,
+            block: b,
+            count: 1,
+        },
+        pos: p.to_array(),
+        velocity: [0.; 3],
+        delay: 0.2,
+        resting: false,
+    });
+    true
+}
+fn delta(s: Settings, eye: Vec3, pos: [f32; 3]) -> Vec3 {
+    let mut d = Vec3::from_array(pos) - eye;
+    s.cross(&mut d);
+    d
+}
+fn merge(drops: &mut Vec<DropItem>, world: &World) {
+    for i in 1..drops.len() {
+        let (before, tail) = drops.split_at_mut(i);
+        let src = &mut tail[0];
+        if !src.item.block.stackable() || !src.resting || src.delay > 0. {
+            continue;
+        }
+        for dst in before.iter_mut().filter(|d| {
+            d.resting
+                && d.delay == 0.
+                && d.item.block == src.item.block
+                && d.item.count > 0
+                && d.item.count < crate::pack::LIMIT
+        }) {
+            let p = Vec3::from_array(dst.pos);
+            let offset = delta(world.settings, p, src.pos);
+            if offset.length_squared() > 0.65 * 0.65
+                || world.raycast(p, offset, offset.length()).is_some()
+            {
+                continue;
+            }
+            let n = src.item.count.min(crate::pack::LIMIT - dst.item.count);
+            dst.item.count += n;
+            src.item.count -= n;
+            if src.item.count == 0 {
+                break;
+            }
+        }
+    }
+    drops.retain(|d| d.item.count > 0);
+}
+fn tick(stats: &mut Stats, w: &World, eye: Vec3, dt: f32) {
+    let pack = &mut stats.pack;
+    stats.drops.retain_mut(|d| {
+        d.advance(w, dt);
+        let offset = delta(w.settings, eye, d.pos);
+        if d.delay == 0.
+            && offset.xz().length_squared() < 1.25 * 1.25
+            && (-2.0..1.).contains(&offset.y)
+            && w.raycast(eye, offset, offset.length()).is_none()
+        {
+            let left = pack.store_item(d.item);
+            if left == 0 {
+                return false;
+            }
+            d.item.count = left as u8;
+            d.delay = 0.4;
+        }
+        true
+    });
+}
+pub fn simulate(
+    mut cooldown: Local<f32>,
+    mut s: ResMut<Session>,
+    world: Res<World>,
+    camera: Single<&Transform, With<Player>>,
+    controls: Res<Controls>,
+    keys: Res<ButtonInput<KeyCode>>,
+    time: Res<Time>,
+) {
+    let eye = camera.translation;
+    if controls.tap(&keys, CommandKey::Throw) {
+        let i = s.stats.selected;
+        if s.stats.drops.len() >= MAX_DROPS {
+            s.notify("error.drop_limit");
+        } else if let Some(mut item) = s.stats.pack.get(i) {
+            if !keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {
+                item.count = 1;
+            }
+            s.stats.pack.remove(i, item.count);
+            let v = *camera.forward() * 5.5 + Vec3::Y * 2.;
+            s.stats.drops.push(DropItem {
+                item,
+                pos: eye.to_array(),
+                velocity: v.to_array(),
+                delay: 1.,
+                resting: false,
+            });
+        }
+    }
+    if !s.stats.drops.is_empty() {
+        tick(&mut s.stats, &world, eye, time.delta_secs().min(0.1));
+        *cooldown -= time.delta_secs();
+        if *cooldown <= 0. && s.stats.drops.len() > 1 {
+            merge(&mut s.stats.drops, &world);
+            *cooldown = 0.5;
+        }
+    }
+}
+
+#[derive(Resource)]
+pub struct Models(pub [Handle<Mesh>; Block::ALL.len()]);
+pub fn models(meshes: &mut Assets<Mesh>) -> Models {
+    Models(Block::ALL.map(|b| {
+        if let Some(i) = b.tool_index() {
+            return meshes.add(crate::avatar::tool(i));
+        }
+        let mut map = World::default();
+        map.set(IVec3::ZERO, Some(b));
+        meshes.add(map.mesh(IVec2::ZERO))
+    }))
+}
+#[derive(Component)]
+pub struct LootModel;
+type GroundFilter = (With<LootModel>, Without<Player>);
+pub fn display(
+    mut commands: Commands,
+    session: Res<Session>,
+    world: Res<World>,
+    camera: Single<&Transform, With<Player>>,
+    assets: (Res<Models>, Res<TerrainMaterial>, Res<crate::hand::Stage>),
+    time: Res<Time>,
+    mut existing: Query<
+        (
+            Entity,
+            &mut Transform,
+            &mut Mesh3d,
+            &mut MeshMaterial3d<StandardMaterial>,
+        ),
+        GroundFilter,
+    >,
+) {
+    let (models, material, stage) = assets;
+    let mut iter = existing.iter_mut();
+    if !session.menu {
+        for (i, d) in session.stats.drops.iter().enumerate() {
+            let offset = delta(world.settings, camera.translation, d.pos);
+            if offset.length_squared() > 64. * 64. {
+                continue;
+            }
+            let t = time.elapsed_secs() * 2. + i as f32;
+            let rotation = Quat::from_rotation_y(t);
+            let center = camera.translation + offset + Vec3::Y * (0.1 + 0.055 * t.sin());
+            let tr = Transform {
+                translation: center - rotation * Vec3::splat(0.15),
+                rotation,
+                scale: Vec3::splat(0.3),
+            };
+            let mesh = &models.0[d.item.block as usize];
+            let (tr, mesh, mat) = if let Some(c) = d.item.condition {
+                let i = d.item.block.tool_index().unwrap() + 5 * usize::from(c.basic);
+                (
+                    Transform {
+                        translation: center + Vec3::Y * 0.1,
+                        rotation,
+                        scale: Vec3::splat(0.038),
+                    },
+                    &stage.tools[i],
+                    &stage.plain,
+                )
+            } else {
+                (tr, mesh, &material.0)
+            };
+            if let Some((_, mut tf, mut m, mut paint)) = iter.next() {
+                if paint.0 != *mat {
+                    paint.0 = mat.clone();
+                }
+                *tf = tr;
+                if m.0 != *mesh {
+                    m.0 = mesh.clone();
+                }
+            } else {
+                commands.spawn((
+                    LootModel,
+                    Mesh3d(mesh.clone()),
+                    MeshMaterial3d(mat.clone()),
+                    tr,
+                ));
+            }
+        }
+    }
+    for (id, _, _, _) in iter {
+        commands.entity(id).despawn();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn dropped_axes_keep_individual_condition() {
+        let w = World::default();
+        let mut s = Stats::default();
+        for left in [4, 9] {
+            s.drops.push(DropItem {
+                item: Stack::tool(1, true, left),
+                pos: [0.5, 1., 0.5],
+                velocity: [0.; 3],
+                delay: 0.,
+                resting: true,
+            });
+        }
+        merge(&mut s.drops, &w);
+        assert_eq!(s.drops.len(), 2);
+        tick(&mut s, &w, Vec3::new(0.5, 2., 0.5), 0.01);
+        assert!(s.drops.is_empty());
+        assert_eq!(s.pack.get(0), Some(Stack::tool(1, true, 4)));
+        assert_eq!(s.pack.get(1), Some(Stack::tool(1, true, 9)));
+    }
+    #[test]
+    fn resting_items_merge_and_fall_after_support_removed() {
+        let mut s = Stats::default();
+        let mut w = World::default();
+        w.set(IVec3::ZERO, Some(Block::Stone));
+        for _ in 0..3 {
+            spill(&mut s, &w, Vec3::new(0.5, 1.3, 0.5), Block::Dirt);
+        }
+        for _ in 0..10 {
+            tick(&mut s, &w, Vec3::splat(10.), 0.05);
+        }
+        merge(&mut s.drops, &w);
+        assert_eq!(s.drops.len(), 1);
+        assert_eq!(s.drops[0].item.count, 3);
+        w.set(IVec3::ZERO, None);
+        tick(&mut s, &w, Vec3::splat(10.), 0.1);
+        assert!(s.drops[0].pos[1] < 1.1);
+    }
+    #[test]
+    fn no_pickup_through_wall() {
+        let mut s = Stats::default();
+        let mut w = World::default();
+        w.set(IVec3::ZERO, Some(Block::Stone));
+        spill(&mut s, &w, Vec3::new(1.05, 0.5, 0.5), Block::Dirt);
+        s.drops[0].delay = 0.;
+        tick(&mut s, &w, Vec3::new(-0.05, 0.5, 0.5), 0.01);
+        assert_eq!(s.drops.len(), 1);
+    }
+    #[test]
+    fn pickup_across_seam_after_delay() {
+        let mut s = Stats::default();
+        let mut w = World::default();
+        w.settings = Settings {
+            radius: 16,
+            wrap: true,
+        };
+        spill(&mut s, &w, Vec3::new(15.8, 5., 0.), Block::Stone);
+        let eye = Vec3::new(-15.8, 5., 0.);
+        tick(&mut s, &w, eye, 0.1);
+        assert_eq!(s.drops.len(), 1);
+        tick(&mut s, &w, eye, 0.11);
+        assert!(s.drops.is_empty());
+        assert_eq!(s.pack.count(Block::Stone), 1);
+    }
+    #[test]
+    fn partial_pickup_and_gravity() {
+        let mut s = Stats::default();
+        let mut w = World::default();
+        w.set(IVec3::ZERO, Some(Block::Stone));
+        s.pack.insert(Block::Dirt, 2300);
+        spill(&mut s, &w, Vec3::new(0.5, 4., 0.5), Block::Dirt);
+        s.drops[0].item.count = 10;
+        for _ in 0..30 {
+            tick(&mut s, &w, Vec3::new(0., 2., 0.), 0.05);
+        }
+        assert_eq!(s.drops[0].item.count, 6);
+        assert_eq!(s.pack.count(Block::Dirt), 2304);
+        assert!((1.14..1.25).contains(&s.drops[0].pos[1]));
+    }
+}

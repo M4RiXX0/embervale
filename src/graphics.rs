@@ -1,0 +1,379 @@
+use bevy::{
+    pbr::{DistanceFog, FogFalloff},
+    prelude::*,
+    window::{
+        Monitor, MonitorSelection, PresentMode, PrimaryMonitor, VideoModeSelection, WindowMode,
+    },
+};
+use serde::{Deserialize, Serialize};
+use std::io;
+
+const FILE: &str = "graphics.ron";
+pub const MAX_DISTANCE: i32 = 24;
+
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub enum Screen {
+    #[default]
+    Window,
+    Borderless,
+    Exclusive,
+}
+pub const SIZES: [(u32, u32); 10] = [
+    (960, 540),
+    (1024, 576),
+    (1280, 720),
+    (1366, 768),
+    (1440, 900),
+    (1600, 900),
+    (1920, 1080),
+    (1920, 1200),
+    (2560, 1440),
+    (3840, 2160),
+];
+impl Screen {
+    pub fn choices(self, monitor: Option<&Monitor>) -> Vec<(u32, u32)> {
+        let mut list = match (self, monitor) {
+            (Self::Exclusive, Some(m)) => m
+                .video_modes
+                .iter()
+                .map(|v| v.physical_size.into())
+                .filter(|&(w, h)| w >= 960 && h >= 540)
+                .collect(),
+            (Self::Borderless, Some(m)) => vec![m.physical_size().into()],
+            (Self::Window, _) => SIZES
+                .into_iter()
+                .filter(|&(w, h)| {
+                    monitor.is_none_or(|m| w <= m.physical_width && h <= m.physical_height)
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        list.sort_unstable();
+        list.dedup();
+        list
+    }
+}
+#[derive(Resource, Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Graphics {
+    pub distance: i32,
+    pub shadows: bool,
+    pub quality: bool,
+    pub light_fx: bool,
+    pub vsync: bool,
+    pub fov: i32,
+    pub screen: Screen,
+    pub size: (u32, u32),
+}
+impl Default for Graphics {
+    fn default() -> Self {
+        Self {
+            distance: 8,
+            shadows: true,
+            quality: false,
+            light_fx: true,
+            vsync: true,
+            fov: 45,
+            screen: Screen::Window,
+            size: (1280, 720),
+        }
+    }
+}
+impl Graphics {
+    pub fn bounded(mut self) -> Self {
+        if !(960..=16384).contains(&self.size.0) || !(540..=8640).contains(&self.size.1) {
+            self.size = (1280, 720);
+        }
+        self.distance = self.distance.clamp(2, MAX_DISTANCE);
+        self.fov = self.fov.clamp(40, 100);
+        self
+    }
+    pub fn load() -> Self {
+        match crate::paths::read_config(crate::paths::data().join(FILE))
+            .and_then(|s| ron::from_str::<Self>(&s).map_err(io::Error::other))
+        {
+            Ok(value) => value.bounded(),
+            Err(error) => {
+                if error.kind() != io::ErrorKind::NotFound {
+                    warn!("Ustawienia grafiki: {error}");
+                }
+                Self::default()
+            }
+        }
+    }
+    pub fn save(self) -> io::Result<()> {
+        crate::paths::settings(FILE, ron::to_string(&self).map_err(io::Error::other)?)
+    }
+}
+
+fn horizon(distance: i32) -> DistanceFog {
+    let reach = (distance * crate::world::CHUNK) as f32;
+    DistanceFog {
+        color: Color::linear_rgb(0.51, 0.69, 0.86),
+        directional_light_color: Color::NONE,
+        falloff: FogFalloff::Linear {
+            start: reach * 0.46,
+            end: reach * 0.96,
+        },
+        ..default()
+    }
+}
+pub type Monitors<'w, 's> = Query<'w, 's, (Entity, &'static Monitor, Has<PrimaryMonitor>)>;
+pub fn preferred<'a>(monitors: &'a Monitors) -> Option<(Entity, &'a Monitor)> {
+    monitors
+        .iter()
+        .max_by_key(|(_, _, primary)| *primary)
+        .map(|(id, m, _)| (id, m))
+}
+type DisplayState = (
+    Screen,
+    (u32, u32),
+    Option<(Entity, UVec2, Option<bevy::window::VideoMode>)>,
+);
+pub fn display(
+    settings: Res<Graphics>,
+    mut window: Single<&mut Window>,
+    monitors: Monitors,
+    mut last: Local<Option<DisplayState>>,
+) {
+    let selected = preferred(&monitors);
+    let monitor = selected.map(|(_, m)| m);
+    let mode = selected.map(|(id, m)| {
+        let video = m
+            .video_modes
+            .iter()
+            .filter(|v| v.physical_size == UVec2::from(settings.size))
+            .max_by_key(|v| v.refresh_rate_millihertz)
+            .copied();
+        (id, m.physical_size(), video)
+    });
+    let state = (settings.screen, settings.size, mode);
+    if *last == Some(state) {
+        return;
+    }
+    *last = Some(state);
+    let borderless = WindowMode::BorderlessFullscreen(MonitorSelection::Current);
+    window.mode = match settings.screen {
+        Screen::Window => {
+            let (w, h) = settings.size;
+            let (w, h) = monitor.map_or((w, h), |m| {
+                (w.min(m.physical_width), h.min(m.physical_height))
+            });
+            window.resolution.set_physical_resolution(w, h);
+            WindowMode::Windowed
+        }
+        Screen::Borderless => borderless,
+        Screen::Exclusive => match mode {
+            Some((id, _, Some(video))) => WindowMode::Fullscreen(
+                MonitorSelection::Entity(id),
+                VideoModeSelection::Specific(video),
+            ),
+            _ => borderless,
+        },
+    };
+}
+#[allow(clippy::too_many_arguments)]
+pub fn apply(
+    dome: Res<crate::lighting::Dome>,
+    shells: Query<Entity, With<crate::lighting::SkyShell>>,
+    mut commands: Commands,
+    settings: Res<Graphics>,
+    mut window: Single<&mut Window>,
+    mut shadow_map: ResMut<bevy::light::DirectionalLightShadowMap>,
+    mut light: Single<&mut DirectionalLight>,
+    mut cascades: Single<&mut bevy::light::CascadeShadowConfig>,
+    mut cameras: Query<(Entity, &mut Projection), With<crate::player::Player>>,
+) {
+    let full = settings.quality && !settings.light_fx;
+    if settings.is_changed() {
+        window.present_mode = if settings.vsync {
+            PresentMode::AutoVsync
+        } else {
+            PresentMode::AutoNoVsync
+        };
+        light.shadows_enabled = settings.shadows;
+        let size = if full { 2048 } else { 1024 };
+        if shadow_map.size != size {
+            shadow_map.size = size;
+        }
+        **cascades = crate::lighting::cascades(settings.quality, settings.distance);
+    }
+    for (entity, mut camera) in &mut cameras {
+        if (settings.is_changed() || camera.is_added())
+            && let Projection::Perspective(lens) = &mut *camera
+        {
+            lens.fov = (settings.fov as f32).to_radians();
+            use bevy::{
+                light::ShadowFilteringMethod, pbr::AtmosphereSettings, post_process::bloom::Bloom,
+            };
+            // The camera owns its shell; returning to the menu despawns both.
+            if settings.light_fx {
+                let mut view = commands.entity(entity);
+                view.remove::<(bevy::pbr::Atmosphere, AtmosphereSettings, Bloom)>()
+                    .insert(ShadowFilteringMethod::Hardware2x2);
+                if shells.is_empty() {
+                    view.with_child((
+                        crate::lighting::SkyShell,
+                        Mesh3d(dome.0.clone()),
+                        MeshMaterial3d(dome.1.clone()),
+                        bevy::light::NotShadowCaster,
+                    ));
+                }
+            } else {
+                for shell in &shells {
+                    commands.entity(shell).despawn();
+                }
+                let mut view = commands.entity(entity);
+                view.insert((
+                    bevy::pbr::Atmosphere {
+                        ground_albedo: Vec3::new(0.33, 0.46, 0.63),
+                        ..bevy::pbr::Atmosphere::EARTH
+                    },
+                    AtmosphereSettings {
+                        // Keep ray integration quality, but sample the smooth sky on a coarser grid.
+                        transmittance_lut_size: UVec2::new(192, 96),
+                        sky_view_lut_size: UVec2::new(256, 128),
+                        aerial_view_lut_size: UVec3::new(24, 24, 24),
+                        aerial_view_lut_max_distance: 1000.,
+                        ..default()
+                    },
+                ));
+                view.insert((
+                    ShadowFilteringMethod::Gaussian,
+                    Bloom {
+                        intensity: 0.08,
+                        ..Bloom::NATURAL
+                    },
+                ));
+            }
+            commands.entity(entity).insert((
+                horizon(settings.distance),
+                if full { Msaa::Sample4 } else { Msaa::Off },
+            ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn switching_sky_keeps_one_background_and_removes_it_on_exit() {
+        use crate::lighting::{Dome, SkyShell};
+        let mut app = App::new();
+        app.insert_resource(Dome(default(), default()))
+            .init_resource::<Graphics>()
+            .init_resource::<bevy::light::DirectionalLightShadowMap>()
+            .add_systems(Update, apply);
+        app.world_mut().spawn(Window::default());
+        app.world_mut().spawn((
+            DirectionalLight::default(),
+            crate::lighting::cascades(false, 8),
+        ));
+        let camera = app
+            .world_mut()
+            .spawn((crate::player::Player::default(), Camera3d::default()))
+            .id();
+        app.world_mut().resource_mut::<Graphics>().quality = true;
+        for light in [true, true, false, false, true] {
+            app.world_mut().resource_mut::<Graphics>().light_fx = light;
+            app.update();
+            let world = app.world_mut();
+            assert_eq!(world.get::<bevy::pbr::Atmosphere>(camera).is_none(), light);
+            assert_eq!(
+                world
+                    .resource::<bevy::light::DirectionalLightShadowMap>()
+                    .size,
+                if light { 1024 } else { 2048 }
+            );
+            let mut sun = world.query::<(&DirectionalLight, &bevy::light::CascadeShadowConfig)>();
+            let (sun, cascades) = sun.single(world).unwrap();
+            assert!(sun.shadows_enabled);
+            assert_eq!(cascades.bounds.len(), 4);
+            assert_eq!(
+                world.query::<&SkyShell>().iter(world).count(),
+                usize::from(light)
+            );
+        }
+        let world = app.world_mut();
+        world.despawn(camera);
+        assert_eq!(world.query::<&SkyShell>().iter(world).count(), 0);
+    }
+    #[test]
+    fn settings_round_trip_and_limit_invalid_values() {
+        let g = Graphics {
+            distance: 9,
+            quality: true,
+            light_fx: false,
+            shadows: false,
+            vsync: false,
+            fov: 80,
+            screen: Screen::Borderless,
+            size: (1600, 900),
+        };
+        assert_eq!(
+            ron::from_str::<Graphics>(&ron::to_string(&g).unwrap()).unwrap(),
+            g
+        );
+        let invalid = ron::from_str::<Graphics>("(distance:9999,fov:-1)")
+            .unwrap()
+            .bounded();
+        assert_eq!((invalid.distance, invalid.fov), (MAX_DISTANCE, 40));
+        assert!(invalid.shadows && invalid.light_fx);
+    }
+    #[test]
+    fn fog_covers_edge_but_keeps_interaction_range_clear() {
+        for d in 2..=MAX_DISTANCE {
+            let FogFalloff::Linear { start, end } = horizon(d).falloff else {
+                panic!()
+            };
+            assert!(start > 6. && start < end && end < (d * crate::world::CHUNK) as f32);
+        }
+    }
+}
+
+#[test]
+fn fullscreen_handles_missing_primary_and_mode_changes() {
+    let mut app = App::new();
+    app.insert_resource(Graphics {
+        screen: Screen::Exclusive,
+        ..default()
+    })
+    .add_systems(Update, display);
+    let win = app.world_mut().spawn(Window::default()).id();
+    app.update();
+    assert!(matches!(
+        app.world().get::<Window>(win).unwrap().mode,
+        WindowMode::BorderlessFullscreen(_)
+    ));
+    let id = app
+        .world_mut()
+        .spawn(Monitor {
+            name: None,
+            physical_width: 1280,
+            physical_height: 720,
+            physical_position: IVec2::ZERO,
+            refresh_rate_millihertz: None,
+            scale_factor: 1.,
+            video_modes: vec![],
+        })
+        .id();
+    app.update();
+    assert!(matches!(
+        app.world().get::<Window>(win).unwrap().mode,
+        WindowMode::BorderlessFullscreen(_)
+    ));
+    app.world_mut()
+        .get_mut::<Monitor>(id)
+        .unwrap()
+        .video_modes
+        .push(bevy::window::VideoMode {
+            physical_size: UVec2::new(1280, 720),
+            bit_depth: 24,
+            refresh_rate_millihertz: 60000,
+        });
+    app.update();
+    assert!(
+        matches!(app.world().get::<Window>(win).unwrap().mode,WindowMode::Fullscreen(MonitorSelection::Entity(e),_) if e==id)
+    );
+}

@@ -1,0 +1,528 @@
+use bevy::{
+    asset::RenderAssetUsages,
+    image::ImageSampler,
+    prelude::*,
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+};
+
+const SIZE: usize = 32;
+// Pad the repeated patch, not each individual tile. A rectangle spans at
+// most four blocks on each axis, avoiding texture stretching or shader changes.
+pub(crate) const REPEAT: usize = 4;
+const PAD: usize = 8;
+const STRIDE: usize = SIZE * REPEAT + 2 * PAD;
+const MIPS: u32 = 5;
+const COUNT: usize = Tile::Sprigs as usize + 1;
+const FILES: [&str; COUNT + 1] = [
+    "dirt",
+    "grass_block_top",
+    "grass_block_side",
+    "stone",
+    "oak_log",
+    "oak_log_top",
+    "oak_leaves",
+    "planks",
+    "bricks",
+    "chest",
+    "stick",
+    "pebble",
+    "tuft",
+    "rope",
+    "pick_head",
+    "axe_head",
+    "spade_head",
+    "sword_blade",
+    "knife_blade",
+    "items/wear0",
+    "items/wear1",
+    "items/wear2",
+    "items/wear3",
+    "items/wear4",
+    "items/wear5",
+    "items/wear6",
+    "items/wear7",
+    "items/wear8",
+    "items/wear9",
+    "items/wear10",
+    "items/wear11",
+    "oak_sprigs",
+    "grass_block_side_overlay",
+];
+const GRASS: [u8; 3] = [244, 237, 248];
+const FOLIAGE: [u8; 3] = [255, 249, 242];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+pub enum Tile {
+    Dirt,
+    GrassTop,
+    GrassSide,
+    Stone,
+    LogSide,
+    LogTop,
+    Leaves,
+    Planks,
+    Bricks,
+    Chest,
+    Stick,
+    Pebble,
+    Tuft,
+    Rope,
+    PickHead,
+    AxeHead,
+    SpadeHead,
+    SwordBlade,
+    KnifeBlade,
+    Wear0,
+    Wear1,
+    Wear2,
+    Wear3,
+    Wear4,
+    Wear5,
+    Wear6,
+    Wear7,
+    Wear8,
+    Wear9,
+    Wear10,
+    Wear11,
+    Sprigs,
+}
+pub const WEAR: [Tile; 12] = [
+    Tile::Wear0,
+    Tile::Wear1,
+    Tile::Wear2,
+    Tile::Wear3,
+    Tile::Wear4,
+    Tile::Wear5,
+    Tile::Wear6,
+    Tile::Wear7,
+    Tile::Wear8,
+    Tile::Wear9,
+    Tile::Wear10,
+    Tile::Wear11,
+];
+
+// Ground cutouts use only the upper-left rectangle of their atlas cell.
+// Shape and physical resolution stay independent of the GUI sprites.
+impl Tile {
+    pub fn extent(self) -> [usize; 2] {
+        match self {
+            Tile::Stick => [30, 22],
+            Tile::Tuft => [32, 19],
+            Tile::Pebble => [13, 13],
+            _ => [SIZE, SIZE],
+        }
+    }
+    pub fn project(self, u: f32, v: f32) -> [f32; 2] {
+        let origin = (self as usize * STRIDE + PAD + SIZE / 2) as f32;
+        [
+            (origin + u * SIZE as f32) / (STRIDE * COUNT) as f32,
+            (PAD as f32 + (0.5 - v) * SIZE as f32) / STRIDE as f32,
+        ]
+    }
+    fn region(self, corner: usize, width: usize, height: usize) -> [f32; 2] {
+        let [u, v] = [[0., 1.], [0., 0.], [1., 0.], [1., 1.]][corner];
+        [
+            ((self as usize * STRIDE + PAD) as f32 + u * width as f32) / (STRIDE * COUNT) as f32,
+            (PAD as f32 + v * height as f32) / STRIDE as f32,
+        ]
+    }
+    pub fn repeated(self, corner: usize, along_u: usize, along_v: usize) -> [f32; 2] {
+        // The first edge of the face goes up in texture space.
+        self.region(corner, along_v * SIZE, along_u * SIZE)
+    }
+    pub fn uv(self, corner: usize) -> [f32; 2] {
+        let [w, h] = self.extent();
+        self.region(corner, w, h)
+    }
+}
+
+fn png(bytes: &[u8], width: u32, height: u32) -> image::ImageResult<image::DynamicImage> {
+    let mut reader =
+        image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Png);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(width);
+    limits.max_image_height = Some(height);
+    limits.max_alloc = Some(16 * 1024 * 1024);
+    reader.limits(limits);
+    reader.decode()
+}
+fn decode(bytes: &[u8], name: &str) -> Vec<u8> {
+    match png(bytes, 512, 512) {
+        Ok(img) if img.width() == img.height() && (8..=512).contains(&img.width()) => img
+            .resize_exact(
+                SIZE as u32,
+                SIZE as u32,
+                image::imageops::FilterType::Nearest,
+            )
+            .into_rgba8()
+            .into_raw(),
+        _ => {
+            warn!("assets/{name}.png: brak lub zly PNG (kwadrat 8-512 px)");
+            if name == "grass_block_side_overlay" {
+                return vec![0; SIZE * SIZE * 4];
+            }
+            (0..SIZE * SIZE)
+                .flat_map(|i| {
+                    if (i / SIZE / 8 + i % SIZE / 8).is_multiple_of(2) {
+                        [255, 0, 255, 255]
+                    } else {
+                        [0, 0, 0, 255]
+                    }
+                })
+                .collect()
+        }
+    }
+}
+
+fn linear(value: u8) -> f32 {
+    LinearRgba::from(Srgba::new(value as f32 / 255., 0., 0., 1.)).red
+}
+fn srgb(value: f32) -> u8 {
+    (Srgba::from(LinearRgba::new(value, 0., 0., 1.)).red * 255.).round() as u8
+}
+
+fn tint(pixels: &mut [u8], color: [u8; 3]) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        for channel in 0..3 {
+            pixel[channel] = srgb(linear(pixel[channel]) * linear(color[channel]));
+        }
+    }
+}
+
+fn overlay(base: &mut [u8], layer: &[u8]) {
+    for (base, layer) in base
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(layer.as_chunks::<4>().0)
+    {
+        let alpha = layer[3] as f32 / 255.;
+        for channel in 0..3 {
+            base[channel] =
+                srgb(linear(layer[channel]) * alpha + linear(base[channel]) * (1. - alpha));
+        }
+    }
+}
+
+fn build(files: &[Vec<u8>]) -> Vec<u8> {
+    let mut tiles: Vec<_> = files
+        .iter()
+        .zip(FILES)
+        .map(|(bytes, name)| decode(bytes, name))
+        .collect();
+    let mut layer = tiles.pop().unwrap();
+    tint(&mut layer, GRASS);
+    tint(&mut tiles[Tile::GrassTop as usize], GRASS);
+    overlay(&mut tiles[Tile::GrassSide as usize], &layer);
+    tint(&mut tiles[Tile::Leaves as usize], FOLIAGE);
+    tint(&mut tiles[Tile::Sprigs as usize], FOLIAGE);
+    for tile in [Tile::Stick, Tile::Tuft, Tile::Pebble] {
+        let [w, h] = tile.extent();
+        let pixels = &mut tiles[tile as usize];
+        let source =
+            image::RgbaImage::from_raw(SIZE as u32, SIZE as u32, std::mem::take(pixels)).unwrap();
+        let patch = image::imageops::resize(
+            &source,
+            w as u32,
+            h as u32,
+            image::imageops::FilterType::Nearest,
+        );
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                pixels.extend_from_slice(
+                    &patch.get_pixel(x.min(w - 1) as u32, y.min(h - 1) as u32).0,
+                );
+            }
+        }
+    }
+    let width = STRIDE * COUNT;
+    let mut data = vec![0; width * STRIDE * 4];
+    for (tile, pixels) in tiles.iter().enumerate() {
+        for y in 0..STRIDE {
+            for x in 0..STRIDE {
+                let source = (y.saturating_sub(PAD).min(SIZE * REPEAT - 1) % SIZE * SIZE
+                    + x.saturating_sub(PAD).min(SIZE * REPEAT - 1) % SIZE)
+                    * 4;
+                let target = (y * width + tile * STRIDE + x) * 4;
+                data[target..target + 4].copy_from_slice(&pixels[source..source + 4]);
+            }
+        }
+    }
+    data
+}
+
+// Stride is divisible by 16, so no 2x2 footprint crosses an atlas cell.
+// Average linear light weighted by opacity, never the RGB of transparent holes.
+fn mip_chain(data: &mut Vec<u8>) {
+    let lut: [f32; 256] = std::array::from_fn(|i| linear(i as u8));
+    let mut start = 0;
+    for level in 0..MIPS - 1 {
+        let h = STRIDE >> level;
+        let w = h * COUNT;
+        let next = data.len();
+        data.reserve(h * w);
+        for y in (0..h).step_by(2) {
+            for x in (0..w).step_by(2) {
+                let mut rgb = [0.; 3];
+                let mut alpha = 0u32;
+                for k in [0, 1, w, w + 1] {
+                    let i = start + 4 * (y * w + x + k);
+                    let a = u32::from(data[i + 3]);
+                    alpha += a;
+                    for c in 0..3 {
+                        rgb[c] += lut[data[i + c] as usize] * a as f32;
+                    }
+                }
+                data.extend(rgb.map(|v| srgb(v / alpha.max(1) as f32)));
+                data.push(((alpha + 2) / 4) as u8);
+            }
+        }
+        start = next;
+    }
+}
+
+pub fn atlas() -> Image {
+    use std::{
+        fs,
+        hash::{DefaultHasher, Hash, Hasher},
+    };
+    let files: Vec<_> = FILES
+        .map(|name| {
+            crate::paths::read_limited(
+                &crate::paths::assets().join(format!("{name}.png")),
+                4 * 1024 * 1024,
+            )
+            .unwrap_or_default()
+        })
+        .into();
+    let mut hash = DefaultHasher::new();
+    (5u8, FILES, SIZE, GRASS, FOLIAGE, &files).hash(&mut hash);
+    let key = hash.finish().to_string();
+    let width = STRIDE * COUNT;
+    let dir = crate::paths::data().join(".cache");
+    let path = dir.join("atlas.png");
+    let stamp = dir.join("atlas.key");
+    let data = crate::paths::read_config(&stamp)
+        .ok()
+        .filter(|s| s == &key)
+        .and_then(|_| crate::paths::read_limited(&path, 2 * 1024 * 1024).ok())
+        .and_then(|bytes| png(&bytes, width as u32, STRIDE as u32).ok())
+        .filter(|img| img.width() == width as u32 && img.height() == STRIDE as u32)
+        .map(|img| img.into_rgba8().into_raw())
+        .unwrap_or_else(|| {
+            let data = build(&files);
+            use image::ImageEncoder;
+            let mut encoded = Vec::new();
+            if fs::create_dir_all(&dir).is_ok()
+                && image::codecs::png::PngEncoder::new(&mut encoded)
+                    .write_image(
+                        &data,
+                        width as u32,
+                        STRIDE as u32,
+                        image::ExtendedColorType::Rgba8,
+                    )
+                    .is_ok()
+                && crate::paths::replace(&path, &encoded).is_ok()
+            {
+                let _ = crate::paths::replace(&stamp, key.as_bytes());
+            }
+            data
+        });
+    let mut image = Image::new(
+        Extent3d {
+            width: width as u32,
+            height: STRIDE as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    mip_chain(image.data.as_mut().unwrap());
+    image.texture_descriptor.mip_level_count = MIPS;
+    let mut sampler = bevy::image::ImageSamplerDescriptor::nearest();
+    sampler.mipmap_filter = bevy::image::ImageFilterMode::Linear;
+    image.sampler = ImageSampler::Descriptor(sampler);
+    image
+}
+
+/// Inverse project a cube onto a transparent sprite using the exact terrain atlas.
+pub fn icon(atlas: &Image, block: crate::world::Block) -> Image {
+    let pixels = atlas.data.as_ref().unwrap();
+    let mut rgba = vec![0u8; 64 * 64 * 4];
+    for (i, out) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let x = (i % 64) as f32 + 0.5 - 32.;
+        let y = (i / 64) as f32 + 0.5;
+        let (normal, u, v, shade) = if !block.placeable() {
+            (IVec3::Y, (x + 32.) / 64., y / 64., 1.)
+        } else if y < 32. - x.abs() * 0.5 {
+            (IVec3::Y, (y + x * 0.5) / 32., (y - x * 0.5) / 32., 1.12)
+        } else {
+            (
+                IVec3::X,
+                x.abs() / 32.,
+                (y - 32. + x.abs() * 0.5) / 32.,
+                if x < 0. { 0.92 } else { 0.70 },
+            )
+        };
+        if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
+            continue;
+        }
+        let [w, h] = block.tile(normal).extent();
+        let row = PAD + (v * h as f32) as usize;
+        let col = PAD + (u * w as f32) as usize + block.tile(normal) as usize * STRIDE;
+        let offset = 4 * (row * STRIDE * COUNT + col);
+        out.copy_from_slice(&pixels[offset..offset + 4]);
+        for c in &mut out[..3] {
+            *c = (*c as f32 * shade) as u8;
+        }
+    }
+    let mut image = Image::new(
+        Extent3d {
+            width: 64,
+            height: 64,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        rgba,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    image.sampler = ImageSampler::nearest();
+    image
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ground_texel_density() {
+        for (tile, w, h) in [
+            (Tile::Stick, 30, 22),
+            (Tile::Tuft, 32, 19),
+            (Tile::Stone, 32, 32),
+            (Tile::Pebble, 13, 13),
+        ] {
+            let a = tile.uv(0);
+            let b = tile.uv(2);
+            assert_eq!(
+                ((b[0] - a[0]) * (STRIDE * COUNT) as f32).round() as usize,
+                w
+            );
+            assert_eq!(((a[1] - b[1]) * STRIDE as f32).round() as usize, h);
+        }
+        let a = Tile::Stone.project(-0.21, 0.);
+        let b = Tile::Stone.project(0.21, 0.18);
+        assert_eq!(((b[0] - a[0]) * (STRIDE * COUNT) as f32).round(), 13.);
+        assert_eq!(((a[1] - b[1]) * STRIDE as f32).round(), 6.);
+    }
+    pub(super) fn pixels() -> Vec<u8> {
+        build(&FILES.map(|name| {
+            crate::paths::read_limited(
+                &crate::paths::assets().join(format!("{name}.png")),
+                4 * 1024 * 1024,
+            )
+            .unwrap()
+        }))
+    }
+    #[test]
+    fn atlas_preserves_leaf_cutouts_and_tints_grass() {
+        let data = pixels();
+        let width = STRIDE * COUNT;
+        let mut holes = 0;
+        for y in PAD..PAD + SIZE {
+            for x in PAD..PAD + SIZE {
+                let grass = (y * width + Tile::GrassTop as usize * STRIDE + x) * 4;
+                assert!(data[grass + 1] > data[grass] && data[grass] > data[grass + 2]);
+                assert_eq!(data[grass + 3], 255);
+                let leaf = (y * width + Tile::Leaves as usize * STRIDE + x) * 4;
+                holes += usize::from(data[leaf + 3] < 128);
+            }
+        }
+        assert!(holes > 0 && holes < SIZE * SIZE);
+    }
+    #[test]
+    fn sprigs_have_both_shadow_casters_and_gaps_at_mask_cutoff() {
+        let data = pixels();
+        let mut covered = 0;
+        for y in PAD..PAD + SIZE {
+            for x in PAD..PAD + SIZE {
+                let i = (y * STRIDE * COUNT + Tile::Sprigs as usize * STRIDE + x) * 4;
+                covered += usize::from(data[i + 3] >= 128);
+            }
+        }
+        assert!((1..SIZE * SIZE).contains(&covered));
+    }
+    #[test]
+    fn mip_cells_stay_separate_and_transparent_rgb_does_not_bleed() {
+        let mut pixels = vec![0; STRIDE * STRIDE * COUNT * 4];
+        for (i, p) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            p.copy_from_slice(if !(i / STRIDE).is_multiple_of(COUNT) {
+                &[0, 255, 0, 255]
+            } else if i % 2 == 0 {
+                &[255, 0, 0, 255]
+            } else {
+                &[0, 0, 255, 0]
+            });
+        }
+        mip_chain(&mut pixels);
+        let mut offset = STRIDE * STRIDE * COUNT * 4;
+        for level in 1..MIPS {
+            let side = STRIDE >> level;
+            let edge = offset + side * 4;
+            assert_eq!(
+                &pixels[edge - 4..edge + 4],
+                &[255, 0, 0, 128, 0, 255, 0, 255]
+            );
+            offset += side * side * COUNT * 4;
+        }
+        assert_eq!(offset, pixels.len());
+    }
+    #[test]
+    fn transparent_overlay_leaves_dirt_unchanged() {
+        let mut base = [90, 60, 30, 255];
+        overlay(&mut base, &[255, 255, 255, 0]);
+        assert_eq!(base, [90, 60, 30, 255]);
+    }
+    #[test]
+    fn atlas_border_duplicates_edge_pixels() {
+        let data = pixels();
+        let width = STRIDE * COUNT;
+        for tile in 0..COUNT {
+            let edge = tile * STRIDE * 4;
+            let inner = (width + tile * STRIDE + 1) * 4;
+            assert_eq!(&data[edge..edge + 4], &data[inner..inner + 4]);
+        }
+    }
+}
+
+#[test]
+fn png_dimensions_are_bounded() {
+    let bytes = include_bytes!("../assets/stone.png");
+    assert!(png(bytes, 32, 32).is_ok());
+    assert!(png(bytes, 31, 32).is_err());
+    assert!(png(bytes, 32, 31).is_err());
+    assert!(png(&bytes[..8], 32, 32).is_err());
+}
+
+#[test]
+fn merged_texture_repeats_without_gutters() {
+    let data = tests::pixels();
+    let pitch = STRIDE * COUNT;
+    let tile = Tile::GrassTop;
+    let a = tile.repeated(0, 2, 4);
+    let b = tile.repeated(2, 2, 4);
+    assert_eq!(((b[0] - a[0]) * pitch as f32).round(), 128.);
+    assert_eq!(((a[1] - b[1]) * STRIDE as f32).round(), 64.);
+    for y in 0..SIZE * REPEAT {
+        for x in 0..SIZE * REPEAT {
+            let sample = |x: usize, y: usize| {
+                let i = ((y + PAD) * pitch + tile as usize * STRIDE + x + PAD) * 4;
+                &data[i..i + 4]
+            };
+            assert_eq!(sample(x, y), sample(x % SIZE, y % SIZE));
+        }
+    }
+}

@@ -1,0 +1,221 @@
+mod avatar;
+mod controls;
+mod game;
+mod graphics;
+mod hand;
+mod hud;
+mod i18n;
+mod impact;
+mod interaction;
+mod library;
+mod life;
+mod lighting;
+mod loot;
+mod menu;
+mod nameplates;
+mod pack;
+mod paths;
+mod player;
+mod smoke;
+mod streaming;
+mod target;
+mod textures;
+mod vitals;
+mod world;
+
+use bevy::{
+    prelude::*,
+    render::{
+        RenderPlugin,
+        settings::{Backends, RenderCreation, WgpuSettings},
+    },
+    window::PresentMode,
+};
+use controls::{CommandKey as Key, Controls};
+
+use world::{Block, World};
+
+use streaming::{ChunkEntities, rebuild_chunks};
+
+#[derive(Resource)]
+struct TerrainMaterial(Handle<StandardMaterial>, Handle<ChunkMaterial>);
+
+type ChunkMaterial = bevy::pbr::ExtendedMaterial<StandardMaterial, TerrainLighting>;
+
+#[derive(Asset, bevy::render::render_resource::AsBindGroup, Reflect, Debug, Clone)]
+struct TerrainLighting {}
+
+impl bevy::pbr::MaterialExtension for TerrainLighting {
+    fn fragment_shader() -> bevy::shader::ShaderRef {
+        "terrain.wgsl".into()
+    }
+
+    fn prepass_fragment_shader() -> bevy::shader::ShaderRef {
+        "terrain_depth.wgsl".into()
+    }
+}
+
+fn main() {
+    let smoke = std::env::args().any(|a| a == "--smoke-test");
+    let mut app = App::new();
+    app.insert_resource(i18n::Locale::load())
+        .insert_resource(ClearColor(Color::srgb(0.46, 0.72, 0.94)))
+        .insert_resource(AmbientLight {
+            color: Color::srgb(0.65, 0.78, 1.),
+            brightness: 11000.,
+            ..default()
+        })
+        .insert_resource(if smoke {
+            smoke::scene()
+        } else {
+            World::default()
+        })
+        .insert_resource(graphics::Graphics::load())
+        .insert_resource(Controls::load())
+        .insert_resource(menu::Menu::start())
+        .insert_resource(game::Session {
+            menu: !smoke,
+            slot: usize::from(!smoke),
+            stats: game::Stats {
+                creative: true,
+                hp: 20,
+                ..default()
+            },
+            ..default()
+        })
+        .init_resource::<ChunkEntities>()
+        .add_plugins(
+            DefaultPlugins
+                .set(AssetPlugin {
+                    file_path: paths::assets().to_string_lossy().into_owned(),
+                    ..default()
+                })
+                .set(WindowPlugin {
+                    close_when_requested: false,
+                    primary_window: Some(Window {
+                        title: "Embervale".into(),
+                        resolution: (1280, 720).into(),
+                        present_mode: PresentMode::AutoVsync,
+                        ..default()
+                    }),
+                    ..default()
+                })
+                .set(RenderPlugin {
+                    render_creation: RenderCreation::Automatic(WgpuSettings {
+                        backends: Some(Backends::PRIMARY),
+                        ..default()
+                    }),
+                    ..default()
+                }),
+        )
+        .add_plugins(MaterialPlugin::<ChunkMaterial>::default())
+        .add_plugins(MaterialPlugin::<lighting::SkyMaterial>::default());
+    if smoke && std::env::args().any(|a| a == "--profile-render") {
+        app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
+    }
+    app.init_resource::<target::Aim>()
+        .add_systems(
+            PostUpdate,
+            nameplates::update.after(bevy::transform::TransformSystems::Propagate),
+        )
+        .add_systems(
+            Startup,
+            (
+                setup,
+                lighting::setup,
+                hand::setup.after(setup),
+                target::setup,
+                hud::setup,
+                impact::setup,
+                life::setup,
+            ),
+        )
+        .add_systems(
+            Update,
+            (
+                menu::input,
+                (
+                    player::look,
+                    life::tick,
+                    player::movement,
+                    lighting::update,
+                    interaction::edit_blocks,
+                    loot::simulate,
+                )
+                    .chain()
+                    .run_if(game::playing),
+                game::manage,
+                (loot::display, life::display),
+                graphics::display,
+                graphics::apply,
+                rebuild_chunks,
+                menu::render,
+                menu::drag_icon,
+                menu::progress,
+                menu::hotbar,
+                hand::animate,
+                target::update.after(interaction::edit_blocks),
+                impact::update.after(interaction::edit_blocks),
+                vitals::update,
+                hud::update_hud,
+                smoke::smoke_test.run_if(move || smoke),
+            )
+                .chain(),
+        )
+        .run();
+}
+
+fn setup(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    (mut materials, mut terrain): (
+        ResMut<Assets<StandardMaterial>>,
+        ResMut<Assets<ChunkMaterial>>,
+    ),
+    mut images: ResMut<Assets<Image>>,
+    world: Res<World>,
+    mut session: ResMut<game::Session>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    if session.slot == 0 {
+        session.stats.migrate();
+    }
+    commands.insert_resource(loot::models(&mut meshes));
+    let atlas = textures::atlas();
+    commands.insert_resource(menu::Icons(
+        Block::ALL.map(|b| {
+            if let Some(i) = b.tool_index() {
+                assets.load(format!("items/stone{i}.png"))
+            } else {
+                images.add(textures::icon(&atlas, b))
+            }
+        }),
+        std::array::from_fn(|i| assets.load(format!("items/basic{i}.png"))),
+    ));
+    let base = StandardMaterial {
+        base_color: Color::WHITE,
+        base_color_texture: Some(images.add(atlas)),
+        alpha_mode: AlphaMode::Mask(0.5),
+        reflectance: 0.05,
+        perceptual_roughness: 1.,
+        ..default()
+    };
+    commands.insert_resource(TerrainMaterial(
+        materials.add(base.clone()),
+        terrain.add(ChunkMaterial {
+            base,
+            extension: TerrainLighting {},
+        }),
+    ));
+    if session.menu {
+        commands.spawn(Camera2d);
+        commands.spawn((Transform::default(), player::Player::default()));
+    } else {
+        commands.spawn((
+            Camera3d::default(),
+            lighting::camera(),
+            Transform::from_translation(world.spawn()),
+            player::Player::default(),
+        ));
+    }
+}

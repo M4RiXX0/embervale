@@ -1,0 +1,41 @@
+// Matte terrain: one sun, sky hemisphere and warm ground bounce.
+#import bevy_pbr::{
+    forward_io::VertexOutput, shadows, fog,
+    mesh_view_bindings as scene, mesh_view_types,
+    pbr_bindings::{base_color_texture, base_color_sampler},
+}
+
+@fragment
+fn fragment(v: VertexOutput) -> @location(0) vec4<f32> {
+    let texel = textureSample(base_color_texture, base_color_sampler, v.uv) * v.color;
+    if texel.a < 0.5 { discard; }
+    let n = v.world_normal;
+    let eye = scene::view.world_position - v.world_position.xyz;
+    let sun = &scene::lights.directional_lights[0];
+    let l = (*sun).direction_to_light.xyz;
+    let noon = smoothstep(0.04, 0.85, l.y);
+    // Irradiance is evaluated only along the six block normals. No live IBL bake.
+    let bounce = vec3(0.036, 0.031, 0.024);
+    let sky = vec3(0.052, 0.082, 0.125);
+    var light = mix(bounce, sky, n.y * 0.5 + 0.5) * (0.50 + 0.58 * noon);
+    let incidence = dot(n,l);
+    if incidence > 0.0 && scene::lights.n_directional_lights > 0u {
+        var visibility = 1.0;
+        if ((*sun).flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
+            let z = (scene::view.view_from_world * v.world_position).z;
+            visibility = shadows::fetch_directional_shadow(0u, v.world_position, n, z);
+        }
+        let warmth = mix(vec3(1.0,0.51,0.26), vec3(1.0,0.97,0.90), noon);
+        light += warmth * (0.30 * incidence * visibility);
+    }
+    // A soft backlight for green foliage, strongest when viewed toward the sun.
+    let distance = length(eye);
+    let forward = max(0.0, -dot(eye,l)/max(distance,0.001));
+    let green = smoothstep(0.035,0.16,texel.g-max(texel.r,texel.b));
+    light += green * vec3(0.078,0.045,0.012) * (0.42 + forward*forward);
+    let lit = texel.rgb * light * (*sun).color.rgb * scene::view.exposure;
+    let haze = smoothstep(5.0,scene::fog.be.y,distance);
+    let air = mix(vec3(0.33,0.52,0.76),vec3(1.12,0.75,0.42),forward*forward*forward);
+    let color = vec4(mix(lit,air,0.24*haze),1.0);
+    return fog::linear_fog(scene::fog, color, distance, vec3(0.0));
+}

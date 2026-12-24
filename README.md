@@ -1,0 +1,404 @@
+# Embervale
+
+Jednoosobowy prototyp voxelowy w Rust. Menu i gra korzystają z Bevy 0.17.3
+i wgpu, bez przeglądarki. Renderer dopuszcza natywne backendy `Backends::PRIMARY`
+(m.in. Vulkan, DX12 i Metal). Testy lokalne: Linux. Menu używa kamery 2D,
+ilustracji z `assets/menu` i fontu Lato Bold (`assets/menu/Lato-license.txt`).
+Podgląd postaci używa osobnej kamery 3D. Teren pojawia się dopiero po wyborze świata.
+
+## Język / Language
+
+Wybierz **Polski** lub **English** na dole menu głównego albo w pauzie (Esc).
+Zmiana działa od razu we wszystkich światach. Domyślny język to polski.
+Ustawienie `language.ron` znajduje się obok ustawień grafiki w katalogu danych.
+
+Select **English** or **Polski** in the main menu or the pause menu (Esc).
+The language is saved separately from your worlds. Custom world names never change.
+
+Pliki tłumaczeń: `assets/i18n/pl.ron` i `assets/i18n/en.ron`. Po edycji przełącz
+język na drugi i z powrotem lub uruchom grę ponownie. Instrukcje dla osób
+rozwijających grę: `CONTRIBUTING.md` w repozytorium.
+
+## Edytor postaci
+
+W menu głównym wybierz **Edytuj postać**. Dostępne rasy to człowiek, elf,
+mroczny elf, krasnolud, półelf, niziołek (półkrasnolud) i półmroczny elf. Wybierz płeć, próbki kolorów
+i obracaj model przyciskami `<` i `>`. **Zapisz postać** ustawia wygląd we
+wszystkich światach (`character.ron` w katalogu danych). Esc lub **Anuluj**
+porzuca zmiany. Rasa zmienia wygląd i limity HP/MP, ale nie kolizje.
+Stare profile wilkoczłeka, orka i smoczego ludu (także gnoma) są odczytywane odpowiednio jako
+półelf, niziołek (półkrasnolud) i półmroczny elf z zachowaniem wyboru kolorów.
+W ekwipunku model pokazuje założoną zbroję. Ręce postaci mają prosty, kanciasty
+kształt bez osobnych palców. W widoku pierwszoosobowym pusta ręka jest ustawiona
+pod innym kątem niż ręka trzymająca blok lub narzędzie z aktywnego pola paska.
+
+## Uruchamianie
+
+W katalogu z `Cargo.toml` (Rust 2024, narzędzia Cargo):
+
+```sh
+cargo run --locked --release
+```
+
+Po pierwszej kompilacji zależności kolejne uruchomienia są szybsze.
+Do lepszej wydajności gry użyj `cargo run --release` (osobna, dłuższa kompilacja).
+Wymagany jest zgodny sterownik GPU (na Linuksie Vulkan) i sesja graficzna.
+Wydanie przenośne: umieść `assets` obok pliku `embervale` lub `embervale.exe`.
+Nie trzeba uruchamiać gry z katalogu projektu. Wersja źródłowa korzysta z danych
+projektu, dzięki czemu zachowuje dotychczasowe zapisy Blockcrafta.
+
+| System | Grafika i budowanie | Domyślny katalog danych w wydaniu z paczki |
+|---|---|---|
+| Windows | DX12 lub Vulkan, Rust MSVC i Visual Studio Build Tools z C++ | `%LOCALAPPDATA%\\Embervale` |
+| macOS | Metal, Rust i Xcode Command Line Tools | `~/Library/Application Support/Embervale` |
+| Linux | Vulkan, X11 lub Wayland, pkg-config i biblioteki deweloperskie okien | `$XDG_DATA_HOME/Embervale` lub `~/.local/share/Embervale` |
+
+Jeżeli obok `assets` jest `portable.txt`, katalog `saves-v12`, `saves` lub `Cargo.toml`, dane są
+zapisywane lokalnie obok zasobów. Możesz wymusić inny katalog zmienną `EMBERVALE_DATA`. Starsza nazwa `KRESOWIR_DATA` też działa. Jeśli nie ma jeszcze katalogu Embervale, gra korzysta z istniejącego katalogu Kresowir.
+Przenieś do niego `saves-v12`, `graphics.ron` i `controls.ron`, aby zachować postęp i ustawienia.
+Workflow `.github/workflows/desktop.yml` testuje i pakuje program na trzech systemach
+po uruchomieniu w GitHub Actions. Nie obejmuje testów graficznych ani podpisywania pakietów.
+
+## Światy i tryby
+
+**Nowy świat** otwiera formularz nazwy i parametrów. Nazwa może mieć do 24 znaków,
+w tym polskie litery, cyfry i spacje. Enter tworzy świat przy aktywnym polu nazwy.
+**Kontynuuj** wczytuje ostatnio zapisany świat. **Moje światy** pokazuje wszystkie zapisy
+od najnowszego, po pięć na stronę. Nie ma stałego limitu miejsc. **Nazwa** zmienia tytuł.
+**Usuń** po potwierdzeniu przenosi zapis do kosza. Z kosza można go przywrócić lub
+po kolejnym potwierdzeniu usunąć trwale. Kopie migracyjne `.bak` pozostają na dysku.
+W **Sterowanie** kliknij skrót, naciśnij nowy klawisz i wybierz **Zastosuj**.
+Zajęte klawisze zamieniają się miejscami. Esc anuluje przypisywanie. Zmiany trafiają do `controls.ron`.
+Mysz, Esc, cyfry 1–9 i skrót M w pauzie pozostają stałe. Jeżeli starsza konfiguracja
+używa 8 lub 9 do innej akcji, zachowuje ona pierwszeństwo do zmiany przypisania.
+Każdy świat ma własny losowy seed, teren, stan gracza, tryb, ekwipunek i słońce.
+**Esc**, potem **M** zapisuje i wraca do wyboru. F5 zapisuje ręcznie.
+Gra zapisuje również przy tworzeniu, co 30 s gry, przy Esc i na żądanie zamknięcia okna.
+Nie zamykaj procesu siłą. Nowy generator używa osobnego katalogu `saves-v12`.
+Nowe pliki mają format `world-N-HEX.ron`, gdzie HEX to bajty UTF-8 nazwy zapisane
+szesnastkowo. Nie zmieniaj nazw ręcznie. Kosz używa rozszerzenia `.trash`.
+Nie uruchamiaj kilku instancji na tych samych zapisach.
+
+### Grafika, ładowanie i pauza
+
+**Ustawienia** w menu głównym i pauzie zmieniają zasięg widoku (2–24 chunki),
+pionowe pole widzenia (40–100°), cienie oraz synchronizację pionową. **Zastosuj**
+zapisuje wybór dla wszystkich światów w `graphics.ron` w katalogu danych.
+**Anuluj** i Esc odrzucają zmiany. Przywrócenie domyślnych też wymaga zatwierdzenia.
+
+Pasek podczas wejścia do gry pokazuje liczbę przygotowanych siatek chunków
+w początkowym obszarze widoku, bez ponownego liczenia kopii w pętli.
+Esc i utrata fokusu zatrzymują grę. W pauzie możesz zapisać świat, zmienić
+ustawienia, sprawdzić sterowanie, wznowić grę lub zapisać i wrócić do menu.
+
+### Rozmiar i granice nowego świata
+
+Wybierz **Nowy świat**, tryb, rodzaj granicy i jednostkę (1 chunk = 16 kratek na osi).
+Przejście na chunki zaokrągla promień w górę. Kliknij liczbę i wpisz 16–65 536
+kratek lub 1–4096 chunków. Enter zatwierdza, Backspace usuwa cyfrę, Esc anuluje.
+Możesz też użyć przycisków − i +. Kliknij **Stwórz świat**.
+Domyślny promień to 65 536 kratek (4096 chunków) z pętlą. Pełny świat ma 131 072 × 131 072 kratek, czyli 8192 × 8192 chunków. Gra ładuje tylko okolicę gracza. Rozmiar jest stały po utworzeniu.
+
+- Promień 10 000 (625 chunków) daje kwadrat 20 000 × 20 000. Na osiach X i Z
+  kratki mają numery od −10 000 do 9999. Granice leżą na −10 000 i +10 000.
+- **Bariera** zatrzymuje gracza także w locie. **Pętla** łączy przeciwległe
+  krawędzie na obu osiach. Teren po drugiej stronie widać przed przejściem;
+  można przez granicę budować i kopać. Przejście nie wyświetla komunikatu.
+  Pozycja jest widoczna tylko w diagnostyce F3. Ostrzeżenie dotyczy wyłącznie bariery.
+- Wersja deweloperska v12 zaczyna z pustą listą światów. Stare światy pozostają
+  w `saves` do użycia w poprzedniej wersji. Nie kopiuj ich do `saves-v12`:
+  zapis zawiera zmiany względem terenu generowanego z ziarna, a ten teren się zmienił.
+- Co 30 sekund aktywnej gry powstaje migawka świata. Serializacja, kopie i zapis
+  działają w tle. Zapis ręczny i wyjście czekają na wcześniejszy autozapis, a potem
+  zapisują najnowszy stan. Duże światy nadal wymagają czasu na utworzenie migawki.
+- Obok pliku świata gra zachowuje do trzech poprzednich stanów: `*.prev1.bak`
+  (najnowszy), `*.prev2.bak`, `*.prev3.bak`. Kopie migracyjne są niezależne.
+  **Odzyskiwanie:** zamknij grę, skopiuj bieżący plik `.ron` w bezpieczne miejsce,
+  a potem skopiuj wybraną kopię pod dokładną nazwę oryginalnego `.ron`.
+  Kopie pozostają pod dawną nazwą po zmianie nazwy lub usunięciu świata.
+- Przy zamykaniu okna w świecie gra czeka na udany zapis. W przypadku błędu
+  sprawdź wolne miejsce i uprawnienia katalogu zapisów, a potem ponów zapis.
+  Wymuszone zakończenie procesu nie daje takiej ochrony.
+- Limit pojedynczego zapisu wynosi 64 MiB, a konfiguracji lub katalogu języka 1 MiB.
+  Gra oczekuje zwykłych plików, nie dowiązań symbolicznych. Nieudana podmiana
+  pliku nie usuwa ostatniego zapisu. Pliki PNG terenu mają limit 4 MiB na kafelek.
+
+- **Kreatywny**: bez limitów materiałów i obrażeń. F przełącza lot,
+  Spacja wznosi, Shift obniża. Lot: 16 kratek/s, z Ctrl 40 kratek/s
+  (także w pionie). Kolizje nadal działają.
+- **Przetrwanie**: zacznij z pustym plecakiem. Przytrzymaj LPM na bloku,
+  aż pasek pokaże zakończenie kopania. Zebrany blok trafia na odpowiednią pozycję.
+  PPM zużywa jeden blok. C zamienia 1 drewno w 4 deski, V zamienia 4 kamienie
+  w 4 kamienne cegły. Wysoki upadek zadaje obrażenia. Po utracie całego zdrowia lub
+  wypadnięciu z mapy odradzasz się na środku, zachowując zasoby.
+
+## Życie, mana i doświadczenie
+
+| Rasa | Start HP / MP | Przyrost HP / MP na poziom |
+| --- | --- | --- |
+| Człowiek | 20 / 10 | +2 / +2 |
+| Elf | 18 / 18 | +2 / +3 |
+| Mroczny elf | 16 / 22 | +2 / +4 |
+| Krasnolud | 28 / 6 | +3 / +1 |
+| Półelf | 20 / 14 | +2 / +3 |
+| Niziołek | 22 / 8 | +3 / +1 |
+| Półmroczny elf | 18 / 16 | +2 / +3 |
+
+Awans dodaje przyrost do obecnych wartości, nie leczy do pełna. Limit każdej
+puli wynosi 9999. Odrodzenie odnawia obie pule. Zmiana rasy lub migracja z v1–7
+przelicza zasoby proporcjonalnie (HP w dół, minimum 1 dla żywej postaci).
+
+
+W przetrwaniu w lewym górnym rogu są paski życia (HP) i many (MP).
+Na poziomie 3 (200 XP) automatycznie uczysz się leczenia. **R** przywraca do 5 HP
+za 5 MP. Mana odnawia się w tempie 1 MP co 3 sekundy aktywnej gry.
+Skrót można zmienić w sterowaniu. **F3** pokazuje podpowiedzi i diagnostykę.
+
+Niebieski pierścień wokół numeru poziomu wypełnia się przeciwnie do ruchu wskazówek zegara co 100 XP. Zbieranie surowców,
+kopanie i ścinanie drzew nie dają XP. Doświadczenie zdobywasz wyłącznie w przetrwaniu:
+
+- **Warsztat**: złożenie prostego narzędzia +10 XP, kamiennego +20 XP. Same części nie dają XP.
+- **Uprawa**: wybierz kępę trawy na pasku i kliknij PPM na wierzchu wolnej ziemi lub darni.
+  Po 45 sekundach gry pojawiają się złote kłosy. Zbierz je LPM (+15 XP, 3 kępy).
+  Wcześniejszy zbiór zwraca jedną sadzonkę bez XP. Zniszczenie podłoża niszczy uprawę.
+  Możesz mieć do 256 upraw. Wzrost zatrzymuje się w menu, a zapis pamięta wiek roślin.
+- **Walka**: latające widmo ma 12 HP i atakuje z bliska. Celuj i przytrzymaj LPM
+  w odległości do 3,5 bloku. Miecz zadaje 6 obrażeń, sztylet 4, pięść 2.
+  Miecz lub sztylet trzeba wybrać na pasku. Broń zużywa się przy trafieniu. Pokonanie widma daje 30 XP.
+  Spotkania są tymczasowe, po wczytaniu świata widma pojawiają się na nowo.
+
+Doświadczenie i mana są zapisywane osobno dla każdego świata.
+Pasek nad widmem wskazuje jego bieżące zdrowie. Opis celu i postęp wydobycia widać u góry ekranu.
+
+## Wyświetlanie
+
+**Grafika → Obraz i wydajność**: wybierz okno, pełny ekran bez ramek (rozdzielczość
+pulpitu) lub pełny ekran wyłączny (tryby monitora głównego lub wykrytego zastępczo).
+Wybierz rozdzielczość przyciskami −/+ i kliknij **Zastosuj**. **Alt+Enter** przełącza
+okno i pełny ekran bez ramek. Gdy zapisany tryb wyłączny jest niedostępny, gra
+używa trybu bez ramek. Dla słabszych komputerów wybierz Wydajność, wyłącz cienie
+i ogranicz zasięg widoku.
+
+## Ekwipunek
+
+**E** otwiera plecak (27 pól) i pasek (9 pól). Po lewej są zakładki **Postać**
+i **Warsztat**. Strzałki zmieniają strony: materiały, części, narzędzia proste,
+narzędzia kamienne, ubrania, drewno i żelazo. W trybie kreatywnym dostępne są
+trzy ostatnie strony bez kosztów. E lub Esc zamyka okno.
+W grze widać animowaną rękę z wybranym blokiem, a w przetrwaniu także paski życia i many, poziom i pancerz.
+Materiały łączą się w stosy do 64 sztuk. Sprzęt zajmuje osobne pola. Pustą ręką możesz kopać, ale nie stawiać bloków.
+
+- LPM: przeciągnij stos albo kliknij źródło i cel. Zgodne stosy łączą się,
+  różne zamieniają miejscami. Cyfry 1–9 wskazują cel na pasku.
+- PPM wybiera połowę (w górę); kolejne PPM na innym polu odkładają po jednej sztuce.
+  Kliknij źródło ponownie, by anulować. Zaznaczenie nie wyjmuje przedmiotów z zapisu.
+- Shift + LPM zakłada odzież lub zbroję, a pozostałe przedmioty przenosi między plecakiem i paskiem. Sortuj scala i układa tylko plecak.
+- Katalog kreatywny pozwala zastąpić zawartość pola pełnym stosem (PPM: 1 sztuka).
+- W przetrwaniu kliknij przepis lub użyj C/V. Przy braku miejsca surowce nie znikają.
+- **Pierwszy kilof:** zbierz LPM patyk, 2 otoczaki i 3 kępy trawy. Na nowej mapie po obu
+  stronach punktu startowego leży po komplecie. Poza nimi losowe otoczaki pojawiają się na ok. 1/64 dostępnych pól trawiastych, częściej na skałach. Znaleziska nie blokują ruchu i nie odrastają.
+  W ekwipunku (domyślnie E) w warsztacie zrób linę z trawy, potem wybierz kilof na stronie „Proste narzędzia”.
+- Kamień i cegły wymagają kilofa, drewno, deski i rozbijanie skrzyni — siekiery.
+  Łopata przyspiesza kopanie ziemi i darni, miecz ścina liście, sztylet trawę i liście
+  zależnie od wybranego narzędzia. Tryb kreatywny omija wymagania.
+- Gotowe narzędzie trafia do pierwszego wolnego pola. Przełóż je na pasek
+  (Shift + klik lub przeciągnięcie), wybierz klawiszem 1–9 lub rolką myszy.
+  Kolorowy pasek pokazuje zużycie; nad paskiem widnieje liczba pozostałych użyć.
+  Narzędzia nie łączą się w stosy. Możesz je wyrzucić, podnieść i schować w skrzyni.
+  Po migracji starego świata narzędzia zachowują trwałość. Gdy brak miejsca,
+  pojawią się po zwolnieniu pola i powrocie do gry.
+- **Ulepszenie:** na stronie „Części narzędzi” wykonaj odpowiednią część (1 blok kamienia), potem
+  wybierz narzędzie na stronie „Kamienne narzędzia” (głowica, patyk i lina). Kamienne narzędzie nie zastępuje prostego. Wystarcza
+  na 96 użyć zamiast 12. Trwałość spada dopiero po udanym wydobyciu. Narzędzia mają
+  osobne miejsca; składniki i głowice można przenosić do skrzyni i wyrzucać, ale nie stawiać.
+- Pęknięcia i odpryski pokazują postęp. Puszczenie LPM lub zmiana celu przerywa kopanie.
+- Q wyrzuca jedną sztukę, Ctrl + Q cały stos. Podejdź do przedmiotu, by go zebrać.
+  Leżące obok siebie stosy tego samego materiału łączą się do 64 sztuk.
+  Przy pełnym plecaku wydobyty blok zostaje na ziemi. Limit: 256 stosów na świat;
+  po jego osiągnięciu gra blokuje wyrzucanie i nie usuwa bloku, jeśli nie ma gdzie go umieścić.
+
+### Garderoba
+
+Postać zaczyna w białych slipach; kobiecy model ma też biały stanik. Zmiana płci i kolorów nie zmienia statystyk.
+Kliknij recepturę w **Warsztacie**, aby wytworzyć przedmiot. W zakładce **Postać**
+przeciągnij go na odpowiednie pole: ubrania po lewej, pancerz po prawej. Od góry:
+głowa, tułów, nogi, stopy. Kliknij założoną część, by ją zdjąć, lub przeciągnij do plecaka.
+Przy wymianie dotychczasowa część trafia na miejsce nowej. Sprzęt można chować w skrzyni,
+wyrzucać i podnosić. Przy migracji założone rzeczy pozostają na postaci; pozostałe
+wracają do ekwipunku, gdy jest w nim miejsce.
+
+- Ubrania: liście i lina, 3% ochrony za część. Kolor tuniki wybierasz w edytorze.
+- Drewno: deski i dwie liny, 10% za część. Stare kamienne części przechodzą na drewniane.
+- Żelazo: zużywa odpowiednią drewnianą część z plecaka lub paska oraz żelazo, 14% za część.
+  Wydobywaj kilofem naturalny kamień na Y ≤ −5. Około co trzeci blok daje żelazo,
+  które trafia bezpośrednio do garderoby. Odtworzenie bloku nie odnawia złoża.
+- Ubrania i jedna warstwa pancerza sumują się (maksymalnie 68%). Ułamki ochrony
+  przed atakami i upadkami przechodzą na kolejne trafienia.
+
+## Skrzynie
+
+- Panel u góry pokazuje nazwę bloku, trwałość pasującego narzędzia i postęp kopania.
+  Przy skrzyni pokazuje liczbę zajętych pól bez otwierania magazynu.
+- W przetrwaniu kliknij trzeci przepis w ekwipunku: **8 desek → 1 skrzynia**.
+  W kreatywnym wybierz skrzynię z katalogu. Postaw ją jak zwykły blok.
+- PPM na skrzyni otwiera 27 pól magazynu obok plecaka. Aby zamiast otwierania
+  postawić blok przy skrzyni, przytrzymaj klawisz kucania (domyślnie Shift).
+- LPM przenosi, PPM dzieli stos lub odkłada sztukę. Shift + LPM przenosi między
+  magazynem i ekwipunkiem. Oba panele można niezależnie sortować.
+- „Odłóż zapasy” opróżnia tylko plecak, nie pasek. „Zabierz wszystko” przenosi
+  tyle, ile zmieści się w ekwipunku. Reszta pozostaje na miejscu.
+- E lub Esc zamyka okno. Przed rozbiciem skrzyni trzeba wyjąć jej zawartość.
+
+## Sterowanie domyślne
+
+| Klawisz | Działanie |
+| --- | --- |
+| F3 | FPS, średni i najdłuższy czas klatki z ostatniego okna 0,5 s, współrzędne chunka, siatki, instancje, zadania, kolejka i szacowany rozmiar geometrii |
+| Wznów / Esc w pauzie | Powrót do gry i przejęcie myszy |
+| WASD | Ruch (chód: 4,5 kratki/s) |
+| Mysz | Rozglądanie |
+| F | Włącz / wyłącz lot w trybie kreatywnym |
+| Spacja | Skok lub wznoszenie |
+| Ctrl (przytrzymaj) | Sprint (12 kratek/s) lub turbo w locie |
+| Shift (przytrzymaj) | Kucanie (1,8 kratki/s) z ochroną krawędzi lub opadanie w locie |
+| E | Postać i plecak |
+| Q / Ctrl + Q | Wyrzuć przedmiot / cały stos |
+| LPM / PPM | Usuwanie / stawianie bloku w zasięgu 6 jednostek |
+| 1–9 / rolka | Wybór miejsca na pasku |
+| Środkowy przycisk | Wybierz typ wskazanego bloku |
+| Esc | Pauza i uwolnienie myszy |
+| T | Włączenie / zatrzymanie powolnego ruchu słońca |
+| Strzałki lewo / prawo | Ręczna zmiana położenia słońca |
+| Zamknięcie okna | Wyjście |
+
+## Zakres prototypu
+
+- Teren z ziarna: równiny, doliny, skaliste grzbiety, polany i skupiska drzew o różnym pokroju.
+- Chunki 16 × 16; promień widoku 2–24 chunki (domyślnie 8 przy braku ustawień).
+  Mgła gęstnieje od 46% do 96% zasięgu. Renderer pomija odległe narożniki
+  kwadratu, zachowując zapas na ruch w obrębie chunka. Kolory są pakowane
+  do RGBA8, a indeksy do 16 bitów, jeśli pozwala na to liczba wierzchołków.
+  Siatki powstają w tle (`AsyncComputeTaskPool`), zaczynając od najbliższych,
+  i są współdzielone między kopiami tego samego fragmentu w pętli. Zadanie
+  otrzymuje ziarno, parametry i zmiany w obszarze 18 × 18 (z marginesem na AO).
+  Po edycji stara siatka pozostaje do podmiany; nieaktualne wyniki są odrzucane.
+  F3 pokazuje osobno liczbę siatek i liczbę instancji w kadrze po odrzuceniu przez kamerę.
+  Do cieni mogą być potrzebne również obiekty poza widokiem. F3 szacuje rozmiar atrybutów wierzchołków i indeksów unikalnych siatek,
+  nie całkowite użycie RAM ani VRAM.
+- Po edycji przebudowują się tylko dotknięte chunki i sąsiedzi na granicy.
+- Kolizje prostopadłościanu gracza, grawitacja i skok, powrót po upadku poza mapę.
+- Własna perspektywa ręki (63°) niezależna od FOV świata, ortograficzny podgląd postaci.
+- Autorskie tekstury 32 × 32 Embervale. Z bliska pozostają ostre piksele,
+  w oddali gra płynnie miesza pięć poziomów szczegółowości atlasu.
+  W pełni oświetlone sąsiadujące ściany z tym samym kafelkiem łączą się
+  w prostokąty do 4 × 4 bloków. Tekstura powtarza się co blok; narożniki
+  z cieniowaniem zachowują indywidualne wierzchołki.
+- Trawa: kolorowy wierzch i osobna nakładka boków; spód to ziemia.
+- Drewno: osobne tekstury kory i przekroju; liście: maska alfa i ukośne gałązki na brzegach bliskich koron.
+- Voxelowe ambient occlusion na narożnikach, również na granicach chunków.
+- HDR, światło nieba i odbicie od gruntu liczone w shaderze, ciepłe światło niskiego słońca.
+- **Lżejsze efekty** (domyślnie włączone także przy starszej konfiguracji): bez MSAA i bloom,
+  niebo z chmurami i poświatą (`sky.wgsl`), sprzętowe filtrowanie cieni, mapy cieni 1024.
+  Zachowany jest zasięg i liczba kaskad wybranego profilu. Po wyłączeniu tej opcji gra używa atmosfery Bevy i bloom zamiast nieba z chmurami:
+- **Wydajność** (domyślnie): bez MSAA, 2–3 kaskady cieni 1024.
+  **Jakość**: MSAA ×4, 4 kaskady 2048. Zasięg cieni jest ograniczony
+  zasięgiem terenu i wynosi maksymalnie 72 jednostki w trybie wydajności lub 100 w jakości.
+- Na dalekich siatkach gra pomija naturalne kępy trawy, patyki i otoczaki.
+  Zmiana dotyczy tylko rysowania, nie dotyczy upraw, drzew ani położonych bloków.
+- W obu profilach teren korzysta z `assets/terrain.wgsl`. Shader liczy rozproszone oświetlenie
+  jednego słońca i nieba bez przeglądania list lokalnych świateł. Zachowuje wycięcia
+  roślinności, cieniowanie narożników, mgłę i cienie zgodne z ustawieniami.
+  Przy ręcznej aktualizacji kopiuj razem program i cały katalog `assets`.
+- Prosty HUD i celownik. Dno świata jest niezniszczalne.
+
+Wysokość: 385 warstw od Y=−128 (niezniszczalne dno) do Y=256 włącznie.
+Poziom morza Y=0 to punkt odniesienia generatora.
+Brak wody i multiplayera.
+Kod gry jest w Rust; sterownik Vulkan i zależności systemowego okna pozostają
+natywnymi komponentami systemu operacyjnego.
+
+## Zależności
+
+Zapis: `serde` i `ron`, PNG: `image`. Silnik: `bevy`, z jawnie wybranymi funkcjami:
+rendering 3D/PBR, zasoby, okno Wayland/X11, wejście, UI i wbudowana czcionka.
+Włączono również `bevy_post_process` dla efektu bloom.
+Nie włączono domyślnego zestawu funkcji, audio ani gamepadów.
+Cargo pobiera także wymagane zależności pośrednie, w tym wgpu i bindingi Vulkan.
+`Cargo.lock` utrwala rozwiązaną wersję całego zestawu zależności.
+
+## Weryfikacja
+
+Porównanie CPU: `cargo test --locked compare_sizes -- --ignored --nocapture`.
+Oba rozmiary obejmują ten sam kwadrat 128 × 128, dla trzech ziaren i 12 przebiegów.
+Czasy w µs dotyczą budowy całego obszaru i średniej z 48 edycji z przebudową
+sąsiadów. Test sprawdza zgodność liczby wierzchołków. Nie mierzy GPU ani FPS.
+Do pomiaru wydajności użyj `--release` zamiast porównywania różnych profili.
+
+```sh
+cargo fmt --check
+cargo check --locked
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+cargo run --locked -- --smoke-test
+```
+
+Tryb `--smoke-test` otwiera prawdziwe okno i kończy aplikację po 180
+aktualizacjach plus oczekiwanie na siatki (do 1200 dodatkowych klatek).
+`--fixed-view` ustawia stałą kamerę bez zrzutu. `--profile-render` włącza
+diagnostykę przebiegów renderowania tylko podczas testu.
+Test sprawdza inicjalizację aplikacji i renderera, ale nie zastępuje
+ręcznego testowania sterowania i oceny obrazu. Backend i wybrany adapter są
+wypisywane w logach startowych.
+
+Zrzut okna podczas testu można zapisać poleceniem:
+
+```sh
+BLOCKCRAFT_SCREENSHOT=/tmp/blockcraft.png cargo run --locked -- --smoke-test
+```
+
+Zrzut wymusza stały widok i jest zlecany dopiero po pomiarze; test czeka wtedy
+jeszcze 60 aktualizacji na zapis. Dla stałego widoku dodanie `--sun-view`
+ustawia kamerę testową w stronę słońca, a `--grove-view` tworzy testowe drzewo i zbliżenie; zwykła gra nie zmienia swojej kamery.
+
+## Tekstury i słońce
+
+### Jak narysować i podmienić teksturę
+
+1. Utwórz kwadrat 32 × 32 px w edytorze pixel art. Użyj ołówka bez wygładzania.
+   Dopasuj przeciwne krawędzie, żeby materiał można było powtarzać.
+2. Eksportuj do PNG RGB/RGBA, bez marginesów. Gra przyjmuje też kwadraty
+   8–512 px, skaluje do 32 × 32 bez wygładzania. Zachowaj kopie oryginałów.
+3. Podmień odpowiedni plik w `assets`:
+
+| PNG | Zastosowanie |
+| --- | --- |
+| `stone.png`, `dirt.png`, `planks.png`, `bricks.png` | Pełny kolor na wszystkich ścianach kamienia, ziemi, desek i cegieł |
+| `grass_block_top.png` | Kolorowa góra trawy |
+| `grass_block_side.png` | Kolorowa baza boku; spód bloku korzysta z ziemi |
+| `grass_block_side_overlay.png` | Kolorowe źdźbła na przezroczystym tle |
+| `oak_log.png`, `oak_log_top.png` | Kora oraz przekrój góra/dół |
+| `oak_sprigs.png` | Ażurowe gałązki; nasada na dole tekstury |
+| `oak_leaves.png` | Kolorowe liście, alfa poniżej 128 tworzy otwory |
+
+4. Uruchom ponownie grę. Nie trzeba kompilować po zmianie PNG. Przy pierwszym
+   starcie i po zmianie zawartości gra buduje `.cache/atlas.png` z obramowaniem
+   po 8 px. Nie edytuj atlasu ręcznie. Aby wymusić odbudowę, usuń `.cache/atlas.key`.
+   Brakujące lub błędne grafiki zastępuje szachownica (nakładkę – przezroczystość).
+
+Nowy rodzaj bloku wymaga kodu: dodaj `Tile` i nazwę w `FILES` w `src/textures.rs`
+(w tej samej kolejności, nakładka ostatnia, zaktualizuj `COUNT`), `Block`, `ALL`,
+`name` i `tile` w `src/world.rs`, skrót w `src/game.rs` oraz źródło surowca.
+Zmiana długości plecaka wymaga migracji starych zapisów. `sun.png` nie jest używany.
+
+Słońce to dysk renderowany przez shader nieba lub model atmosfery, powiązany z tym samym światłem
+kierunkowym, które oświetla teren. Nie jest obiektem z kolizją ani symulacją
+astronomiczną. Dysk jest celowo powiększony do testów, ekspozycja jest rozjaśniona
+dla czytelności tekstur. Ruch obejmuje tylko dzień i zatrzymuje się przed horyzontem;
+nie ma jeszcze nocy, księżyca ani gwiazd.
+
+Tekstury bloków, znalezisk, liny i głowic oraz sześć faz pękania
+można odtworzyć poleceniami `python3 tools/art.py` i następnie `python3 tools/woodland.py` (wymaga Pillow, nadpisuje te PNG).
+Wygładzone ikony interfejsu generuje osobno `python3 tools/ui_icons.py`.
+Pełna ściana ma 32 × 32 piksele. W atlasie patyk zajmuje 30 × 22 (łącznie z przezroczystym
+marginesem), a trawa 32 × 19. Otoczak próbkuje kamień w skali 32 pikseli na blok,
+z pionowymi bokami i kwadratową podstawą. Do gry wystarczą gotowe grafiki, bez Pythona.

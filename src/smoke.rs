@@ -1,0 +1,108 @@
+use crate::player;
+use bevy::prelude::*;
+// Optional close-up fixture lives only in the unsaved smoke world.
+pub fn scene() -> crate::World {
+    use crate::Block;
+    let mut w = crate::World::generate(0, default());
+    if std::env::args().any(|s| s == "--grove-view") {
+        for y in 0..=7 {
+            w.set(IVec3::new(-2, y, 0), Some(Block::Wood));
+        }
+        for x in -2i32..=2 {
+            for z in -2i32..=2 {
+                for y in 6..=9 {
+                    if x.abs() + z.abs() <= 3 - (y - 7i32).max(0) && (x != 0 || z != 0 || y > 7) {
+                        w.set(IVec3::new(x - 2, y, z), Some(Block::Leaves));
+                    }
+                }
+            }
+        }
+        w.set(IVec3::new(1, 6, 2), Some(Block::Leaves));
+    }
+    w
+}
+/// Optional bounded graphical run for checking renderer initialization and frames.
+#[allow(clippy::too_many_arguments)]
+pub fn smoke_test(
+    (mut last, mut times): (Local<Option<std::time::Instant>>, Local<Vec<f64>>),
+    mut frames: Local<u32>,
+    chunks: Res<crate::ChunkEntities>,
+    mut warm: Local<u32>,
+    mut exit: MessageWriter<AppExit>,
+    mut commands: Commands,
+    visible: Single<&bevy::camera::visibility::VisibleEntities, With<player::Player>>,
+    diagnostics: Res<bevy::diagnostic::DiagnosticsStore>,
+    mut camera: Single<&mut Transform, With<player::Player>>,
+) {
+    if *frames == 59 && !chunks.ready() && *warm < 1200 {
+        *warm += 1;
+        return;
+    }
+    if *frames == 59 {
+        info!("meshes {:?}, extra warmup {}", chunks.progress(), *warm);
+        info!(
+            "Mesh buffers: {:.2} MiB",
+            chunks.geometry_bytes() as f64 / 1048576.
+        );
+    }
+    *frames += 1;
+    if (60..=180).contains(&*frames) {
+        let now = std::time::Instant::now();
+        if let Some(previous) = last.replace(now) {
+            times.push(now.duration_since(previous).as_secs_f64() * 1000.);
+        }
+    }
+    let screenshot = std::env::var("BLOCKCRAFT_SCREENSHOT").ok();
+    if screenshot.is_some() || std::env::args().any(|a| a == "--fixed-view") {
+        // Stable verification view, independent of focus and desktop mouse events.
+        let target = if std::env::args().any(|arg| arg == "--sun-view") {
+            Vec3::new(23., 83., -63.)
+        } else {
+            Vec3::new(0., 5., -8.)
+        };
+        **camera = if std::env::args().any(|a| a == "--grove-view") {
+            Transform::from_xyz(2.4, 7.4, 4.7).looking_at(Vec3::new(0.4, 6.35, 1.9), Vec3::Y)
+        } else {
+            Transform::from_xyz(-18., 20., 28.).looking_at(target, Vec3::Y)
+        };
+    }
+    if *frames == 180 {
+        info!("camera chunks {:?}", chunks.in_camera(&visible));
+        for entry in diagnostics.iter() {
+            if let Some(value) = entry.average() {
+                info!("{} {:.3}", entry.path(), value);
+            }
+        }
+        let secs = times.iter().sum::<f64>() / 1000.;
+        times.sort_unstable_by(f64::total_cmp);
+        info!(
+            "Frame ms: median {:.2}, p95 {:.2}, max {:.2}",
+            (times[59] + times[60]) / 2.,
+            times[113],
+            times[119]
+        );
+        info!(
+            "120 frames: {:.2} FPS, {:.2} ms/frame",
+            120. / secs,
+            secs * 1000. / 120.
+        );
+        info!(
+            "Over 60 FPS budget: {}/{}",
+            times.iter().filter(|&&ms| ms > 1000. / 60.).count(),
+            times.len()
+        );
+        // Request readback after the last interval, then allow time for PNG encoding.
+        if let Some(path) = screenshot.as_ref() {
+            commands
+                .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
+                .observe(bevy::render::view::screenshot::save_to_disk(path.clone()));
+        }
+    }
+    if *frames == if screenshot.is_some() { 240 } else { 180 } {
+        info!(
+            "Smoke test: zakonczono {} aktualizacji aplikacji.",
+            *frames + *warm
+        );
+        exit.write(AppExit::Success);
+    }
+}

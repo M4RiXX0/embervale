@@ -1,0 +1,14 @@
+/target
+/saves
+/saves-v12
+/.cache
+/graphics.ron
+/graphics.tmp
+/controls.ron
+/controls.tmp
+
+/character.ron
+/character.tmp
+
+/language.ron
+/language.tmp

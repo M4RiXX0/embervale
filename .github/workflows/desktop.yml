@@ -1,0 +1,38 @@
+name: Embervale desktop
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux window libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libx11-dev libxi-dev libxkbcommon-dev libwayland-dev libxrandr-dev libxcursor-dev libxinerama-dev
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: cargo +stable fmt --check
+      - run: cargo +stable test --locked
+      - run: cargo +stable clippy --locked --all-targets -- -D warnings
+      - run: cargo +stable build --release --locked
+      - name: Bundle binary and assets (no user data)
+        shell: bash
+        run: |
+          mkdir Embervale
+          cp -R assets README.md Embervale/
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp target/release/embervale.exe Embervale/
+            mv Embervale Embervale-Windows
+          else
+            cp target/release/embervale Embervale/
+            tar czf "Embervale-$RUNNER_OS.tar.gz" Embervale
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Embervale-${{ runner.os }}-${{ runner.arch }}
+          path: Embervale-*
+          if-no-files-found: error
