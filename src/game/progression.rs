@@ -28,7 +28,10 @@ impl Race {
 }
 impl Stats {
     pub fn pools(&self) -> Pools {
-        self.race.pools(self.level())
+        let mut pools = self.race.pools(self.level());
+        pools.hp = (pools.hp + 3 * self.attribute(2)).min(9999);
+        pools.mp = (pools.mp + 3 * self.attribute(4)).min(9999);
+        pools
     }
     pub fn level(&self) -> u32 {
         1 + self.xp / 100
@@ -49,6 +52,8 @@ impl Stats {
     }
     pub fn restore(&mut self) {
         let max = self.pools();
+        self.training.stamina = self.max_stamina();
+        self.sprinting = false;
         self.hp = max.hp;
         self.mana.0 = max.mp as f32;
     }
@@ -78,11 +83,14 @@ impl Stats {
             return Err("error.mana");
         }
         self.mana.0 -= 5.;
-        self.hp = (self.hp + 5).min(max);
+        self.hp =
+            (self.hp + 5 + self.attribute(4) / 2 + 3 * u32::from(self.training.talent == Some(1)))
+                .min(max);
         Ok(())
     }
     pub(super) fn regenerate(&mut self, dt: f32) {
-        self.mana.0 = (self.mana.0 + dt / 3.).min(self.pools().mp as f32);
+        self.mana.0 = (self.mana.0 + dt * (1. + self.attribute(5) as f32 * 0.1) / 3.)
+            .min(self.pools().mp as f32);
     }
 }
 #[cfg(test)]

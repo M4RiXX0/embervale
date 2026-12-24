@@ -2,6 +2,8 @@
 mod gear;
 pub use gear::{Gear, Layer};
 mod progression;
+mod training;
+pub use training::{Discipline, Training};
 mod save;
 use crate::pack::Chest;
 use crate::{
@@ -31,6 +33,10 @@ impl Default for Belt {
 pub struct Stats {
     #[serde(default)]
     pub pack: Pack,
+    #[serde(default)]
+    pub training: Training,
+    #[serde(skip)]
+    pub sprinting: bool,
     #[serde(default)]
     pub tools: [u8; 3],
     #[serde(default)]

@@ -57,6 +57,12 @@ impl bevy::pbr::MaterialExtension for TerrainLighting {
 
 fn main() {
     let smoke = std::env::args().any(|a| a == "--smoke-test");
+    let preview = smoke && std::env::args().any(|a| a == "--training-view");
+    let mut ui = menu::Menu::start();
+    if preview {
+        ui.page = menu::Page::Inventory;
+        ui.training = true;
+    }
     let mut app = App::new();
     app.insert_resource(i18n::Locale::load())
         .insert_resource(ClearColor(Color::srgb(0.46, 0.72, 0.94)))
@@ -72,12 +78,13 @@ fn main() {
         })
         .insert_resource(graphics::Graphics::load())
         .insert_resource(Controls::load())
-        .insert_resource(menu::Menu::start())
+        .insert_resource(ui)
         .insert_resource(game::Session {
             menu: !smoke,
             slot: usize::from(!smoke),
             stats: game::Stats {
-                creative: true,
+                creative: !preview,
+                xp: if preview { 490 } else { 0 },
                 hp: 20,
                 ..default()
             },
@@ -156,7 +163,7 @@ fn main() {
                 hand::animate,
                 target::update.after(interaction::edit_blocks),
                 impact::update.after(interaction::edit_blocks),
-                vitals::update,
+                (vitals::update, vitals::stamina),
                 hud::update_hud,
                 smoke::smoke_test.run_if(move || smoke),
             )

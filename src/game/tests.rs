@@ -566,3 +566,30 @@ fn tools_roundtrip_and_invalid_condition_is_rejected() {
     }
     fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn v12_training_upgrade_preserves_xp_and_rejects_overspending() {
+    let path = std::env::temp_dir().join(format!("ember-rpg-{}.ron", std::process::id()));
+    let old = "(version:12,stats:(creative:false,hp:19,xp:235,mana:8.,selected:0,bag:(0,0,0,0,0,0,0),seed:123),pos:(0.5,50.,0.5),player:(velocity:0.,grounded:false,yaw:0.,pitch:0.,flying:false,crouched:false),sun:(angle:0.65,moving:false),settings:Some((radius:16,wrap:true)))";
+    fs::write(&path, old).unwrap();
+    let (mut data, _) = Save::read(&path).unwrap();
+    assert_eq!(data.stats.available(), 4);
+    data.version = SAVE_VERSION;
+    data.stats.invest(2);
+    data.stats.invest(4);
+    data.stats.specialize(0);
+    data.stats.sprint(true, 1.);
+    data.stats.practice(Discipline::Combat, 30);
+    data.write(&path).unwrap();
+    let (restored, _) = Save::read(&path).unwrap();
+    assert_eq!(restored.stats.training, data.stats.training);
+    assert_eq!(
+        (restored.stats.hp, restored.stats.mana.0, restored.stats.xp),
+        (22, 11., 235)
+    );
+    assert_eq!(restored.stats.training.stamina, 88.);
+    data.stats.training.attributes[0] = 3;
+    data.write(&path).unwrap();
+    assert!(Save::read(&path).is_err());
+    fs::remove_file(path).unwrap();
+}

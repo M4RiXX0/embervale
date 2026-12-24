@@ -28,11 +28,14 @@ impl Stats {
                     && matches!(world.block(p - IVec3::Y), Some(Block::Grass | Block::Dirt))
             })
     }
+    fn growth_rate(&self) -> f32 {
+        1. + self.rank(crate::game::Discipline::Farm) as f32 * 0.03
+    }
     pub fn remaining(&self, p: IVec3) -> Option<u8> {
         self.crops
             .iter()
             .find(|c| c.pos == p.to_array())
-            .map(|c| (GROW - c.age).ceil() as u8)
+            .map(|c| ((GROW - c.age) / self.growth_rate()).ceil() as u8)
     }
     pub fn plant(&mut self, world: &mut World, pos: IVec3) -> Result<(), &'static str> {
         let Some(p) = world.settings.canonical(pos) else {
@@ -91,7 +94,34 @@ pub struct Encounter {
     pub(crate) hp: u8,
     spawn: f32,
     attack: f32,
-    swing: f32,
+    pub strike: Option<Strike>,
+}
+/// Fixed timing per swing: the render pose and hit window share the same phase.
+#[derive(Clone, Copy)]
+pub struct Strike {
+    pub blade: Option<usize>,
+    pub phase: f32,
+    duration: f32,
+    resolved: bool,
+    landed: bool,
+}
+impl Strike {
+    pub const CONTACT: f32 = 0.4;
+    fn new(blade: Option<usize>, stats: &Stats) -> Self {
+        let seconds = match blade {
+            Some(3) => 0.48,
+            Some(4) => 0.29,
+            _ => 0.4,
+        };
+        let haste = stats.attribute(1) * 2 + stats.rank(crate::game::Discipline::Combat);
+        Self {
+            blade,
+            phase: 0.,
+            duration: seconds / (1. + haste as f32 / 100.),
+            resolved: false,
+            landed: false,
+        }
+    }
 }
 pub const WISP_HP: u8 = 12;
 impl Encounter {
@@ -135,12 +165,18 @@ pub fn tick(
         return;
     }
     let dt = time.delta_secs();
+    let growth = s.stats.growth_rate();
     for c in &mut s.stats.crops {
-        c.age = (c.age + dt).min(GROW);
+        c.age = (c.age + dt * growth).min(GROW);
     }
     let eye = camera.translation;
     let e = &mut s.encounter;
-    e.swing -= dt;
+    if let Some(strike) = &mut e.strike {
+        strike.phase = (strike.phase + dt / strike.duration).min(1.);
+        if strike.phase >= 1. && strike.resolved {
+            e.strike = None;
+        }
+    }
     e.attack -= dt;
     e.target = None;
     if e.hp == 0 {
@@ -178,7 +214,7 @@ pub fn tick(
         }
     } else if e.attack <= 0. && clear(&world, eye, d) {
         e.attack = 2.5;
-        s.stats.fall_damage(2);
+        s.stats.take_damage(2);
         s.notify("reward.attack");
     }
 }
@@ -189,6 +225,15 @@ pub fn interact(
     mouse: &ButtonInput<MouseButton>,
 ) -> bool {
     let e = &mut s.encounter;
+    let blade = [3, 4].into_iter().find(|&i| s.stats.uses(i) > 0);
+    if e.strike.is_some_and(|a| a.blade != blade) {
+        e.strike = None;
+    }
+    let contact = e.strike.as_mut().is_some_and(|a| {
+        let hit = !a.resolved && a.phase >= Strike::CONTACT;
+        a.resolved |= hit;
+        hit
+    });
     if e.hp == 0 {
         return false;
     }
@@ -214,19 +259,26 @@ pub fn interact(
         return false;
     }
     e.target = Some(e.hp);
-    if mouse.pressed(MouseButton::Left) && e.swing <= 0. {
-        let blade = [3, 4].into_iter().find(|&i| s.stats.uses(i) > 0);
+    if mouse.pressed(MouseButton::Left) && e.strike.is_none() {
+        e.strike = Some(Strike::new(blade, &s.stats));
+    }
+    if contact {
+        if let Some(strike) = &mut e.strike {
+            strike.landed = true;
+        }
         let damage = match blade {
             Some(3) => 6,
             Some(_) => 4,
             None => 2,
-        };
+        } + s.stats.attribute(0) as u8
+            + u8::from(s.stats.training.talent == Some(2));
         if let Some(i) = blade {
             s.stats.wear(i);
         }
-        e.swing = 0.4;
+
         if e.hurt(damage) {
-            s.reward(30, "reward.spirit");
+            let xp = s.stats.practice(crate::game::Discipline::Combat, 30);
+            s.reward(xp, "reward.spirit");
         } else {
             e.target = Some(e.hp);
         }
@@ -288,7 +340,7 @@ pub fn display(
             let d = e.relative(&world, eye);
             let mut tf = Transform::from_translation(eye + d);
             tf.rotation = Quat::from_rotation_y((-d.x).atan2(-d.z));
-            if e.swing > 0.25 {
+            if e.strike.is_some_and(|a| a.landed && a.phase < 0.72) {
                 tf.scale = Vec3::splat(0.84);
             }
             show(tf, &art.spirit);
@@ -358,7 +410,14 @@ mod tests {
         w.set(wall, None);
         assert!(interact(&mut s, &w, &camera, &mouse));
         assert_eq!(s.stats.xp, 80);
-        s.encounter.swing = 0.;
+        assert_eq!(s.encounter.hp, 4);
+        s.encounter.strike.as_mut().unwrap().phase = Strike::CONTACT;
+        assert!(interact(&mut s, &w, &camera, &mouse));
+        assert!(interact(&mut s, &w, &camera, &mouse));
+        assert_eq!(s.encounter.hp, 2);
+        s.encounter.strike = None;
+        assert!(interact(&mut s, &w, &camera, &mouse));
+        s.encounter.strike.as_mut().unwrap().phase = 0.95;
         assert!(interact(&mut s, &w, &camera, &mouse));
         assert!(!interact(&mut s, &w, &camera, &mouse));
         assert_eq!(s.stats.xp, 110);

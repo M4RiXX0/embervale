@@ -14,25 +14,38 @@ impl Style<'_> {
         let page = m
             .workshop
             .map(|i| if stats.creative { i.max(4) } else { i });
+        let training = m.training && !stats.creative;
+        let width = if stats.creative { 185. } else { 120. };
         p.spawn(row()).with_children(|q| {
             self.button(
                 q,
                 self.locale.text("inventory.armor"),
                 Action::Workshop(None),
-                page.is_none(),
-                185.,
+                page.is_none() && !training,
+                width,
             );
+            if !stats.creative {
+                self.button(
+                    q,
+                    self.locale.text("rpg.title"),
+                    Action::Training,
+                    training,
+                    width,
+                );
+            }
             {
                 self.button(
                     q,
                     self.locale.text("inventory.workshop"),
                     Action::Workshop(Some(if stats.creative { 4 } else { 0 })),
                     page.is_some(),
-                    185.,
+                    width,
                 );
             }
         });
-        if let Some(page) = page {
+        if training {
+            self.training_panel(p, stats);
+        } else if let Some(page) = page {
             self.workshop(p, stats, page, icons);
         } else {
             self.armor(p, stats, m, icons);

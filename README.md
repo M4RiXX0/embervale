@@ -132,6 +132,28 @@ Domyślny promień to 65 536 kratek (4096 chunków) z pętlą. Pełny świat ma 
   w 4 kamienne cegły. Wysoki upadek zadaje obrażenia. Po utracie całego zdrowia lub
   wypadnięciu z mapy odradzasz się na środku, zachowując zasoby.
 
+## Rozwój w przetrwaniu — E → Rozwój
+
+Za każde 100 XP dostajesz poziom. Pierwsze 60 awansów daje po 2 punkty, również
+za poziomy zdobyte w starszych światach. Kliknięcie wiersza z plusem wydaje punkt
+na stałe (maks. 20 na atrybut). Siła zwiększa obrażenia wręcz o 1, Zręczność tempo
+ataków o 2%, Witalność daje 3 HP, Wytrwałość 5 wytrzymałości, Intelekt 3 MP
+i 1 leczenia za każde 2 punkty, a Duch 10% bazowej regeneracji many.
+
+Od poziomu 3 można swobodnie zmieniać jeden aktywny talent: Biegacz zmniejsza koszt
+sprintu z 18 do 12/s, Uzdrowiciel dodaje 3 do leczenia, Szermierz 1 do obrażeń wręcz.
+Zielony pasek znika po odzyskaniu wytrzymałości (14/s). Po wyczerpaniu trzeba
+odzyskać 20 punktów przed kolejnym sprintem. Tryb kreatywny nie ma tego limitu.
+
+Co 5 wykonanych narzędzi, dojrzałych zbiorów lub pokonanych widm rośnie ranga
+odpowiedniej umiejętności (maks. 10). Każda ranga Rzemiosła zwiększa tempo pracy
+pasującym narzędziem o 2,5%, Uprawy przyspiesza wzrost o 3%, a Walki atak o 1%.
+Nagrody XP za zbiory i wytwarzanie maleją wraz z odpowiednią rangą.
+
+Format zapisu v13 używa nadal generatora i katalogu `saves-v12`. Przy pierwszym
+zapisie po migracji gra tworzy kopię starego pliku. Starszy program nie odczyta v13.
+Podgląd bez użycia własnego świata: `cargo run --locked -- --smoke-test --training-view`.
+
 ## Życie, mana i doświadczenie
 
 | Rasa | Start HP / MP | Przyrost HP / MP na poziom |
@@ -150,20 +172,20 @@ przelicza zasoby proporcjonalnie (HP w dół, minimum 1 dla żywej postaci).
 
 
 W przetrwaniu w lewym górnym rogu są paski życia (HP) i many (MP).
-Na poziomie 3 (200 XP) automatycznie uczysz się leczenia. **R** przywraca do 5 HP
-za 5 MP. Mana odnawia się w tempie 1 MP co 3 sekundy aktywnej gry.
+Na poziomie 3 (200 XP) automatycznie uczysz się leczenia. **R** przywraca bazowo do 5 HP
+za 5 MP. Mana odnawia się bazowo w tempie 1 MP co 3 sekundy aktywnej gry.
 Skrót można zmienić w sterowaniu. **F3** pokazuje podpowiedzi i diagnostykę.
 
 Niebieski pierścień wokół numeru poziomu wypełnia się przeciwnie do ruchu wskazówek zegara co 100 XP. Zbieranie surowców,
 kopanie i ścinanie drzew nie dają XP. Doświadczenie zdobywasz wyłącznie w przetrwaniu:
 
-- **Warsztat**: złożenie prostego narzędzia +10 XP, kamiennego +20 XP. Same części nie dają XP.
+- **Warsztat**: złożenie prostego narzędzia +2–10 XP, kamiennego +3–20 XP. Same części nie dają XP.
 - **Uprawa**: wybierz kępę trawy na pasku i kliknij PPM na wierzchu wolnej ziemi lub darni.
-  Po 45 sekundach gry pojawiają się złote kłosy. Zbierz je LPM (+15 XP, 3 kępy).
+  Po maksymalnie 45 sekundach gry pojawiają się złote kłosy. Zbierz je LPM (+1–6 XP, 3 kępy).
   Wcześniejszy zbiór zwraca jedną sadzonkę bez XP. Zniszczenie podłoża niszczy uprawę.
   Możesz mieć do 256 upraw. Wzrost zatrzymuje się w menu, a zapis pamięta wiek roślin.
 - **Walka**: latające widmo ma 12 HP i atakuje z bliska. Celuj i przytrzymaj LPM
-  w odległości do 3,5 bloku. Miecz zadaje 6 obrażeń, sztylet 4, pięść 2.
+  w odległości do 3,5 bloku. Bazowo miecz zadaje 6 obrażeń co 0,48 s, sztylet 4 co 0,29 s, pięść 2 co 0,4 s. Cel musi być w zasięgu w chwili trafienia (40% zamachu).
   Miecz lub sztylet trzeba wybrać na pasku. Broń zużywa się przy trafieniu. Pokonanie widma daje 30 XP.
   Spotkania są tymczasowe, po wczytaniu świata widma pojawiają się na nowo.
 
@@ -181,7 +203,7 @@ i ogranicz zasięg widoku.
 
 ## Ekwipunek
 
-**E** otwiera plecak (27 pól) i pasek (9 pól). Po lewej są zakładki **Postać**
+**E** otwiera plecak (27 pól) i pasek (9 pól). Po lewej są zakładki **Postać**, **Rozwój** (przetrwanie)
 i **Warsztat**. Strzałki zmieniają strony: materiały, części, narzędzia proste,
 narzędzia kamienne, ubrania, drewno i żelazo. W trybie kreatywnym dostępne są
 trzy ostatnie strony bez kosztów. E lub Esc zamyka okno.

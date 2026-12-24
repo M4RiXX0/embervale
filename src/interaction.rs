@@ -128,6 +128,11 @@ pub fn edit_blocks(
                     3.
                 }
             });
+            let speed = if tool.is_some() {
+                speed * (1. + s.stats.rank(game::Discipline::Craft) as f32 * 0.025)
+            } else {
+                speed
+            };
             let progress = last.filter(|(p, _)| *p == hit).map_or(0., |(_, v)| v)
                 + time.delta_secs().min(0.1) * speed / duration;
             if progress < 1. {
@@ -137,7 +142,10 @@ pub fn edit_blocks(
             let canonical = world.settings.canonical(hit).unwrap();
             if block == Block::Tuft && s.stats.remaining(canonical).is_some() {
                 match s.stats.harvest(canonical) {
-                    Ok(true) => s.reward(15, "play.yield"),
+                    Ok(true) => {
+                        let xp = s.stats.practice(game::Discipline::Farm, 6);
+                        s.reward(xp, "play.yield");
+                    }
                     Ok(false) => s.notify("play.seedling"),
                     Err(msg) => {
                         s.notify(msg);

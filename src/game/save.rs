@@ -10,7 +10,7 @@ use std::{
     path::Path,
 };
 const MAX_BYTES: usize = 64 * 1024 * 1024;
-pub(super) const SAVE_VERSION: u8 = 12;
+pub(super) const SAVE_VERSION: u8 = 13;
 #[derive(Serialize, Deserialize)]
 pub(super) struct Save {
     pub(super) version: u8,
@@ -72,6 +72,8 @@ impl Save {
         if !matches!(save.version, 1..=SAVE_VERSION)
             || (save.version != 1 && !save.blocks.is_empty())
             || (save.version == 1 && (!save.edits.is_empty() || save.blocks.len() > 64 * 64 * 48))
+            || !save.stats.valid_training()
+            || (save.version < 13 && save.stats.training != Training::default())
             || !save.stats.pack.valid()
             || save.stats.guard >= 100
             || !save.stats.gear.valid()

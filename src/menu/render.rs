@@ -18,7 +18,7 @@ pub struct View {
     keys: Controls,
     capture: Option<CommandKey>,
     workshop: Option<usize>,
-    level: u32,
+    training: (bool, crate::game::Training, u32),
     picked: Option<inventory::Pick>,
     chest: Option<crate::pack::Chest>,
     pack: crate::pack::Pack,
@@ -42,7 +42,7 @@ pub fn render(
     mut scale: ResMut<UiScale>,
     mut previous: Local<Option<View>>,
 ) {
-    if m.page == Page::Play || s.slot == 0 {
+    if m.page == Page::Play || (s.slot == 0 && m.page != Page::Inventory) {
         if previous.take().is_some() {
             for id in &roots {
                 commands.entity(id).despawn();
@@ -83,7 +83,7 @@ pub fn render(
         keys: m.keys,
         capture: m.capture,
         workshop: m.workshop,
-        level: s.stats.level(),
+        training: (m.training, s.stats.training, s.stats.xp),
         picked: m.picked,
         chest: m
             .chest

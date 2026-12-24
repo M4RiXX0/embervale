@@ -174,7 +174,7 @@ impl Stats {
         }
         Ok(())
     }
-    pub fn fall_damage(&mut self, damage: u8) {
+    pub fn take_damage(&mut self, damage: u8) {
         // Carry fractional protection between small hits instead of rounding it away.
         let blocked = self.guard + u16::from(damage) * self.gear.protection();
         self.guard = blocked % 100;
@@ -215,7 +215,7 @@ mod tests {
         assert_eq!(s.gear.protection(), 17);
         assert_eq!(s.gear.iron, 0);
         for _ in 0..50 {
-            s.fall_damage(2);
+            s.take_damage(2);
         }
         assert_eq!(s.hp, 17);
         s.equip(5, None).unwrap();

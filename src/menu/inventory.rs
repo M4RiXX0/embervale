@@ -1,4 +1,5 @@
 mod sidebar;
+mod training;
 use super::*;
 use crate::{
     game::Stats,
@@ -508,12 +509,8 @@ pub fn hotbar(
     mut last: Local<Option<BarState>>,
 ) {
     let s = &session.stats;
-    let state = (!session.menu && (!cursor.visible || session.slot == 0)).then_some(BarState(
-        s.pack.0[0],
-        s.selected,
-        s.creative,
-        s.gear,
-    ));
+    let state = (!session.menu && (!cursor.visible || (session.slot == 0 && s.creative)))
+        .then_some(BarState(s.pack.0[0], s.selected, s.creative, s.gear));
     if *last == state && !locale.is_changed() {
         return;
     }

@@ -276,3 +276,55 @@ fn xp_starts_at_noon_and_wraps_after_level_up() {
     assert_ne!(pixel(365., 17., v), empty);
     assert_ne!(pixel(279., 50., v), mana);
 }
+
+#[derive(Component)]
+pub struct StaminaTrack;
+#[derive(Component)]
+pub struct StaminaFill;
+
+pub fn stamina(
+    mut commands: Commands,
+    session: Res<Session>,
+    cursor: Single<&CursorOptions>,
+    track: Query<Entity, With<StaminaTrack>>,
+    mut fill: Query<&mut Node, With<StaminaFill>>,
+) {
+    let s = &session.stats;
+    let fraction = s.training.stamina / s.max_stamina();
+    if session.menu || cursor.visible || s.creative || fraction >= 1. {
+        for id in &track {
+            commands.entity(id).despawn();
+        }
+        return;
+    }
+    let width = percent(100. * fraction);
+    if let Ok(mut bar) = fill.single_mut() {
+        bar.width = width;
+        return;
+    }
+    commands
+        .spawn((
+            StaminaTrack,
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(110),
+                top: px(110),
+                width: px(230),
+                height: px(9),
+                padding: UiRect::all(px(2)),
+                ..default()
+            },
+            BackgroundColor(Color::srgb_u8(9, 24, 35)),
+            BorderRadius::all(px(5)),
+        ))
+        .with_child((
+            StaminaFill,
+            Node {
+                width,
+                height: percent(100),
+                ..default()
+            },
+            BackgroundColor(Color::srgb_u8(100, 233, 165)),
+            BorderRadius::all(px(4)),
+        ));
+}

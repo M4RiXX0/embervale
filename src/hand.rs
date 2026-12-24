@@ -128,10 +128,14 @@ pub fn animate(
     movement: (Res<crate::controls::Controls>, Res<ButtonInput<KeyCode>>),
     mut held: Local<Option<(Option<Block>, Option<usize>)>>,
 ) {
-    let hand = !session.menu && (session.slot == 0 || !cursor.visible);
+    let hand =
+        !session.menu && ((session.slot == 0 && menu.page != Page::Inventory) || !cursor.visible);
     let active = hand
         || matches!(menu.page, Page::Editor | Page::Home)
-        || (menu.page == Page::Inventory && menu.chest.is_none() && menu.workshop.is_none());
+        || (menu.page == Page::Inventory
+            && menu.chest.is_none()
+            && menu.workshop.is_none()
+            && (!menu.training || session.stats.creative));
     let (cam, lens) = &mut *studio;
     if matches!(**lens, Projection::Perspective(_)) != hand {
         **lens = projection(hand);
@@ -219,12 +223,18 @@ pub fn animate(
     {
         motion.swing = 1.;
     }
-    let swing = (motion.swing * std::f32::consts::PI).sin();
+    let strike = session.encounter.strike;
+    let swing = if strike.is_some() {
+        motion.swing = 0.;
+        0.
+    } else {
+        (motion.swing * std::f32::consts::PI).sin()
+    };
     use crate::controls::CommandKey::*;
     let (controls, keys) = movement;
     let down = |key| controls.down(&keys, key);
     let walking = down(Forward) != down(Back) || down(Left) != down(Right);
-    let sprint = down(Sprint);
+    let sprint = session.stats.sprinting;
     let amplitude = if !walking {
         0.
     } else if sprint {
@@ -249,4 +259,22 @@ pub fn animate(
     tf.rotation = Quat::from_rotation_z(roll + 0.16 * swing)
         * Quat::from_rotation_x(pitch - 0.31 * swing)
         * Quat::from_rotation_y(yaw);
+    if let Some(action) = strike {
+        let t = action.phase;
+        let contact = crate::life::Strike::CONTACT;
+        let progress = if t < contact {
+            t / contact
+        } else {
+            (1. - t) / (1. - contact)
+        };
+        let thrust = progress * progress * (3. - 2. * progress);
+        let windup = (t / contact * std::f32::consts::PI).sin().max(0.) * f32::from(t < contact);
+        let (offset, tilt) = match action.blade {
+            Some(3) => (Vec3::new(-5.4, 1.8, -3.6), 0.86),
+            Some(4) => (Vec3::new(-1.9, 1.1, -7.), -0.18),
+            _ => (Vec3::new(-2.2, 1.5, -4.), 0.12),
+        };
+        tf.translation += offset * thrust + Vec3::new(1.1, 0.6, 1.8) * windup;
+        tf.rotation = Quat::from_rotation_z(tilt * thrust - 0.18 * windup) * tf.rotation;
+    }
 }

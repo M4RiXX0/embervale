@@ -142,7 +142,10 @@ pub fn movement(
         state.velocity = 8.;
         state.grounded = false;
     }
-    let boost = down(Sprint);
+    let boost = session.stats.sprint(
+        down(Sprint) && !state.crouched && (state.flying || wish != Vec3::ZERO),
+        dt,
+    );
     let speed = match (state.flying, boost) {
         (false, _) if state.crouched => 1.8,
         (false, false) => WALK,
@@ -183,7 +186,7 @@ pub fn movement(
                     if !session.stats.creative && state.velocity < -13. {
                         session
                             .stats
-                            .fall_damage(((-state.velocity - 12.) * 0.8).ceil() as u8);
+                            .take_damage(((-state.velocity - 12.) * 0.8).ceil() as u8);
                     }
                     state.grounded = amount < 0.;
                     state.velocity = 0.;

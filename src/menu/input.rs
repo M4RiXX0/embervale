@@ -360,7 +360,9 @@ pub fn input(
                         } else {
                             crate::game::DURABILITY
                         };
-                        let xp = if basic { 10 } else { 20 };
+                        let xp = s
+                            .stats
+                            .practice(crate::game::Discipline::Craft, if basic { 10 } else { 20 });
                         let advanced = s.stats.gain(xp);
                         let level = s.stats.level();
                         let note = if advanced {
@@ -395,7 +397,14 @@ pub fn input(
                 }
             }
         }
+        Action::Training => {
+            menu.training = true;
+            menu.workshop = None;
+        }
+        Action::Invest(i) => s.stats.invest(i),
+        Action::Talent(t) => s.stats.specialize(t),
         Action::Workshop(page) => {
+            menu.training = false;
             menu.workshop = page;
             menu.picked = None;
             menu.drag = None;

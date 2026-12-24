@@ -85,7 +85,7 @@ pub fn update_hud(
     mut cross: Single<&mut Visibility, CrossFilter>,
 ) {
     let (text, show) = &mut *hud;
-    let hide = s.menu || (cursor.visible && s.slot != 0);
+    let hide = s.menu || (cursor.visible && (s.slot != 0 || !s.stats.creative));
     cross.set_if_neq(if hide || cursor.visible {
         Visibility::Hidden
     } else {
