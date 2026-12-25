@@ -2,6 +2,16 @@ use super::*;
 use crate::world::{Block, Settings};
 
 #[test]
+fn spell_catalog_contains_every_spell_with_valid_ui_data() {
+    for spell in Spell::ALL {
+        assert!(!spell.key().is_empty());
+        assert!(spell.cost() > 0);
+        assert!(spell.level() > 0);
+        let _ = spell.color();
+    }
+}
+
+#[test]
 fn bolt_hits_once_and_cannot_cross_wall() {
     let mut s = Session::default();
     let mut w = World::generate(42, default());

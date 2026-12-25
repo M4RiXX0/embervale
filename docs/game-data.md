@@ -23,5 +23,12 @@ wrap the loader in a `OnceLock`, so each document is parsed only once.
 catalog validates positive quantities and stackable input/output blocks before
 it is exposed to crafting and the workshop UI.
 
-When adding a recipe, update `assets/data/recipes.ron` and the recipe tests.
-Do not add recipe-specific branching to the inventory or crafting systems.
+`spells.ron` contains each spell's localization key, mana cost, unlock level and
+UI color. `race_progression.ron` holds the base health/mana pools and per-level
+gains for every race. `gear_layers.ron` defines the armor layer labels, material
+costs, rope requirements and protection values.
+
+All three catalogs are loaded once, checked for complete and unique enum
+coverage, and cached for the rest of the session. When adding a spell, race or
+armor layer, update its RON definition and the corresponding tests. Keep
+behavioral rules in Rust; move balance values and presentation metadata to RON.

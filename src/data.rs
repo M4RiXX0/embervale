@@ -15,7 +15,15 @@ pub fn load_ron<T: DeserializeOwned>(file: &str) -> Result<T, String> {
         return Err(format!("Nieprawidłowa ścieżka danych: {file}"));
     }
 
-    let path = crate::paths::assets().join("data").join(relative);
+    let root = std::fs::canonicalize(crate::paths::assets().join("data"))
+        .map_err(|error| format!("Nie można otworzyć katalogu danych: {error}"))?;
+    let candidate = root.join(relative);
+    let path = std::fs::canonicalize(&candidate)
+        .map_err(|error| format!("{}: {error}", candidate.display()))?;
+    if !path.starts_with(&root) {
+        return Err(format!("Plik danych wychodzi poza katalog assets/data: {}", path.display()));
+    }
+
     let source = crate::paths::read_config(&path)
         .map_err(|error| format!("{}: {error}", path.display()))?;
     ron::from_str(&source).map_err(|error| format!("{}: {error}", path.display()))

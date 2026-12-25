@@ -2,27 +2,65 @@
 //! profile switch can preserve the fraction remaining instead of healing.
 use super::Stats;
 use crate::avatar::Race;
+use serde::Deserialize;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pools {
     pub hp: u32,
     pub mp: u32,
 }
+#[derive(Deserialize)]
+struct RaceProgression {
+    race: Race,
+    hp: u32,
+    mp: u32,
+    hp_per_level: u32,
+    mp_per_level: u32,
+}
+
+fn race_progression() -> &'static [RaceProgression] {
+    use std::sync::OnceLock;
+    static DEFINITIONS: OnceLock<Vec<RaceProgression>> = OnceLock::new();
+    DEFINITIONS.get_or_init(|| {
+        let definitions: Vec<RaceProgression> = crate::data::load_ron("race_progression.ron")
+            .unwrap_or_else(|error| panic!("Nie można wczytać rozwoju ras: {error}"));
+        assert!(
+            definitions.len() == Race::ALL.len()
+                && Race::ALL.iter().all(|race| {
+                    definitions
+                        .iter()
+                        .filter(|definition| definition.race == *race)
+                        .count()
+                        == 1
+                })
+                && definitions.iter().all(|definition| {
+                    definition.hp > 0
+                        && definition.mp > 0
+                        && definition.hp_per_level > 0
+                        && definition.mp_per_level > 0
+                }),
+            "Nieprawidłowe definicje rozwoju ras"
+        );
+        definitions
+    })
+}
+
 impl Race {
     pub fn pools(self, level: u32) -> Pools {
-        let (hp, mp, health_gain, mana_gain) = match self {
-            Self::Human => (20, 10, 2, 2),
-            Self::Elf => (18, 18, 2, 3),
-            Self::Dusk => (16, 22, 2, 4),
-            Self::Dwarf => (28, 6, 3, 1),
-            Self::HalfElf => (20, 14, 2, 3),
-            Self::Halfling => (22, 8, 3, 1),
-            Self::HalfDusk => (18, 16, 2, 3),
-        };
+        let definition = race_progression()
+            .iter()
+            .find(|definition| definition.race == self)
+            .expect("Brak definicji rozwoju rasy");
         let steps = level.saturating_sub(1).min(9999);
         Pools {
-            hp: (hp + steps * health_gain).min(9999),
-            mp: (mp + steps * mana_gain).min(9999),
+            hp: definition
+                .hp
+                .saturating_add(steps.saturating_mul(definition.hp_per_level))
+                .min(9999),
+            mp: definition
+                .mp
+                .saturating_add(steps.saturating_mul(definition.mp_per_level))
+                .min(9999),
         }
     }
 }
