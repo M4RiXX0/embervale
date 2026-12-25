@@ -356,9 +356,9 @@ pub fn input(
                     Ok(()) => {
                         menu.picked = None;
                         let n = if basic {
-                            crate::game::BASIC
+                            crate::game::max_tool_durability(true)
                         } else {
-                            crate::game::DURABILITY
+                            crate::game::max_tool_durability(false)
                         };
                         let xp = s
                             .stats
@@ -373,7 +373,7 @@ pub fn input(
                         s.notify(locale.format(
                             "craft.tool",
                             &[
-                                ("tool", &(locale.text(crate::game::TOOLS[i].0))),
+                                ("tool", &(locale.text(crate::game::tool(i).key))),
                                 ("n", &(n)),
                                 ("note", &(note)),
                             ],

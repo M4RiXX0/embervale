@@ -88,9 +88,9 @@ impl Save {
             || (0..5).any(|i| {
                 save.stats.legacy_uses(i)
                     > if save.stats.crude[i] {
-                        BASIC
+                        max_tool_durability(true)
                     } else {
-                        DURABILITY
+                        max_tool_durability(false)
                     }
             })
             || save.stats.gaps.0[0] >= save.stats.gaps.0[1]

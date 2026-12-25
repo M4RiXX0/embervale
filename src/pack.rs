@@ -4,17 +4,25 @@ use serde::{Deserialize, Serialize};
 pub const LIMIT: u8 = 64;
 pub const WIDTH: usize = 9;
 pub const SLOTS: usize = WIDTH * 4;
-pub const RECIPES: [(Block, u8, Block, u8); 9] = [
-    (Block::Wood, 1, Block::Planks, 4),
-    (Block::Stone, 4, Block::Bricks, 4),
-    (Block::Planks, 8, Block::Chest, 1),
-    (Block::Tuft, 3, Block::Rope, 1),
-    (Block::Stone, 1, Block::PickHead, 1),
-    (Block::Stone, 1, Block::AxeHead, 1),
-    (Block::Stone, 1, Block::SpadeHead, 1),
-    (Block::Stone, 1, Block::SwordBlade, 1),
-    (Block::Stone, 1, Block::KnifeBlade, 1),
-];
+pub type Recipe = (Block, u8, Block, u8);
+
+/// Recipes are loaded once from the shared RON data directory.
+pub fn recipes() -> &'static [Recipe] {
+    use std::sync::OnceLock;
+    static RECIPES: OnceLock<Vec<Recipe>> = OnceLock::new();
+    RECIPES.get_or_init(|| {
+        let recipes: Vec<Recipe> = crate::data::load_ron("recipes.ron")
+            .unwrap_or_else(|error| panic!("Nie można wczytać receptur: {error}"));
+        assert!(
+            !recipes.is_empty()
+                && recipes.iter().all(|(input, count, output, quantity)| {
+                    *count > 0 && *quantity > 0 && input.stackable() && output.stackable()
+                }),
+            "Nieprawidłowe dane receptur"
+        );
+        recipes
+    })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stack {
@@ -259,7 +267,7 @@ impl Pack {
         true
     }
     pub fn craft(&mut self, recipe: usize) -> Result<Block, &'static str> {
-        let (input, n, output, qty) = RECIPES[recipe];
+        let (input, n, output, qty) = *recipes().get(recipe).ok_or("error.recipe")?;
         let mut next = *self;
         if !next.consume(input, n) {
             return Err("error.materials");
