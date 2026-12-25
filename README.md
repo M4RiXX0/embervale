@@ -258,8 +258,10 @@ Pasek nad widmem wskazuje jego bieżące zdrowie. Opis celu i postęp wydobycia 
 pulpitu) lub pełny ekran wyłączny (tryby monitora głównego lub wykrytego zastępczo).
 Wybierz rozdzielczość przyciskami −/+ i kliknij **Zastosuj**. **Alt+Enter** przełącza
 okno i pełny ekran bez ramek. Gdy zapisany tryb wyłączny jest niedostępny, gra
-używa trybu bez ramek. Dla słabszych komputerów wybierz Wydajność, wyłącz cienie
-i ogranicz zasięg widoku.
+używa trybu bez ramek. W sekcji **Styl shaderów** wybierz Naturalny, Vibrant lub Filmowy;
+osobno ustawisz chmury i bloom. Opcje są częścią wbudowanego renderera, nie zewnętrznym
+pakietem shaderów. Dla słabszych komputerów wybierz Wydajność, wyłącz bloom i cienie
+oraz ogranicz zasięg widoku.
 
 ## Ekwipunek
 

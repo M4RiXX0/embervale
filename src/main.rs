@@ -60,6 +60,8 @@ enum FramePhase {
 struct TerrainLighting {
     #[uniform(100)]
     lantern: f32,
+    #[uniform(101)]
+    visuals: Vec4,
 }
 
 impl bevy::pbr::MaterialExtension for TerrainLighting {
@@ -200,7 +202,11 @@ fn main() {
         )
         .add_systems(
             Update,
-            (graphics::display, graphics::apply)
+            (
+                graphics::display,
+                graphics::apply,
+                graphics::update_shader_materials,
+            )
                 .chain()
                 .in_set(FramePhase::Presentation),
         )
@@ -263,6 +269,7 @@ fn setup(
     world: Res<World>,
     mut session: ResMut<game::Session>,
     mut meshes: ResMut<Assets<Mesh>>,
+    graphics: Res<graphics::Graphics>,
 ) {
     if session.slot == 0 {
         session.stats.migrate();
@@ -294,7 +301,10 @@ fn setup(
         materials.add(base.clone()),
         terrain.add(ChunkMaterial {
             base,
-            extension: TerrainLighting { lantern: 0. },
+            extension: TerrainLighting {
+                lantern: 0.,
+                visuals: graphics.shader_style.terrain_params(),
+            },
         }),
     ));
     if session.menu {

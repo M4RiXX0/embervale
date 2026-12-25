@@ -138,6 +138,22 @@ impl Style<'_> {
                 });
             });
         }
+        self.text(p, self.locale.text("graphics.style"), 18., GOLD);
+        p.spawn(row()).with_children(|q| {
+            for (label, style) in [
+                ("graphics.natural", ShaderStyle::Natural),
+                ("graphics.vibrant", ShaderStyle::Vibrant),
+                ("graphics.cinematic", ShaderStyle::Cinematic),
+            ] {
+                self.button(
+                    q,
+                    self.locale.text(label),
+                    ShaderStyle(style),
+                    g.shader_style == style,
+                    185.,
+                );
+            }
+        });
         for (title, on, action, off_label, on_label) in [
             (
                 self.locale.text("graphics.shadows"),
@@ -166,6 +182,20 @@ impl Style<'_> {
                 Quality,
                 self.locale.text("graphics.performance"),
                 self.locale.text("graphics.quality"),
+            ),
+            (
+                self.locale.text("graphics.clouds"),
+                g.clouds,
+                Clouds,
+                self.locale.text("graphics.off"),
+                self.locale.text("graphics.on"),
+            ),
+            (
+                self.locale.text("graphics.bloom"),
+                g.bloom,
+                Bloom,
+                self.locale.text("graphics.off"),
+                self.locale.text("graphics.on"),
             ),
         ] {
             p.spawn(Node {

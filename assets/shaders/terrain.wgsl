@@ -6,6 +6,7 @@
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> lantern: f32;
+@group(#{MATERIAL_BIND_GROUP}) @binding(101) var<uniform> visuals: vec4<f32>;
 
 @fragment
 fn fragment(v: VertexOutput) -> @location(0) vec4<f32> {
@@ -19,7 +20,7 @@ fn fragment(v: VertexOutput) -> @location(0) vec4<f32> {
     // Irradiance is evaluated only along the six block normals. No live IBL bake.
     let bounce = vec3(0.036, 0.031, 0.024);
     let sky = vec3(0.052, 0.082, 0.125);
-    var light = mix(bounce, sky, n.y * 0.5 + 0.5) * (0.50 + 0.58 * noon);
+    var light = mix(bounce, sky, n.y * 0.5 + 0.5) * (0.50 + 0.58 * noon) * visuals.w;
     let incidence = dot(n,l);
     if incidence > 0.0 && scene::lights.n_directional_lights > 0u {
         var visibility = 1.0;
@@ -40,9 +41,12 @@ fn fragment(v: VertexOutput) -> @location(0) vec4<f32> {
         let falloff = 1.0 - smoothstep(0.0,8.0,distance);
         light += vec3(0.46,0.29,0.10) * falloff * (0.32 + 0.68 * facing);
     }
-    let lit = texel.rgb * light * (*sun).color.rgb * scene::view.exposure;
+    let tint = mix(vec3(1.0), vec3(1.05, 0.96, 0.84), clamp(visuals.z, 0.0, 1.0));
+    let lit = texel.rgb * light * (*sun).color.rgb * scene::view.exposure * tint;
+    let luminance = dot(lit, vec3(0.2126, 0.7152, 0.0722));
+    let graded = (mix(vec3(luminance), lit, visuals.x) - vec3(0.5)) * visuals.y + vec3(0.5);
     let haze = smoothstep(5.0,scene::fog.be.y,distance);
     let air = mix(vec3(0.33,0.52,0.76),vec3(1.12,0.75,0.42),forward*forward*forward);
-    let color = vec4(mix(lit,air,0.24*haze),1.0);
+    let color = vec4(mix(graded,air,0.24*haze),1.0);
     return fog::linear_fog(scene::fog, color, distance, vec3(0.0));
 }

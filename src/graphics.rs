@@ -53,6 +53,32 @@ impl Screen {
         list
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum ShaderStyle {
+    Natural,
+    #[default]
+    Vibrant,
+    Cinematic,
+}
+impl ShaderStyle {
+    pub fn terrain_params(self) -> Vec4 {
+        match self {
+            Self::Natural => Vec4::new(1.0, 1.0, 0.0, 1.0),
+            Self::Vibrant => Vec4::new(1.22, 1.08, 0.08, 1.06),
+            Self::Cinematic => Vec4::new(0.90, 1.14, 0.20, 0.96),
+        }
+    }
+
+    pub fn sky_params(self, clouds: bool) -> Vec4 {
+        let (saturation, contrast, warmth) = match self {
+            Self::Natural => (1.0, 1.0, 0.0),
+            Self::Vibrant => (1.18, 1.08, 0.12),
+            Self::Cinematic => (0.94, 1.14, 0.28),
+        };
+        Vec4::new(if clouds { 1.0 } else { 0.0 }, saturation, contrast, warmth)
+    }
+}
+
 #[derive(Resource, Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Graphics {
@@ -60,6 +86,9 @@ pub struct Graphics {
     pub shadows: bool,
     pub quality: bool,
     pub light_fx: bool,
+    pub clouds: bool,
+    pub bloom: bool,
+    pub shader_style: ShaderStyle,
     pub vsync: bool,
     pub fov: i32,
     pub screen: Screen,
@@ -72,6 +101,9 @@ impl Default for Graphics {
             shadows: true,
             quality: false,
             light_fx: true,
+            clouds: true,
+            bloom: false,
+            shader_style: ShaderStyle::Vibrant,
             vsync: true,
             fov: 45,
             screen: Screen::Window,
@@ -178,6 +210,24 @@ pub fn display(
         },
     };
 }
+pub fn update_shader_materials(
+    settings: Res<Graphics>,
+    dome: Res<crate::lighting::Dome>,
+    terrain: Res<crate::TerrainMaterial>,
+    mut sky_materials: ResMut<Assets<crate::lighting::SkyMaterial>>,
+    mut terrain_materials: ResMut<Assets<crate::ChunkMaterial>>,
+) {
+    if !settings.is_changed() {
+        return;
+    }
+    if let Some(material) = sky_materials.get_mut(&dome.1) {
+        material.extension.visuals = settings.shader_style.sky_params(settings.clouds);
+    }
+    if let Some(material) = terrain_materials.get_mut(&terrain.1) {
+        material.extension.visuals = settings.shader_style.terrain_params();
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn apply(
     dome: Res<crate::lighting::Dome>,
@@ -216,7 +266,7 @@ pub fn apply(
             // The camera owns its shell; returning to the menu despawns both.
             if settings.light_fx {
                 let mut view = commands.entity(entity);
-                view.remove::<(bevy::pbr::Atmosphere, AtmosphereSettings, Bloom)>()
+                view.remove::<(bevy::pbr::Atmosphere, AtmosphereSettings)>()
                     .insert(ShadowFilteringMethod::Hardware2x2);
                 if shells.is_empty() {
                     view.with_child((
@@ -244,14 +294,16 @@ pub fn apply(
                         aerial_view_lut_max_distance: 1000.,
                         ..default()
                     },
-                ));
-                view.insert((
                     ShadowFilteringMethod::Gaussian,
-                    Bloom {
-                        intensity: 0.08,
-                        ..Bloom::NATURAL
-                    },
                 ));
+            }
+            if settings.bloom {
+                commands.entity(entity).insert(Bloom {
+                    intensity: 0.08,
+                    ..Bloom::NATURAL
+                });
+            } else {
+                commands.entity(entity).remove::<Bloom>();
             }
             commands.entity(entity).insert((
                 horizon(settings.distance),
@@ -341,6 +393,9 @@ mod tests {
             distance: 9,
             quality: true,
             light_fx: false,
+            clouds: false,
+            bloom: true,
+            shader_style: ShaderStyle::Cinematic,
             shadows: false,
             vsync: false,
             fov: 80,
@@ -355,7 +410,23 @@ mod tests {
             .unwrap()
             .bounded();
         assert_eq!((invalid.distance, invalid.fov), (MAX_DISTANCE, 40));
-        assert!(invalid.shadows && invalid.light_fx);
+        assert!(invalid.shadows && invalid.light_fx && invalid.clouds);
+        assert!(!invalid.bloom);
+        assert_eq!(invalid.shader_style, ShaderStyle::Vibrant);
+    }
+
+    #[test]
+    fn shader_styles_produce_finite_bounded_uniforms() {
+        for style in [ShaderStyle::Natural, ShaderStyle::Vibrant, ShaderStyle::Cinematic] {
+            let terrain = style.terrain_params();
+            let sky = style.sky_params(true);
+            assert!(terrain.is_finite() && sky.is_finite());
+            assert!((0.8..=1.3).contains(&terrain.x));
+            assert!((0.9..=1.2).contains(&terrain.y));
+            assert!((0.9..=1.2).contains(&terrain.w));
+            assert_eq!(sky.x, 1.0);
+        }
+        assert_eq!(ShaderStyle::Vibrant.sky_params(false).x, 0.0);
     }
     #[test]
     fn fog_covers_edge_but_keeps_interaction_range_clear() {
