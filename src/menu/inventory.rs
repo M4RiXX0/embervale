@@ -3,7 +3,7 @@ mod training;
 use super::*;
 use crate::{
     game::Stats,
-    pack::{recipes, LIMIT, Row, SLOTS, Stack, WIDTH},
+    pack::{LIMIT, Row, SLOTS, Stack, WIDTH, recipes},
 };
 
 #[derive(Resource)]

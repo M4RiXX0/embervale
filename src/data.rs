@@ -10,7 +10,9 @@ use std::path::{Component, Path};
 pub fn load_ron<T: DeserializeOwned>(file: &str) -> Result<T, String> {
     let relative = Path::new(file);
     if relative.as_os_str().is_empty()
-        || relative.components().any(|part| !matches!(part, Component::Normal(_)))
+        || relative
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_)))
     {
         return Err(format!("Nieprawidłowa ścieżka danych: {file}"));
     }
@@ -21,11 +23,14 @@ pub fn load_ron<T: DeserializeOwned>(file: &str) -> Result<T, String> {
     let path = std::fs::canonicalize(&candidate)
         .map_err(|error| format!("{}: {error}", candidate.display()))?;
     if !path.starts_with(&root) {
-        return Err(format!("Plik danych wychodzi poza katalog assets/data: {}", path.display()));
+        return Err(format!(
+            "Plik danych wychodzi poza katalog assets/data: {}",
+            path.display()
+        ));
     }
 
-    let source = crate::paths::read_config(&path)
-        .map_err(|error| format!("{}: {error}", path.display()))?;
+    let source =
+        crate::paths::read_config(&path).map_err(|error| format!("{}: {error}", path.display()))?;
     ron::from_str(&source).map_err(|error| format!("{}: {error}", path.display()))
 }
 
