@@ -24,9 +24,10 @@ catalog validates positive quantities and stackable input/output blocks before
 it is exposed to crafting and the workshop UI.
 
 `spells.ron` contains each spell's localization key, mana cost, unlock level and
-UI color. `race_progression.ron` holds the base health/mana pools and per-level
-gains for every race. `gear_layers.ron` defines the armor layer labels, material
-costs, rope requirements and protection values.
+UI color. `races.ron` contains each race's localization key, base health/mana pools,
+per-level gains, skin tones and hair colors, alongside the shared eye and outfit
+palettes. `gear_layers.ron` defines the armor layer labels, material costs, rope
+requirements and protection values.
 
 All three catalogs are loaded once, checked for complete and unique enum
 coverage, and cached for the rest of the session. When adding a spell, race or

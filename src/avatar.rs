@@ -546,6 +546,23 @@ mod tests {
         assert!(Look::decode("invalid").is_none());
     }
     #[test]
+    fn race_catalog_contains_stats_and_appearance_palettes() {
+        for race in Race::ALL {
+            assert!(!race.name_key().is_empty());
+            let pools = race.pools(1);
+            assert!(pools.hp > 0 && pools.mp > 0);
+
+            let look = Look {
+                race,
+                ..default()
+            };
+            for (_, palette) in look.palettes() {
+                assert!(palette.iter().all(|&color| color <= 0x00ff_ffff));
+            }
+        }
+    }
+
+    #[test]
     fn elves_have_separate_light_and_dark_palettes() {
         for n in Elf.skin() {
             assert!(color(n).to_linear().red > 0.6);

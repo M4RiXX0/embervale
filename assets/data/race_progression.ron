@@ -1,9 +1,0 @@
-[
-    (race: Human, hp: 20, mp: 10, hp_per_level: 2, mp_per_level: 2),
-    (race: Elf, hp: 18, mp: 18, hp_per_level: 2, mp_per_level: 3),
-    (race: Dusk, hp: 16, mp: 22, hp_per_level: 2, mp_per_level: 4),
-    (race: Dwarf, hp: 28, mp: 6, hp_per_level: 3, mp_per_level: 1),
-    (race: HalfElf, hp: 20, mp: 14, hp_per_level: 2, mp_per_level: 3),
-    (race: Halfling, hp: 22, mp: 8, hp_per_level: 3, mp_per_level: 1),
-    (race: HalfDusk, hp: 18, mp: 16, hp_per_level: 2, mp_per_level: 3),
-]
