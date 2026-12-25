@@ -552,10 +552,7 @@ mod tests {
             let pools = race.pools(1);
             assert!(pools.hp > 0 && pools.mp > 0);
 
-            let look = Look {
-                race,
-                ..default()
-            };
+            let look = Look { race, ..default() };
             for (_, palette) in look.palettes() {
                 assert!(palette.iter().all(|&color| color <= 0x00ff_ffff));
             }
