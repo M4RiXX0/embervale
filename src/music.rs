@@ -6,7 +6,7 @@ const MENU_THEME: &str = "audio/music/ember.mp3";
 const MENU_VOLUME: f32 = 0.35;
 
 #[derive(Component)]
-struct MenuMusic;
+pub(crate) struct MenuMusic;
 
 /// Keep exactly one looping track while the front-end menu is open.
 /// The track is removed when a world is entered and recreated on return.
