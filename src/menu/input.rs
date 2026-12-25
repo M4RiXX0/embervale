@@ -390,7 +390,10 @@ pub fn input(
                         "craft.made",
                         &[
                             ("item", &(locale.text(b.name_key()))),
-                            ("count", &(crate::pack::recipes().get(i).map_or(1, |recipe| recipe.3))),
+                            (
+                                "count",
+                                &(crate::pack::recipes().get(i).map_or(1, |recipe| recipe.3)),
+                            ),
                         ],
                     )),
                     Err(msg) => s.notify(msg),
