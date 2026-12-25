@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Embervale
+Comment=Explore a voxel fantasy world
+Comment[pl]=Odkrywaj świat fantasy zbudowany z bloków
+Exec=embervale
+Icon=embervale
+Terminal=false
+Categories=Game;RolePlaying;

@@ -50,38 +50,63 @@ impl Default for Skin {
 }
 
 // The two panels share a layout. Only the reveal boundaries depend on gameplay.
-fn filled(x: f32, y: f32, v: Values) -> bool {
-    if x < 91. {
-        let angle = (46. - x).atan2(46. - y).rem_euclid(std::f32::consts::TAU);
-        return angle / std::f32::consts::TAU < (v.xp % 100) as f32 / 100.;
-    }
-    let (end, n, max) = if y < 35. {
-        (428., v.hp, v.max_hp)
-    } else {
-        (314., v.mp, v.max_mp)
-    };
-    x <= 91. + (end - 91.) * (n as f32 / max.max(1) as f32)
+fn xp_filled(x: f32, y: f32, xp: u32) -> bool {
+    let angle = (46. - x).atan2(46. - y).rem_euclid(std::f32::consts::TAU);
+    angle / std::f32::consts::TAU < (xp % 100) as f32 / 100.
 }
 
-fn draw(image: &mut Image, v: Values, skin: &Skin) {
-    let pixels = image.data.as_mut().unwrap().as_chunks_mut::<4>().0;
-    for (i, p) in pixels.iter_mut().enumerate() {
-        let offset = i * 4;
-        let empty = &skin.empty[offset..offset + 4];
-        let full = &skin.full[offset..offset + 4];
-        let x = (i % (WIDTH * SCALE)) as f32 / SCALE as f32;
-        let y = (i / (WIDTH * SCALE)) as f32 / SCALE as f32;
-        p.copy_from_slice(if empty == full || filled(x, y, v) {
-            full
-        } else {
-            empty
-        });
+const BAR_START: usize = 91 * SCALE;
+const ROW: usize = WIDTH * SCALE * 4;
+
+fn draw(data: &mut [u8], v: Values, last: Option<Values>, skin: &Skin) {
+    // Keep the previous frame in place. A mana tick need not touch the XP ring.
+    if last.is_none_or(|old| old.xp % 100 != v.xp % 100) {
+        for y in 0..HEIGHT * SCALE {
+            for x in 0..BAR_START {
+                let i = y * ROW + x * 4;
+                let empty = &skin.empty[i..i + 4];
+                let full = &skin.full[i..i + 4];
+                let lit = empty != full
+                    && xp_filled(x as f32 / SCALE as f32, y as f32 / SCALE as f32, v.xp);
+                data[i..i + 4].copy_from_slice(if lit { full } else { empty });
+            }
+        }
+    }
+    for (rows, end, value, max, old) in [
+        (
+            0..35 * SCALE,
+            428.,
+            v.hp,
+            v.max_hp,
+            last.map(|p| (p.hp, p.max_hp)),
+        ),
+        (
+            35 * SCALE..HEIGHT * SCALE,
+            314.,
+            v.mp,
+            v.max_mp,
+            last.map(|p| (p.mp, p.max_mp)),
+        ),
+    ] {
+        if old == Some((value, max)) {
+            continue;
+        }
+        // Include the boundary pixel, as in the original x <= limit test.
+        let limit = 91. + (end - 91.) * (value as f32 / max.max(1) as f32);
+        let split = (limit.min(WIDTH as f32) * SCALE as f32) as usize + 1;
+        for y in rows {
+            let start = y * ROW + BAR_START * 4;
+            let mid = y * ROW + split.min(WIDTH * SCALE) * 4;
+            let stop = (y + 1) * ROW;
+            data[start..mid].copy_from_slice(&skin.full[start..mid]);
+            data[mid..stop].copy_from_slice(&skin.empty[mid..stop]);
+        }
     }
 }
 
 #[derive(Default)]
 pub struct DisplayCache {
-    skin: Skin,
+    skin: Option<Skin>,
     last: Option<Values>,
     image: Option<Handle<Image>>,
 }
@@ -96,16 +121,20 @@ pub fn update(
 ) {
     let (locale, assets) = ui;
     let s = &session.stats;
-    let next = (!session.menu && !cursor.visible && !s.creative).then_some(Values {
-        hp: s.hp,
-        mp: s.mana.0.floor() as u32,
-        max_hp: s.pools().hp,
-        max_mp: s.pools().mp,
-        xp: s.xp,
+    let next = (!session.menu && !cursor.visible && !s.creative).then(|| {
+        let pools = s.pools();
+        Values {
+            hp: s.hp,
+            mp: s.mana.0.floor() as u32,
+            max_hp: pools.hp,
+            max_mp: pools.mp,
+            xp: s.xp,
+        }
     });
     if next == cache.last && !locale.is_changed() {
         return;
     }
+    let last = cache.last;
     cache.last = next;
     for id in &roots {
         commands.entity(id).despawn();
@@ -125,7 +154,15 @@ pub fn update(
             RenderAssetUsages::default(),
         ))
     });
-    draw(images.get_mut(&*handle).unwrap(), v, &cache.skin);
+    if last != next {
+        let image = images.get_mut(&*handle).unwrap();
+        draw(
+            image.data.as_mut().unwrap(),
+            v,
+            last,
+            cache.skin.get_or_insert_with(Skin::default),
+        );
+    }
     let font = assets.load("menu/Lato-Bold.ttf");
     commands
         .spawn((
@@ -203,6 +240,18 @@ pub fn update(
 
 #[test]
 fn xp_starts_at_noon_and_wraps_after_level_up() {
+    assert!(xp_filled(20., 20., 25));
+    assert!(!xp_filled(72., 20., 25));
+    assert!(!xp_filled(46., 82., 25));
+    assert!(xp_filled(46., 82., 60));
+    assert!(!xp_filled(20., 20., 100));
+}
+
+#[test]
+fn incremental_hud_matches_per_pixel_rendering() {
+    let skin = Skin::default();
+    let mut data = vec![0; skin.empty.len()];
+    let mut last = None;
     let mut v = Values {
         hp: 10,
         mp: 5,
@@ -210,21 +259,37 @@ fn xp_starts_at_noon_and_wraps_after_level_up() {
         max_mp: 10,
         xp: 25,
     };
-    assert!(filled(20., 20., v));
-    assert!(!filled(72., 20., v));
-    assert!(!filled(46., 82., v));
-    v.xp = 60;
-    assert!(filled(46., 82., v));
-    v.xp = 100;
-    assert!(!filled(20., 20., v));
-    assert!(!filled(46., 82., v));
-    assert!(!filled(365., 17., v));
-    assert!(!filled(279., 50., v));
-    v.hp = 20;
-    assert!(filled(365., 17., v));
-    assert!(!filled(279., 50., v));
-    v.mp = 10;
-    assert!(filled(279., 50., v));
+    for (hp, mp, xp, max_hp) in [
+        (10, 5, 25, 20),
+        (10, 9, 25, 20),
+        (10, 9, 25, 30),
+        (10, 9, 100, 30),
+        (0, 0, 0, 20),
+        (20, 10, 99, 20),
+    ] {
+        v = Values {
+            hp,
+            mp,
+            xp,
+            max_hp,
+            ..v
+        };
+        draw(&mut data, v, last, &skin);
+        last = Some(v);
+        for i in (0..data.len()).step_by(4) {
+            let x = (i % ROW / 4) as f32 / SCALE as f32;
+            let y = (i / ROW) as f32 / SCALE as f32;
+            let lit = if x < 91. {
+                xp_filled(x, y, xp)
+            } else if y < 35. {
+                x <= 91. + 337. * (hp as f32 / max_hp as f32)
+            } else {
+                x <= 91. + 223. * (mp as f32 / v.max_mp as f32)
+            };
+            let expected = if lit { &skin.full } else { &skin.empty };
+            assert_eq!(data[i..i + 4], expected[i..i + 4]);
+        }
+    }
 }
 
 #[test]

@@ -2,37 +2,86 @@ name: Embervale desktop
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
+concurrency:
+  group: desktop-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   desktop:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-24.04, windows-2025, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
       - name: Linux window libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libx11-dev libxi-dev libxkbcommon-dev libwayland-dev libxrandr-dev libxcursor-dev libxinerama-dev
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libx11-dev libxi-dev libxkbcommon-dev libwayland-dev \
+            libxrandr-dev libxcursor-dev libxinerama-dev dpkg-dev desktop-file-utils \
+            xvfb xauth mesa-vulkan-drivers libvulkan1
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
       - run: cargo +stable fmt --check
+        if: runner.os == 'Linux'
       - run: cargo +stable test --locked
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
       - run: cargo +stable build --release --locked
-      - name: Bundle binary and assets (no user data)
+      - name: Ensure Inno Setup is available
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (!(Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe')) {
+            choco install innosetup -y --no-progress
+          }
+      - run: python tools/package.py
+      - name: Smoke test the unpacked Debian package
+        if: runner.os == 'Linux'
         shell: bash
         run: |
-          mkdir Embervale
-          cp -R assets README.md Embervale/
-          if [ "$RUNNER_OS" = Windows ]; then
-            cp target/release/embervale.exe Embervale/
-            mv Embervale Embervale-Windows
-          else
-            cp target/release/embervale Embervale/
-            tar czf "Embervale-$RUNNER_OS.tar.gz" Embervale
-          fi
-      - uses: actions/upload-artifact@v4
+          test_dir=$(mktemp -d)
+          dpkg-deb -x target/packages/*.deb "$test_dir"
+          cd "$test_dir"
+          export EMBERVALE_DATA="$test_dir/data"
+          export VK_DRIVER_FILES=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          test -f "$VK_DRIVER_FILES"
+          unset WAYLAND_DISPLAY
+          timeout -k 5 180 xvfb-run -a ./usr/bin/embervale --smoke-test 2>&1 | tee smoke.log
+          grep -F 'Smoke test: zakonczono' smoke.log
+      - name: Test Windows setup and uninstall
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = (Get-Item target/packages/*-Setup.exe).FullName
+          $app = "$env:LOCALAPPDATA\Programs\Embervale"
+          $argsList = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-'
+          $result = Start-Process $setup -ArgumentList $argsList -Wait -PassThru
+          if ($result.ExitCode -ne 0) { throw 'Setup failed' }
+          foreach ($file in 'embervale.exe','assets\menu\Lato-Bold.ttf','assets\terrain.wgsl','assets\hud\full.png') {
+            if (!(Test-Path "$app\$file")) { throw "Not installed: $file" }
+          }
+          $result = Start-Process "$app\unins000.exe" -ArgumentList $argsList -Wait -PassThru
+          if ($result.ExitCode -ne 0 -or (Test-Path "$app\embervale.exe")) { throw 'Uninstall failed' }
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Linux' || runner.os == 'Windows'
         with:
-          name: Embervale-${{ runner.os }}-${{ runner.arch }}
-          path: Embervale-*
+          path: target/packages/${{ runner.os == 'Linux' && '*.deb' || '*-Setup.exe' }}
+          archive: false
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          path: target/packages/*-portable.*
+          archive: false
           if-no-files-found: error

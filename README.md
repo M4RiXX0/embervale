@@ -59,8 +59,43 @@ projektu, dzięki czemu zachowuje dotychczasowe zapisy Blockcrafta.
 Jeżeli obok `assets` jest `portable.txt`, katalog `saves-v12`, `saves` lub `Cargo.toml`, dane są
 zapisywane lokalnie obok zasobów. Możesz wymusić inny katalog zmienną `EMBERVALE_DATA`. Starsza nazwa `KRESOWIR_DATA` też działa. Jeśli nie ma jeszcze katalogu Embervale, gra korzysta z istniejącego katalogu Kresowir.
 Przenieś do niego `saves-v12`, `graphics.ron` i `controls.ron`, aby zachować postęp i ustawienia.
-Workflow `.github/workflows/desktop.yml` testuje i pakuje program na trzech systemach
-po uruchomieniu w GitHub Actions. Nie obejmuje testów graficznych ani podpisywania pakietów.
+
+## Instalatory i archiwa przenośne
+
+Na GitHubie otwórz **Actions → Embervale desktop**, wybierz zakończony przebieg
+i pobierz plik z sekcji **Artifacts**. Workflow działa po pushu, dla pull requestów
+i ręcznie przez **Run workflow**. Nie publikuje wydań ani nie podpisuje plików.
+
+- **Windows x64:** uruchom `Embervale-…-Windows-x64-Setup.exe`. Instalator PL/EN
+  tworzy skrót w menu Start i opcjonalnie na pulpicie. Instaluje grę tylko dla
+  bieżącego użytkownika w `%LOCALAPPDATA%\Programs\Embervale`. Usuń ją przez
+  ustawienia aplikacji Windows. Zapisy pozostają poza katalogiem instalacji.
+- **Linux amd64:** w katalogu pobierania wykonaj np. `sudo apt install ./embervale_0.1.0_amd64.deb`
+  (dopasuj wersję). Uruchom z menu gier lub poleceniem `embervale`. Usuwanie:
+  `sudo apt remove embervale`. Paczka CI powstaje na Ubuntu 24.04; starsze systemy
+  mogą wymagać lokalnej kompilacji z powodu wersji bibliotek systemowych.
+- **Bez instalacji:** wypakuj całe archiwum `*-portable.zip` (Windows) lub
+  `*-portable.tar.gz` (Linux, macOS). Uruchom plik wykonywalny w katalogu `Embervale`.
+  Jeżeli chcesz trzymać zapisy przy grze, utwórz tam pusty plik `portable.txt`.
+
+Do podmiany tekstur najwygodniejsza jest wersja przenośna. Aktualizacja instalacji
+może nadpisać zmienione pliki `assets`.
+
+### Budowanie paczek lokalnie
+
+Potrzebujesz Pythona 3.11+ oraz narzędzi dla danego systemu: na Ubuntu/Debianie
+`dpkg-dev`, `binutils` i `desktop-file-utils`, na Windows x64 Inno Setup 6.3+
+z polskim tłumaczeniem (kompilator `ISCC.exe` w PATH lub standardowym katalogu).
+
+```sh
+cargo build --locked --release
+python3 tools/package.py
+```
+
+Na Windows użyj `py -3 tools/package.py`. Skrypt pakuje natywny program z
+`target/release`, zasoby i README. Wyniki trafiają do `target/packages`, numer
+wersji pochodzi z `Cargo.toml`. Przed kolejnym wydaniem zwiększ wersję i zaktualizuj
+`Cargo.lock`.
 
 ## Światy i tryby
 
