@@ -30,11 +30,7 @@ pub struct Condition {
 }
 impl Condition {
     pub fn max(self) -> u8 {
-        if self.basic {
-            crate::game::BASIC
-        } else {
-            crate::game::DURABILITY
-        }
+        crate::game::max_tool_durability(self.basic)
     }
 }
 impl Stack {

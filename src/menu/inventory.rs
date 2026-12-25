@@ -579,7 +579,7 @@ pub fn hotbar(
                     if let Some((i, c)) = s.held() {
                         format!(
                             "{}  ·  {}  ·  {}/{}",
-                            locale.text(crate::game::TOOLS[i].0),
+                            locale.text(&crate::game::tool(i).key),
                             locale.text(if c.basic { "tool.crude" } else { "tool.rock" }),
                             c.left,
                             c.max()

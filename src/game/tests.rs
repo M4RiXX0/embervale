@@ -23,6 +23,17 @@ fn read_legacy_fixture() {
     }
 }
 #[test]
+fn tool_catalog_matches_equipment_and_has_valid_durability() {
+    assert_eq!(tool_count(), Block::EQUIPMENT.len());
+    assert_eq!(max_tool_durability(true), 12);
+    assert_eq!(max_tool_durability(false), 96);
+    for index in 0..tool_count() {
+        assert!(!tool(index).key.is_empty());
+        assert!(tool(index).head.stackable());
+    }
+}
+
+#[test]
 fn migrate_survival_and_preserve_excess() {
     let mut s:Stats=ron::from_str("(belt:((Stone,Dirt,Grass,Wood,Leaves,Planks,Bricks)),creative:false,hp:20,selected:0,bag:(1,2,3000,4,5,6,7),seed:123)").unwrap();
     s.migrate();
@@ -52,15 +63,15 @@ fn tools_charge_once_and_match_material() {
     s.forge(0, true).unwrap();
     s.selected = (0..WIDTH).find(|&i| s.at(i) == Some(Pickaxe)).unwrap();
     assert!(s.can_mine(Stone) && !s.can_mine(Wood));
-    assert_eq!(s.uses(0), BASIC);
+    assert_eq!(s.uses(0), max_tool_durability(true));
     s.wear(0);
-    assert_eq!(s.uses(0), BASIC - 1);
+    assert_eq!(s.uses(0), max_tool_durability(true) - 1);
     s.pack.insert(Stone, 1);
     s.pack.craft(4).unwrap();
     s.forge(0, false).unwrap();
     assert!(s.forge(0, false).is_err());
     assert_eq!(s.pack.count(Pickaxe), 2);
-    assert_eq!(s.uses(0), BASIC - 1);
+    assert_eq!(s.uses(0), max_tool_durability(true) - 1);
     s.selected = (0..WIDTH)
         .find(|&i| s.pack.get(i) == Some(Stack::tool(0, false, 96)))
         .unwrap();
@@ -74,7 +85,7 @@ fn all_heads_assemble_and_wear_out() {
     let mut s = Stats::default();
     for (i, b) in [Stone, Wood, Dirt, Leaves, Tuft].into_iter().enumerate() {
         s.pack.insert(Stone, 1);
-        assert_eq!(s.pack.craft(4 + i), Ok(TOOLS[i].1));
+        assert_eq!(s.pack.craft(4 + i), Ok(tool(i).head));
         s.pack.insert(Stick, 1);
         let before = s.pack;
         assert!(s.forge(i, false).is_err());
@@ -82,8 +93,8 @@ fn all_heads_assemble_and_wear_out() {
         s.pack.insert(Rope, 1);
         s.forge(i, false).unwrap();
         assert_eq!(s.tool(b), Some(i));
-        assert_eq!(s.pack.get(0), Some(Stack::tool(i, false, DURABILITY)));
-        for _ in 0..DURABILITY {
+        assert_eq!(s.pack.get(0), Some(Stack::tool(i, false, max_tool_durability(false))));
+        for _ in 0..max_tool_durability(false) {
             s.wear(i);
         }
         assert_eq!(s.tool(b), None);
@@ -128,7 +139,7 @@ fn v4_tools_and_wrapped_harvest_survive_upgrade() {
     assert_eq!(restored.block(p), None);
     assert_eq!(loaded.stats.pack.count(Block::Stick), 1);
     assert_eq!(loaded.stats.pack.get(3), Some(Stack::tool(4, true, 8)));
-    data.stats.blades[1] = BASIC + 1;
+    data.stats.blades[1] = max_tool_durability(true) + 1;
     data.write(&path).unwrap();
     assert!(Save::read(&path).is_err());
     fs::remove_file(path).unwrap();

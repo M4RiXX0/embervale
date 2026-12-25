@@ -27,7 +27,8 @@ it is exposed to crafting and the workshop UI.
 UI color. `races.ron` contains each race's localization key, base health/mana pools,
 per-level gains, skin tones and hair colors, alongside the shared eye and outfit
 palettes. `gear_layers.ron` defines the armor layer labels, material costs, rope
-requirements and protection values.
+requirements and protection values. `tools.ron` defines tool-head mappings,
+localization keys and durability limits.
 
 All three catalogs are loaded once, checked for complete and unique enum
 coverage, and cached for the rest of the session. When adding a spell, race or

@@ -1,0 +1,11 @@
+(
+    basic_durability: 12,
+    durability: 96,
+    tools: [
+        (key: "tool.pickaxe", head: PickHead),
+        (key: "tool.axe", head: AxeHead),
+        (key: "tool.shovel", head: SpadeHead),
+        (key: "tool.sword", head: SwordBlade),
+        (key: "tool.dagger", head: KnifeBlade),
+    ],
+)
