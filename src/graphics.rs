@@ -342,44 +342,47 @@ mod tests {
 
         for quality in [false, true] {
             for light_fx in [true, false, true] {
-                *app.world_mut().resource_mut::<Graphics>() = Graphics {
-                    quality,
-                    light_fx,
-                    ..default()
-                };
-                app.update();
+                for bloom in [false, true] {
+                    *app.world_mut().resource_mut::<Graphics>() = Graphics {
+                        quality,
+                        light_fx,
+                        bloom,
+                        ..default()
+                    };
+                    app.update();
 
-                let world = app.world_mut();
-                assert_eq!(
-                    world.get::<bevy::pbr::Atmosphere>(camera).is_none(),
-                    light_fx
-                );
-                assert_eq!(world.get::<Bloom>(camera).is_none(), light_fx);
-                assert_eq!(
-                    world
-                        .resource::<bevy::light::DirectionalLightShadowMap>()
-                        .size,
-                    if quality { 2048 } else { 1024 }
-                );
-                assert!(
-                    matches!(
-                        world.get::<Msaa>(camera),
-                        Some(Msaa::Sample4) if quality
-                    ) || matches!(
-                        world.get::<Msaa>(camera),
-                        Some(Msaa::Off) if !quality
-                    )
-                );
+                    let world = app.world_mut();
+                    assert_eq!(
+                        world.get::<bevy::pbr::Atmosphere>(camera).is_none(),
+                        light_fx
+                    );
+                    assert_eq!(world.get::<Bloom>(camera).is_some(), bloom);
+                    assert_eq!(
+                        world
+                            .resource::<bevy::light::DirectionalLightShadowMap>()
+                            .size,
+                        if quality { 2048 } else { 1024 }
+                    );
+                    assert!(
+                        matches!(
+                            world.get::<Msaa>(camera),
+                            Some(Msaa::Sample4) if quality
+                        ) || matches!(
+                            world.get::<Msaa>(camera),
+                            Some(Msaa::Off) if !quality
+                        )
+                    );
 
-                let mut sun =
-                    world.query::<(&DirectionalLight, &bevy::light::CascadeShadowConfig)>();
-                let (sun, cascades) = sun.single(world).unwrap();
-                assert!(sun.shadows_enabled);
-                assert_eq!(cascades.bounds.len(), if quality { 4 } else { 3 });
-                assert_eq!(
-                    world.query::<&SkyShell>().iter(world).count(),
-                    usize::from(light_fx)
-                );
+                    let mut sun =
+                        world.query::<(&DirectionalLight, &bevy::light::CascadeShadowConfig)>();
+                    let (sun, cascades) = sun.single(world).unwrap();
+                    assert!(sun.shadows_enabled);
+                    assert_eq!(cascades.bounds.len(), if quality { 4 } else { 3 });
+                    assert_eq!(
+                        world.query::<&SkyShell>().iter(world).count(),
+                        usize::from(light_fx)
+                    );
+                }
             }
         }
 
