@@ -173,7 +173,7 @@ pub fn edit_blocks(
                 if s.stats.uses(i) == 0 {
                     s.notify(locale.format(
                         "play.broken",
-                        &[("tool", &(locale.text(game::tool(i).key)))],
+                        &[("tool", &(locale.text(&game::tool(i).key)))],
                     ));
                 }
             }

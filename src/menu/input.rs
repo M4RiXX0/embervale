@@ -373,7 +373,7 @@ pub fn input(
                         s.notify(locale.format(
                             "craft.tool",
                             &[
-                                ("tool", &(locale.text(crate::game::tool(i).key))),
+                                ("tool", &(locale.text(&crate::game::tool(i).key))),
                                 ("n", &(n)),
                                 ("note", &(note)),
                             ],

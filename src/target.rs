@@ -150,7 +150,7 @@ pub fn update(
                 "hint.uses",
                 &[
                     ("item", &(locale.text(b.name_key()))),
-                    ("tool", &(locale.text(tool(i).key))),
+                    ("tool", &(locale.text(&tool(i).key))),
                     ("n", &(n)),
                 ],
             ),
@@ -160,7 +160,7 @@ pub fn update(
                     ("item", &(locale.text(b.name_key()))),
                     (
                         "tool",
-                        &(locale.text(tool(crate::game::Stats::required(b).unwrap()).key)),
+                        &(locale.text(&tool(crate::game::Stats::required(b).unwrap()).key)),
                     ),
                     ("key", &(keys.label(crate::Key::Bag, &locale))),
                 ],
