@@ -101,7 +101,7 @@ fn tool_catalog() -> &'static ToolCatalog {
         let catalog: ToolCatalog = crate::data::load_ron("tools.ron")
             .unwrap_or_else(|error| panic!("Nie można wczytać definicji narzędzi: {error}"));
         assert!(
-            catalog.tools.len() == crate::world::EQUIPMENT_COUNT
+            catalog.tools.len() == Block::EQUIPMENT_COUNT
                 && catalog.basic_durability > 0
                 && catalog.durability >= catalog.basic_durability
                 && catalog

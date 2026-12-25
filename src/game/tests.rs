@@ -24,7 +24,7 @@ fn read_legacy_fixture() {
 }
 #[test]
 fn tool_catalog_matches_equipment_and_has_valid_durability() {
-    assert_eq!(tool_count(), crate::world::EQUIPMENT_COUNT);
+    assert_eq!(tool_count(), Block::EQUIPMENT_COUNT);
     assert_eq!(max_tool_durability(true), 12);
     assert_eq!(max_tool_durability(false), 96);
     for index in 0..tool_count() {
