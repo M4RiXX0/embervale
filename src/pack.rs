@@ -297,6 +297,20 @@ mod tests {
     use super::*;
     use Block::*;
     #[test]
+    fn recipes_load_from_ron_and_invalid_indices_are_safe() {
+        let loaded = recipes();
+        assert_eq!(loaded.len(), 9);
+        assert!(loaded.iter().all(|(input, count, output, quantity)| {
+            *count > 0 && *quantity > 0 && input.stackable() && output.stackable()
+        }));
+
+        let mut pack = Pack::default();
+        let before = pack;
+        assert_eq!(pack.craft(usize::MAX), Err("error.recipe"));
+        assert_eq!(pack, before);
+    }
+
+    #[test]
     fn chest_recipe_and_bulk_transfer() {
         let mut p = Pack::default();
         p.insert(Planks, 8);

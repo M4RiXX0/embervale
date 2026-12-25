@@ -2,6 +2,7 @@
 
 mod avatar;
 mod controls;
+mod data;
 mod game;
 mod graphics;
 mod hand;

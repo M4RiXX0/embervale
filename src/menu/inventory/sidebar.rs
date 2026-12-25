@@ -288,7 +288,7 @@ impl Style<'_> {
                             }
                         },
                     );
-                } else if let Some(&(input, n, out, qty)) = RECIPES.get(id) {
+                } else if let Some(&(input, n, out, qty)) = recipes().get(id) {
                     let mut trial = s.pack;
                     self.list_entry(list, Action::Craft(id), trial.craft(id).is_ok(), |q| {
                         q.spawn(row()).with_children(|t| {
@@ -312,7 +312,7 @@ impl Style<'_> {
                         );
                     });
                 } else {
-                    let i = (id - RECIPES.len()) % TOOLS.len();
+                    let i = (id - recipes().len()) % TOOLS.len();
                     let basic = page == 2;
                     let (key, head) = TOOLS[i];
                     let (part, n) = if basic { (Block::Pebble, 2) } else { (head, 1) };
