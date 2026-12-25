@@ -137,7 +137,11 @@ impl Tile {
     }
 }
 
-fn png(bytes: &[u8], width: u32, height: u32) -> image::ImageResult<image::DynamicImage> {
+pub(crate) fn png(
+    bytes: &[u8],
+    width: u32,
+    height: u32,
+) -> image::ImageResult<image::DynamicImage> {
     let mut reader =
         image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Png);
     let mut limits = image::Limits::default();

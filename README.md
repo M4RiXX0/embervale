@@ -403,7 +403,22 @@ ustawia kamerę testową w stronę słońca, a `--grove-view` tworzy testowe drz
 
 ## Tekstury i słońce
 
-### Jak narysować i podmienić teksturę
+### Podmiana grafiki bez kompilacji
+
+Podmień PNG w `assets`, zachowaj nazwę i uruchom grę ponownie. Nie musisz
+uruchamiać skryptów z `tools` – mogą nadpisać Twoje zmiany.
+
+| Pliki względem `assets` | Co zmieniają |
+| --- | --- |
+| `hud/crosshair.png` | Celownik wyświetlany na środku ekranu w rozmiarze 16 × 16 |
+| `hud/empty.png`, `hud/full.png` | Panel HP, MP i XP. Oba obrazy muszą mieć 860 × 184 px. Edytuj je jako dwie warstwy: ten sam układ, różne wypełnienie. Zachowaj położenie pasków i pierścienia. Napisy i liczby dodaje gra. |
+| `avatar/weave.png` | Faktura postaci (64 × 64). Jasny wzór jest mnożony przez kolory z kreatora. |
+| `menu/dusk.png`, `menu/logo.png`, pozostałe PNG w `menu` | Tło, logo i ikony przycisków |
+| `items/basic0.png`–`basic4.png`, `items/stone0.png`–`stone4.png` | Ikony narzędzi prostych i kamiennych |
+| `items/wear0.png`–`wear11.png` | Ubrania i pancerze w atlasie |
+| `clouds.png`, `crack0.png`–`crack5.png` | Chmury i kolejne etapy pękania bloku |
+
+### Jak narysować i podmienić teksturę atlasu
 
 1. Utwórz kwadrat 32 × 32 px w edytorze pixel art. Użyj ołówka bez wygładzania.
    Dopasuj przeciwne krawędzie, żeby materiał można było powtarzać.
@@ -420,6 +435,8 @@ ustawia kamerę testową w stronę słońca, a `--grove-view` tworzy testowe drz
 | `oak_log.png`, `oak_log_top.png` | Kora oraz przekrój góra/dół |
 | `oak_sprigs.png` | Ażurowe gałązki; nasada na dole tekstury |
 | `oak_leaves.png` | Kolorowe liście, alfa poniżej 128 tworzy otwory |
+| `chest.png`, `rope.png`, `stick.png`, `pebble.png`, `tuft.png` | Skrzynia, lina, patyk, kamyk i kępka trawy |
+| `pick_head.png`, `axe_head.png`, `spade_head.png`, `sword_blade.png`, `knife_blade.png` | Części narzędzi i broni |
 
 4. Uruchom ponownie grę. Nie trzeba kompilować po zmianie PNG. Przy pierwszym
    starcie i po zmianie zawartości gra buduje `.cache/atlas.png` z obramowaniem
@@ -429,7 +446,8 @@ ustawia kamerę testową w stronę słońca, a `--grove-view` tworzy testowe drz
 Nowy rodzaj bloku wymaga kodu: dodaj `Tile` i nazwę w `FILES` w `src/textures.rs`
 (w tej samej kolejności, nakładka ostatnia, zaktualizuj `COUNT`), `Block`, `ALL`,
 `name` i `tile` w `src/world.rs`, skrót w `src/game.rs` oraz źródło surowca.
-Zmiana długości plecaka wymaga migracji starych zapisów. `sun.png` nie jest używany.
+Zmiana długości plecaka wymaga migracji starych zapisów. Ikony bloków powstają
+automatycznie z tekstur atlasu, więc nie trzeba podmieniać ich osobno.
 
 Słońce to dysk renderowany przez shader nieba lub model atmosfery, powiązany z tym samym światłem
 kierunkowym, które oświetla teren. Nie jest obiektem z kolizją ani symulacją

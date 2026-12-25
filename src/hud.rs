@@ -13,19 +13,16 @@ pub struct Hud;
 pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
     commands.spawn((
         Crosshair,
-        Text::new("+"),
-        TextFont {
-            font_size: 28.,
-            ..default()
-        },
-        TextColor(Color::WHITE),
+        ImageNode::new(assets.load("hud/crosshair.png")),
         Node {
+            width: px(16),
+            height: px(16),
             position_type: PositionType::Absolute,
             left: percent(50),
             top: percent(50),
             margin: UiRect {
                 left: px(-8),
-                top: px(-18),
+                top: px(-8),
                 ..default()
             },
             ..default()

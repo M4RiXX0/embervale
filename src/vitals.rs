@@ -21,114 +21,67 @@ pub struct Values {
     xp: u32,
 }
 
-fn blend(a: u32, b: u32, t: f32) -> u32 {
-    let t = t.clamp(0., 1.);
-    let lo = a.to_be_bytes();
-    let hi = b.to_be_bytes();
-    u32::from_be_bytes(std::array::from_fn(|i| {
-        (lo[i] as f32 * (1. - t) + hi[i] as f32 * t).round() as u8
-    }))
+struct Skin {
+    empty: Vec<u8>,
+    full: Vec<u8>,
 }
 
-fn medallion(a: f32, b: f32, r: f32, xp: u32) -> u32 {
-    let angle = (-a).atan2(-b).rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU;
-    let lit = angle < (xp % 100) as f32 / 100.;
-    match r {
-        r if r > 42. => blend(0x040810ff, 0x354158ff, (-a - b) / 60.),
-        r if r > 40. => 0x091121ff,
-        r if r > 39. => 0x254972ff,
-        r if r > 35. => {
-            let gleam = 1. - ((r - 37.) / 2.).abs();
-            if lit {
-                blend(0x007fffff, 0x5efbffff, gleam)
-            } else {
-                blend(0x073465ff, 0x028ceaff, gleam * (0.6 + b / 100.))
-            }
-        }
-        r if r > 33. => 0x040912ff,
-        r if r > 32. => 0x172b43ff,
-        _ => blend(0x050a1299, 0x14233699, (r - b) / 64.),
-    }
-}
-
-fn pixel(x: f32, y: f32, v: Values) -> u32 {
-    let (a, b) = (x - 46., y - 46.);
-    let r = a.hypot(b);
-    if r < 44. {
-        return medallion(a, b, r, v.xp);
-    }
-    let health = y < 35.;
-    let (center, half, end, n, max) = if health {
-        (17., 15., 428., v.hp, v.max_hp)
-    } else {
-        (50., 12., 314., v.mp, v.max_mp)
-    };
-    let dy = y - center;
-    let d = (half - dy.abs())
-        .min((end - x - dy.abs() * 0.8) * 0.78)
-        .min(r - 46.);
-    if x < 46. || d < 0. {
-        return 0;
-    }
-    if d < 2.5 {
-        return 0x070b12ff;
-    }
-    let bright = if health { 0xff3635ff } else { 0x00b8ffff };
-    if d < 3.8 {
-        return blend(
-            bright,
-            0xffffffff,
-            (1. - (x - (end + 90.) * 0.5).abs() / 90.) * 0.65,
-        );
-    }
-    // The heart and crystal are vector silhouettes, independent of the item atlas.
-    let dx = (x - 110.).abs();
-    if health && ((dx - 2.95).hypot(dy + 2.) < 3.65 || (dy >= -1. && dx + dy * 0.96 < 6.2)) {
-        return 0xfff4f4ff;
-    }
-    if !health && dx + dy.abs() * 0.76 < 5.4 {
-        return if dx + dy.abs() * 0.76 > 4.1 {
-            0xe2ffffff
-        } else {
-            blend(0x19bafaff, 0xafffffff, 0.5 - dy / 12.)
+impl Default for Skin {
+    fn default() -> Self {
+        let load = |name: &str| {
+            let path = crate::paths::assets().join(name);
+            let w = (WIDTH * SCALE) as u32;
+            let h = (HEIGHT * SCALE) as u32;
+            crate::paths::read_limited(&path, 4 * 1024 * 1024)
+                .ok()
+                .and_then(|bytes| crate::textures::png(&bytes, w, h).ok())
+                .filter(|img| img.width() == w && img.height() == h)
+                .map(|img| img.into_rgba8().into_raw())
+                .unwrap_or_else(|| {
+                    warn!("{}: wymagany PNG {w} × {h}", path.display());
+                    vec![0; WIDTH * HEIGHT * SCALE * SCALE * 4]
+                })
         };
+        Self {
+            empty: load("hud/empty.png"),
+            full: load("hud/full.png"),
+        }
     }
-    if (x - 126.).abs() < 0.65 && dy.abs() < 6.8 {
-        return 0xffffff9f;
-    }
-    let fraction = n as f32 / max as f32;
-    if fraction < 1. && x > 91. + (end - 91.) * fraction {
-        return blend(0x11182888, 0x28334988, 0.5 - dy / half);
-    }
-    let (base, light) = if health {
-        (0x600411ff, 0xef121bff)
-    } else {
-        (0x031c52ff, 0x008affff)
-    };
-    let shine = 0.28 - 0.28 * dy / half
-        + if dy < 0. { 0.21 } else { 0. }
-        + 0.18 * (1. - (x - (end + 90.) * 0.5).abs() / 165.);
-    blend(base, light, shine)
 }
 
-fn draw(image: &mut Image, v: Values) {
-    for (i, p) in image
-        .data
-        .as_mut()
-        .unwrap()
-        .as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .enumerate()
-    {
+// The two panels share a layout. Only the reveal boundaries depend on gameplay.
+fn filled(x: f32, y: f32, v: Values) -> bool {
+    if x < 91. {
+        let angle = (46. - x).atan2(46. - y).rem_euclid(std::f32::consts::TAU);
+        return angle / std::f32::consts::TAU < (v.xp % 100) as f32 / 100.;
+    }
+    let (end, n, max) = if y < 35. {
+        (428., v.hp, v.max_hp)
+    } else {
+        (314., v.mp, v.max_mp)
+    };
+    x <= 91. + (end - 91.) * (n as f32 / max.max(1) as f32)
+}
+
+fn draw(image: &mut Image, v: Values, skin: &Skin) {
+    let pixels = image.data.as_mut().unwrap().as_chunks_mut::<4>().0;
+    for (i, p) in pixels.iter_mut().enumerate() {
+        let offset = i * 4;
+        let empty = &skin.empty[offset..offset + 4];
+        let full = &skin.full[offset..offset + 4];
         let x = (i % (WIDTH * SCALE)) as f32 / SCALE as f32;
         let y = (i / (WIDTH * SCALE)) as f32 / SCALE as f32;
-        p.copy_from_slice(&pixel(x, y, v).to_be_bytes());
+        p.copy_from_slice(if empty == full || filled(x, y, v) {
+            full
+        } else {
+            empty
+        });
     }
 }
 
 #[derive(Default)]
 pub struct DisplayCache {
+    skin: Skin,
     last: Option<Values>,
     image: Option<Handle<Image>>,
 }
@@ -158,6 +111,7 @@ pub fn update(
         commands.entity(id).despawn();
     }
     let Some(v) = next else { return };
+    let cache = &mut *cache;
     let handle = cache.image.get_or_insert_with(|| {
         images.add(Image::new_fill(
             Extent3d {
@@ -171,7 +125,7 @@ pub fn update(
             RenderAssetUsages::default(),
         ))
     });
-    draw(images.get_mut(&*handle).unwrap(), v);
+    draw(images.get_mut(&*handle).unwrap(), v, &cache.skin);
     let font = assets.load("menu/Lato-Bold.ttf");
     commands
         .spawn((
@@ -256,25 +210,31 @@ fn xp_starts_at_noon_and_wraps_after_level_up() {
         max_mp: 10,
         xp: 25,
     };
-    let lit = pixel(20., 20., v);
-    let unlit = pixel(46., 82., v);
-    assert_ne!(lit, pixel(72., 20., v));
+    assert!(filled(20., 20., v));
+    assert!(!filled(72., 20., v));
+    assert!(!filled(46., 82., v));
     v.xp = 60;
-    assert_ne!(unlit, pixel(46., 82., v));
+    assert!(filled(46., 82., v));
     v.xp = 100;
-    assert_ne!(pixel(20., 20., v), lit);
-    assert_eq!(pixel(46., 82., v), unlit);
-    let empty = pixel(365., 17., v);
-    let mana = pixel(279., 50., v);
-    assert_eq!(empty & 255, 136);
-    assert_eq!(mana & 255, 136);
-    assert_eq!(pixel(46., 46., v) & 255, 153);
-    assert_ne!(pixel(180., 2., v), 0);
-    assert_eq!(pixel(180., 1., v), 0);
+    assert!(!filled(20., 20., v));
+    assert!(!filled(46., 82., v));
+    assert!(!filled(365., 17., v));
+    assert!(!filled(279., 50., v));
     v.hp = 20;
+    assert!(filled(365., 17., v));
+    assert!(!filled(279., 50., v));
     v.mp = 10;
-    assert_ne!(pixel(365., 17., v), empty);
-    assert_ne!(pixel(279., 50., v), mana);
+    assert!(filled(279., 50., v));
+}
+
+#[test]
+fn hud_panels_have_visible_progress_in_all_three_regions() {
+    let skin = Skin::default();
+    for (x, y) in [(20, 20), (365, 17), (279, 50)] {
+        let i = (y * WIDTH * SCALE + x) * SCALE * 4;
+        assert_ne!(skin.empty[i..i + 4], skin.full[i..i + 4]);
+        assert_ne!(skin.full[i + 3], 0);
+    }
 }
 
 #[derive(Component)]

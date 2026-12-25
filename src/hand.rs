@@ -55,6 +55,7 @@ pub fn setup(
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
+    assets: Res<AssetServer>,
     terrain: Res<TerrainMaterial>,
 ) {
     let image = images.add(Image::new_target_texture(
@@ -84,7 +85,12 @@ pub fn setup(
     });
     let body = mats.add(StandardMaterial {
         unlit: true,
-        base_color_texture: Some(images.add(crate::avatar::weave())),
+        base_color_texture: Some(assets.load_with_settings(
+            "avatar/weave.png",
+            |settings: &mut bevy::image::ImageLoaderSettings| {
+                settings.sampler = bevy::image::ImageSampler::nearest();
+            },
+        )),
         ..default()
     });
     let mut atlas = mats.get(&terrain.0).unwrap().clone();

@@ -157,43 +157,6 @@ impl Model {
         }
     }
 }
-/// Neutral grain multiplied by the chosen palette, sampled without smoothing.
-pub fn weave() -> Image {
-    use bevy::{
-        asset::RenderAssetUsages,
-        image::ImageSampler,
-        render::render_resource::{Extent3d, TextureDimension, TextureFormat},
-    };
-    let mut pixels = Vec::with_capacity(64 * 64 * 4);
-    let noise = |x: u32, y: u32| {
-        let v = x.wrapping_mul(1234577) ^ y.wrapping_mul(7891011);
-        (v.wrapping_mul(0x9e3779b9) >> 24) as u8
-    };
-    for y in 0..64 {
-        for x in 0..64 {
-            let shade = 232 + noise(x / 2, y / 2) % 19 + noise(x, y) % 5;
-            pixels.extend_from_slice(&[
-                shade,
-                shade.saturating_sub(2),
-                shade.saturating_sub(3),
-                255,
-            ]);
-        }
-    }
-    let mut image = Image::new(
-        Extent3d {
-            width: 64,
-            height: 64,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        pixels,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::default(),
-    );
-    image.sampler = ImageSampler::nearest();
-    image
-}
 const GOLD: u32 = 0xffc258;
 pub fn wisp() -> Mesh {
     let mut m = Model::default();
