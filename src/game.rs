@@ -103,9 +103,10 @@ fn tool_catalog() -> &'static ToolCatalog {
             catalog.tools.len() == Block::EQUIPMENT.len()
                 && catalog.basic_durability > 0
                 && catalog.durability >= catalog.basic_durability
-                && catalog.tools.iter().all(|tool| {
-                    !tool.key.is_empty() && tool.head.stackable()
-                })
+                && catalog
+                    .tools
+                    .iter()
+                    .all(|tool| !tool.key.is_empty() && tool.head.stackable())
                 && catalog.tools.iter().enumerate().all(|(index, tool)| {
                     catalog.tools[..index]
                         .iter()

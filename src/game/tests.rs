@@ -93,7 +93,10 @@ fn all_heads_assemble_and_wear_out() {
         s.pack.insert(Rope, 1);
         s.forge(i, false).unwrap();
         assert_eq!(s.tool(b), Some(i));
-        assert_eq!(s.pack.get(0), Some(Stack::tool(i, false, max_tool_durability(false))));
+        assert_eq!(
+            s.pack.get(0),
+            Some(Stack::tool(i, false, max_tool_durability(false)))
+        );
         for _ in 0..max_tool_durability(false) {
             s.wear(i);
         }

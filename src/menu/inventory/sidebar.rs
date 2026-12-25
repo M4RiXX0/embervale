@@ -315,7 +315,11 @@ impl Style<'_> {
                     let i = (id - recipes().len()) % tool_count();
                     let basic = page == 2;
                     let definition = tool(i);
-                    let (part, n) = if basic { (Block::Pebble, 2) } else { (definition.head, 1) };
+                    let (part, n) = if basic {
+                        (Block::Pebble, 2)
+                    } else {
+                        (definition.head, 1)
+                    };
                     self.list_entry(
                         list,
                         Action::Forge(i, basic),
