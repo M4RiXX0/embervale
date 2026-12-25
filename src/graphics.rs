@@ -247,11 +247,7 @@ pub fn apply(
     mut cameras: Query<(Entity, &mut Projection), With<crate::player::Player>>,
     mut last: Local<Option<Graphics>>,
 ) {
-    use bevy::{
-        light::ShadowFilteringMethod,
-        pbr::AtmosphereSettings,
-        post_process::bloom::Bloom,
-    };
+    use bevy::{light::ShadowFilteringMethod, pbr::AtmosphereSettings, post_process::bloom::Bloom};
 
     // Remember the actual applied values. Changing one option must not rebuild
     // unrelated camera effects (for example, toggling VSync must not reset sky LUTs).
