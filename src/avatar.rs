@@ -15,6 +15,9 @@ pub enum Race {
     #[serde(alias = "Drake", alias = "Gnome")]
     HalfDusk,
 }
+use Race::*;
+
+#[derive(Deserialize)]
 pub(crate) struct RaceDefinition {
     pub(crate) hp: u32,
     pub(crate) mp: u32,
