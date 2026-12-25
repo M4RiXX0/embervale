@@ -249,7 +249,11 @@ pub fn apply(
             }
             commands.entity(entity).insert((
                 horizon(settings.distance),
-                if high_quality { Msaa::Sample4 } else { Msaa::Off },
+                if high_quality {
+                    Msaa::Sample4
+                } else {
+                    Msaa::Off
+                },
             ));
         }
     }
@@ -299,15 +303,18 @@ mod tests {
                         .size,
                     if quality { 2048 } else { 1024 }
                 );
-                assert!(matches!(
-                    world.get::<Msaa>(camera),
-                    Some(Msaa::Sample4) if quality
-                ) || matches!(
-                    world.get::<Msaa>(camera),
-                    Some(Msaa::Off) if !quality
-                ));
+                assert!(
+                    matches!(
+                        world.get::<Msaa>(camera),
+                        Some(Msaa::Sample4) if quality
+                    ) || matches!(
+                        world.get::<Msaa>(camera),
+                        Some(Msaa::Off) if !quality
+                    )
+                );
 
-                let mut sun = world.query::<(&DirectionalLight, &bevy::light::CascadeShadowConfig)>();
+                let mut sun =
+                    world.query::<(&DirectionalLight, &bevy::light::CascadeShadowConfig)>();
                 let (sun, cascades) = sun.single(world).unwrap();
                 assert!(sun.shadows_enabled);
                 assert_eq!(cascades.bounds.len(), if quality { 4 } else { 3 });
