@@ -16,6 +16,7 @@ mod lighting;
 mod loot;
 mod magic;
 mod menu;
+mod music;
 mod nameplates;
 mod pack;
 mod paths;
@@ -63,11 +64,11 @@ struct TerrainLighting {
 
 impl bevy::pbr::MaterialExtension for TerrainLighting {
     fn fragment_shader() -> bevy::shader::ShaderRef {
-        "terrain.wgsl".into()
+        "shaders/terrain.wgsl".into()
     }
 
     fn prepass_fragment_shader() -> bevy::shader::ShaderRef {
-        "terrain_depth.wgsl".into()
+        "shaders/terrain_depth.wgsl".into()
     }
 }
 
@@ -171,6 +172,7 @@ fn main() {
                 .chain(),
         )
         .add_systems(Update, menu::input.in_set(FramePhase::Input))
+        .add_systems(Update, music::sync.in_set(FramePhase::Presentation))
         .add_systems(
             Update,
             (
@@ -273,12 +275,12 @@ fn setup(
     commands.insert_resource(menu::Icons(
         Block::ALL.map(|b| {
             if let Some(i) = b.tool_index() {
-                assets.load(format!("items/stone{i}.png"))
+                assets.load(format!("textures/items/stone{i}.png"))
             } else {
                 images.add(textures::icon(&atlas, b))
             }
         }),
-        std::array::from_fn(|i| assets.load(format!("items/basic{i}.png"))),
+        std::array::from_fn(|i| assets.load(format!("textures/items/basic{i}.png"))),
     ));
     let base = StandardMaterial {
         base_color: Color::WHITE,

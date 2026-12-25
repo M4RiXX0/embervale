@@ -22,7 +22,7 @@ pub fn assets() -> &'static Path {
         ];
         candidates
             .into_iter()
-            .find(|dir| dir.join("menu/Lato-Bold.ttf").is_file())
+            .find(|dir| dir.join("ui/menu/Lato-Bold.ttf").is_file())
             .and_then(|dir| std::path::absolute(dir).ok())
             .expect("Nie znaleziono assets obok programu")
     })

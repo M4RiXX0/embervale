@@ -69,7 +69,7 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
                 Text::new(""),
                 TextColor(Color::srgb_u8(255, 244, 208)),
                 TextFont {
-                    font: assets.load("menu/Lato-Bold.ttf"),
+                    font: assets.load("ui/menu/Lato-Bold.ttf"),
                     font_size: 15.,
                     ..default()
                 },

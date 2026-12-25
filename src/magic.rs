@@ -188,7 +188,7 @@ pub fn setup(
         Readout,
         Text::new(""),
         TextFont {
-            font: assets.load("menu/Lato-Bold.ttf"),
+            font: assets.load("ui/menu/Lato-Bold.ttf"),
             font_size: 17.,
             ..default()
         },

@@ -107,7 +107,7 @@ pub fn render(
         locale: &locale,
         portrait_image: stage.image.clone(),
         assets: &assets,
-        font: assets.load("menu/Lato-Bold.ttf"),
+        font: assets.load("ui/menu/Lato-Bold.ttf"),
     };
     let home = m.page == Page::Home;
     let mut root = commands.spawn((
@@ -121,7 +121,7 @@ pub fn render(
         },
     ));
     if s.menu || m.page == Page::Loading {
-        root.insert(ImageNode::new(assets.load("menu/dusk.png")));
+        root.insert(ImageNode::new(assets.load("ui/menu/dusk.png")));
     } else {
         root.insert(BackgroundColor(Color::srgba(0.01, 0.025, 0.06, 0.63)));
     }

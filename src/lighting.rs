@@ -34,7 +34,7 @@ fn sun_direction(angle: f32) -> Vec3 {
 pub struct SkyPaint {}
 impl bevy::pbr::MaterialExtension for SkyPaint {
     fn fragment_shader() -> bevy::shader::ShaderRef {
-        "sky.wgsl".into()
+        "shaders/sky.wgsl".into()
     }
 }
 pub type SkyMaterial = bevy::pbr::ExtendedMaterial<StandardMaterial, SkyPaint>;
@@ -55,7 +55,7 @@ pub fn setup(
             base: StandardMaterial {
                 unlit: true,
                 cull_mode: Some(bevy::render::render_resource::Face::Front),
-                base_color_texture: Some(assets.load("clouds.png")),
+                base_color_texture: Some(assets.load("textures/environment/clouds.png")),
                 ..default()
             },
             extension: SkyPaint {},

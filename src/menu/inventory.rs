@@ -525,7 +525,7 @@ pub fn hotbar(
         locale: &locale,
         portrait_image: default(),
         assets: &assets,
-        font: assets.load("menu/Lato-Bold.ttf"),
+        font: assets.load("ui/menu/Lato-Bold.ttf"),
     };
     commands
         .spawn((

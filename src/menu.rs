@@ -206,7 +206,7 @@ impl Style<'_> {
     }
     fn image(&self, parent: &mut ChildSpawnerCommands, name: &str, w: f32, h: f32) {
         parent.spawn((
-            ImageNode::new(self.assets.load(format!("menu/{name}.png"))),
+            ImageNode::new(self.assets.load(format!("ui/menu/{name}.png"))),
             Node {
                 width: px(w),
                 height: px(h),
