@@ -478,15 +478,15 @@ uruchamiać skryptów z `tools` – mogą nadpisać Twoje zmiany.
 
 | PNG | Zastosowanie |
 | --- | --- |
-| `textures/blocks/stone.png`, `dirt.png`, `planks.png`, `bricks.png` | Pełny kolor na wszystkich ścianach kamienia, ziemi, desek i cegieł |
+| `textures/blocks/stone.png`, `textures/blocks/dirt.png`, `textures/blocks/planks.png`, `textures/blocks/bricks.png` | Pełny kolor na wszystkich ścianach kamienia, ziemi, desek i cegieł |
 | `textures/blocks/grass_block_top.png` | Kolorowa góra trawy |
 | `textures/blocks/grass_block_side.png` | Kolorowa baza boku; spód bloku korzysta z ziemi |
 | `textures/blocks/grass_block_side_overlay.png` | Kolorowe źdźbła na przezroczystym tle |
-| `textures/blocks/oak_log.png`, `oak_log_top.png` | Kora oraz przekrój góra/dół |
+| `textures/blocks/oak_log.png`, `textures/blocks/oak_log_top.png` | Kora oraz przekrój góra/dół |
 | `textures/blocks/oak_sprigs.png` | Ażurowe gałązki; nasada na dole tekstury |
 | `textures/blocks/oak_leaves.png` | Kolorowe liście, alfa poniżej 128 tworzy otwory |
-| `textures/blocks/chest.png`, `textures/items/rope.png`, `textures/blocks/stick.png`, `pebble.png`, `tuft.png` | Skrzynia, lina, patyk, kamyk i kępka trawy |
-| `textures/items/pick_head.png`, `axe_head.png`, `spade_head.png`, `sword_blade.png`, `knife_blade.png` | Części narzędzi i broni |
+| `textures/blocks/chest.png`, `textures/items/rope.png`, `textures/blocks/stick.png`, `textures/blocks/pebble.png`, `textures/blocks/tuft.png` | Skrzynia, lina, patyk, kamyk i kępka trawy |
+| `textures/items/pick_head.png`, `textures/items/axe_head.png`, `textures/items/spade_head.png`, `textures/items/sword_blade.png`, `textures/items/knife_blade.png` | Części narzędzi i broni |
 
 4. Uruchom ponownie grę. Nie trzeba kompilować po zmianie PNG. Przy pierwszym
    starcie i po zmianie zawartości gra buduje `.cache/atlas.png` z obramowaniem

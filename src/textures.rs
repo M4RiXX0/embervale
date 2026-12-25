@@ -46,7 +46,7 @@ const FILES: [&str; COUNT + 1] = [
     "textures/items/wear10",
     "textures/items/wear11",
     "textures/blocks/oak_sprigs",
-    "grass_block_side_overlay",
+    "textures/blocks/grass_block_side_overlay",
 ];
 const GRASS: [u8; 3] = [244, 237, 248];
 const FOLIAGE: [u8; 3] = [255, 249, 242];
