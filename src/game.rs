@@ -82,6 +82,7 @@ impl Default for Gaps {
 }
 #[derive(Deserialize)]
 pub struct ToolDefinition {
+    pub item: Block,
     pub key: String,
     pub head: Block,
 }
@@ -100,7 +101,7 @@ fn tool_catalog() -> &'static ToolCatalog {
         let catalog: ToolCatalog = crate::data::load_ron("tools.ron")
             .unwrap_or_else(|error| panic!("Nie można wczytać definicji narzędzi: {error}"));
         assert!(
-            catalog.tools.len() == Block::EQUIPMENT.len()
+            catalog.tools.len() == crate::world::EQUIPMENT_COUNT
                 && catalog.basic_durability > 0
                 && catalog.durability >= catalog.basic_durability
                 && catalog
@@ -108,7 +109,8 @@ fn tool_catalog() -> &'static ToolCatalog {
                     .iter()
                     .all(|tool| !tool.key.is_empty() && tool.head.stackable())
                 && catalog.tools.iter().enumerate().all(|(index, tool)| {
-                    catalog.tools[..index]
+                    tool.item.tool_index() == Some(index)
+                        && catalog.tools[..index]
                         .iter()
                         .all(|previous| previous.head != tool.head)
                 }),

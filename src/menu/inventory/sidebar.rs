@@ -326,7 +326,7 @@ impl Style<'_> {
                         s.forge_pack(i, basic).is_ok(),
                         |q| {
                             q.spawn(row()).with_children(|t| {
-                                self.item_sprite(t, icons, Block::EQUIPMENT[i], basic, 38.);
+                                self.item_sprite(t, icons, definition.item, basic, 38.);
                                 self.text(t, self.locale.text(&definition.key), 17., CREAM);
                             });
                             q.spawn(row()).with_children(|t| {

@@ -36,7 +36,7 @@ impl Condition {
 impl Stack {
     pub fn tool(i: usize, basic: bool, left: u8) -> Self {
         Self {
-            block: Block::EQUIPMENT[i],
+            block: crate::game::tool(i).item,
             count: 1,
             condition: Some(Condition { basic, left }),
         }
