@@ -1,6 +1,9 @@
 //! Main-menu background music.
-use bevy::{audio::{AudioPlayer, PlaybackSettings, Volume}, prelude::*};
 use crate::game::Session;
+use bevy::{
+    audio::{AudioPlayer, PlaybackSettings, Volume},
+    prelude::*,
+};
 
 const MENU_THEME: &str = "audio/music/ember.mp3";
 const MENU_VOLUME: f32 = 0.35;
