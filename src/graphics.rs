@@ -118,7 +118,7 @@ fn horizon(distance: i32) -> DistanceFog {
         ..default()
     }
 }
-pub type Monitors<'w, 's> = Query<'w, 's, (Entity, bevy::ecs::change_detection::Ref<'static, Monitor>, Has<PrimaryMonitor>)>;
+pub type Monitors<'w, 's> = Query<'w, 's, (Entity, &'static Monitor, Has<PrimaryMonitor>)>;
 pub fn preferred<'a>(monitors: &'a Monitors) -> Option<(Entity, &'a Monitor)> {
     monitors
         .iter()
@@ -134,10 +134,11 @@ pub fn display(
     settings: Res<Graphics>,
     mut window: Single<&mut Window>,
     monitors: Monitors,
+    monitor_changes: Query<Entity, Changed<Monitor>>,
     mut last: Local<Option<DisplayState>>,
 ) {
     // Window/video-mode data changes rarely; avoid scanning every monitor mode each frame.
-    let monitors_changed = monitors.iter().any(|(_, monitor, _)| monitor.is_changed());
+    let monitors_changed = monitor_changes.iter().next().is_some();
     if last.is_some() && !settings.is_changed() && !monitors_changed {
         return;
     }
