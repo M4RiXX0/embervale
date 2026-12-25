@@ -184,7 +184,8 @@ pub fn apply(
     mut cascades: Single<&mut bevy::light::CascadeShadowConfig>,
     mut cameras: Query<(Entity, &mut Projection), With<crate::player::Player>>,
 ) {
-    let full = settings.quality && !settings.light_fx;
+    // Image quality controls MSAA and shadow resolution independently of the effects preset.
+    let high_quality = settings.quality;
     if settings.is_changed() {
         window.present_mode = if settings.vsync {
             PresentMode::AutoVsync
@@ -192,7 +193,7 @@ pub fn apply(
             PresentMode::AutoNoVsync
         };
         light.shadows_enabled = settings.shadows;
-        let size = if full { 2048 } else { 1024 };
+        let size = if high_quality { 2048 } else { 1024 };
         if shadow_map.size != size {
             shadow_map.size = size;
         }
@@ -248,7 +249,7 @@ pub fn apply(
             }
             commands.entity(entity).insert((
                 horizon(settings.distance),
-                if full { Msaa::Sample4 } else { Msaa::Off },
+                if high_quality { Msaa::Sample4 } else { Msaa::Off },
             ));
         }
     }
@@ -258,8 +259,10 @@ pub fn apply(
 mod tests {
     use super::*;
     #[test]
-    fn switching_sky_keeps_one_background_and_removes_it_on_exit() {
+    fn lightweight_effects_switch_without_overriding_image_quality() {
         use crate::lighting::{Dome, SkyShell};
+        use bevy::post_process::bloom::Bloom;
+
         let mut app = App::new();
         app.insert_resource(Dome(default(), default()))
             .init_resource::<Graphics>()
@@ -274,27 +277,47 @@ mod tests {
             .world_mut()
             .spawn((crate::player::Player::default(), Camera3d::default()))
             .id();
-        app.world_mut().resource_mut::<Graphics>().quality = true;
-        for light in [true, true, false, false, true] {
-            app.world_mut().resource_mut::<Graphics>().light_fx = light;
-            app.update();
-            let world = app.world_mut();
-            assert_eq!(world.get::<bevy::pbr::Atmosphere>(camera).is_none(), light);
-            assert_eq!(
-                world
-                    .resource::<bevy::light::DirectionalLightShadowMap>()
-                    .size,
-                if light { 1024 } else { 2048 }
-            );
-            let mut sun = world.query::<(&DirectionalLight, &bevy::light::CascadeShadowConfig)>();
-            let (sun, cascades) = sun.single(world).unwrap();
-            assert!(sun.shadows_enabled);
-            assert_eq!(cascades.bounds.len(), 4);
-            assert_eq!(
-                world.query::<&SkyShell>().iter(world).count(),
-                usize::from(light)
-            );
+
+        for quality in [false, true] {
+            for light_fx in [true, false, true] {
+                *app.world_mut().resource_mut::<Graphics>() = Graphics {
+                    quality,
+                    light_fx,
+                    ..default()
+                };
+                app.update();
+
+                let world = app.world_mut();
+                assert_eq!(
+                    world.get::<bevy::pbr::Atmosphere>(camera).is_none(),
+                    light_fx
+                );
+                assert_eq!(world.get::<Bloom>(camera).is_none(), light_fx);
+                assert_eq!(
+                    world
+                        .resource::<bevy::light::DirectionalLightShadowMap>()
+                        .size,
+                    if quality { 2048 } else { 1024 }
+                );
+                assert!(matches!(
+                    world.get::<Msaa>(camera),
+                    Some(Msaa::Sample4) if quality
+                ) || matches!(
+                    world.get::<Msaa>(camera),
+                    Some(Msaa::Off) if !quality
+                ));
+
+                let mut sun = world.query::<(&DirectionalLight, &bevy::light::CascadeShadowConfig)>();
+                let (sun, cascades) = sun.single(world).unwrap();
+                assert!(sun.shadows_enabled);
+                assert_eq!(cascades.bounds.len(), if quality { 4 } else { 3 });
+                assert_eq!(
+                    world.query::<&SkyShell>().iter(world).count(),
+                    usize::from(light_fx)
+                );
+            }
         }
+
         let world = app.world_mut();
         world.despawn(camera);
         assert_eq!(world.query::<&SkyShell>().iter(world).count(), 0);
