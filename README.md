@@ -124,11 +124,12 @@ pionowe pole widzenia (40–100°), cienie oraz synchronizację pionową. **Zast
 zapisuje wybór dla wszystkich światów w `graphics.ron` w katalogu danych.
 **Anuluj** i Esc odrzucają zmiany. Przywrócenie domyślnych też wymaga zatwierdzenia.
 
-**Lżejsze efekty** (domyślnie włączone) używają własnego, lekkiego nieba i wyłączają
-atmosferę Bevy oraz Bloom. Po wyłączeniu przełącznika gra używa atmosfery,
-delikatnego Bloom i filtrowania cieni Gaussian. **Jakość obrazu** jest niezależna:
-włącza MSAA 4× i mapę cieni 2048 px, a wyłączenie ustawia MSAA Off i mapę 1024 px.
-Oba przełączniki działają po wybraniu **Zastosuj**.
+**Lżejsze efekty** (domyślnie włączone) używają własnego nieba z shaderem WGSL
+i sprzętowego filtrowania cieni. Po wyłączeniu przełącznika gra używa atmosfery Bevy
+i filtrowania Gaussian. **Chmury** sterują kryciem chmur we własnym niebie, a **Bloom**
+jest osobnym przełącznikiem (domyślnie wyłączonym). **Jakość obrazu** niezależnie
+włącza MSAA 4× i mapę cieni 2048 px; tryb wydajności ustawia MSAA Off i mapę 1024 px.
+Zmiany zatwierdzasz przyciskiem **Zastosuj**.
 
 Pasek podczas wejścia do gry pokazuje liczbę przygotowanych siatek chunków
 w początkowym obszarze widoku, bez ponownego liczenia kopii w pętli.
