@@ -226,7 +226,9 @@ impl Block {
             Self::SwordBlade => Tile::SwordBlade,
             Self::KnifeBlade => Tile::KnifeBlade,
             b if b.garment().is_some() => crate::textures::WEAR[b as usize - Self::Cap as usize],
-            tool => crate::game::tool(tool.tool_index().unwrap()).head.tile(normal),
+            tool => crate::game::tool(tool.tool_index().unwrap())
+                .head
+                .tile(normal),
         }
     }
 }

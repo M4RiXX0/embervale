@@ -111,8 +111,8 @@ fn tool_catalog() -> &'static ToolCatalog {
                 && catalog.tools.iter().enumerate().all(|(index, tool)| {
                     tool.item.tool_index() == Some(index)
                         && catalog.tools[..index]
-                        .iter()
-                        .all(|previous| previous.head != tool.head)
+                            .iter()
+                            .all(|previous| previous.head != tool.head)
                 }),
             "Nieprawidłowy katalog narzędzi"
         );
