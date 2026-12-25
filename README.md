@@ -381,9 +381,11 @@ wracają do ekwipunku, gdy jest w nim miejsce.
 - Drewno: osobne tekstury kory i przekroju; liście: maska alfa i ukośne gałązki na brzegach bliskich koron.
 - Voxelowe ambient occlusion na narożnikach, również na granicach chunków.
 - HDR, światło nieba i odbicie od gruntu liczone w shaderze, ciepłe światło niskiego słońca.
-- **Lżejsze efekty** (domyślnie włączone także przy starszej konfiguracji): bez MSAA i bloom,
-  niebo z chmurami i poświatą (`shaders/sky.wgsl`), sprzętowe filtrowanie cieni, mapy cieni 1024.
-  Zachowany jest zasięg i liczba kaskad wybranego profilu. Po wyłączeniu tej opcji gra używa atmosfery Bevy i bloom zamiast nieba z chmurami:
+- **Lżejsze efekty** (domyślnie włączone także przy starszej konfiguracji): własne niebo
+  (`shaders/sky.wgsl`) z chmurami i poświatą oraz sprzętowe filtrowanie cieni.
+  Po wyłączeniu tej opcji gra używa atmosfery Bevy i filtrowania Gaussian.
+  **Chmury** sterują kryciem w shaderze własnego nieba, a **Bloom** jest osobnym przełącznikiem
+  (domyślnie wyłączonym). Jakość obrazu nadal niezależnie steruje MSAA i mapami cieni:
 - **Wydajność** (domyślnie): bez MSAA, 2–3 kaskady cieni 1024.
   **Jakość**: MSAA ×4, 4 kaskady 2048. Zasięg cieni jest ograniczony
   zasięgiem terenu i wynosi maksymalnie 72 jednostki w trybie wydajności lub 100 w jakości.
