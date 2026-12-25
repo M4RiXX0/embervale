@@ -216,10 +216,14 @@ pub fn update_shader_materials(
     terrain: Res<crate::TerrainMaterial>,
     mut sky_materials: ResMut<Assets<crate::lighting::SkyMaterial>>,
     mut terrain_materials: ResMut<Assets<crate::ChunkMaterial>>,
+    mut last: Local<Option<(ShaderStyle, bool)>>,
 ) {
-    if !settings.is_changed() {
+    let state = (settings.shader_style, settings.clouds);
+    if *last == Some(state) {
         return;
     }
+    *last = Some(state);
+
     if let Some(material) = sky_materials.get_mut(&dome.1) {
         material.extension.visuals = settings.shader_style.sky_params(settings.clouds);
     }
@@ -239,31 +243,55 @@ pub fn apply(
     mut light: Single<&mut DirectionalLight>,
     mut cascades: Single<&mut bevy::light::CascadeShadowConfig>,
     mut cameras: Query<(Entity, &mut Projection), With<crate::player::Player>>,
+    mut last: Local<Option<Graphics>>,
 ) {
-    // Image quality controls MSAA and shadow resolution independently of the effects preset.
-    let high_quality = settings.quality;
-    if settings.is_changed() {
+    use bevy::{
+        light::ShadowFilteringMethod,
+        pbr::AtmosphereSettings,
+        post_process::bloom::Bloom,
+    };
+
+    // Remember the actual applied values. Changing one option must not rebuild
+    // unrelated camera effects (for example, toggling VSync must not reset sky LUTs).
+    let previous = last.replace(*settings);
+    let vsync_changed = previous.is_none_or(|old| old.vsync != settings.vsync);
+    let shadows_changed = previous.is_none_or(|old| old.shadows != settings.shadows);
+    let quality_changed = previous.is_none_or(|old| old.quality != settings.quality);
+    let distance_changed = previous.is_none_or(|old| old.distance != settings.distance);
+    let fov_changed = previous.is_none_or(|old| old.fov != settings.fov);
+    let sky_mode_changed = previous.is_none_or(|old| old.light_fx != settings.light_fx);
+    let bloom_changed = previous.is_none_or(|old| old.bloom != settings.bloom);
+
+    if vsync_changed {
         window.present_mode = if settings.vsync {
             PresentMode::AutoVsync
         } else {
             PresentMode::AutoNoVsync
         };
+    }
+    if shadows_changed {
         light.shadows_enabled = settings.shadows;
-        let size = if high_quality { 2048 } else { 1024 };
-        if shadow_map.size != size {
-            shadow_map.size = size;
-        }
+    }
+    if quality_changed {
+        shadow_map.size = if settings.quality { 2048 } else { 1024 };
+    }
+    if quality_changed || distance_changed {
         **cascades = crate::lighting::cascades(settings.quality, settings.distance);
     }
+
     for (entity, mut camera) in &mut cameras {
-        if (settings.is_changed() || camera.is_added())
+        let added = camera.is_added();
+        if !matches!(&*camera, Projection::Perspective(_)) {
+            continue;
+        }
+
+        if added || fov_changed
             && let Projection::Perspective(lens) = &mut *camera
         {
             lens.fov = (settings.fov as f32).to_radians();
-            use bevy::{
-                light::ShadowFilteringMethod, pbr::AtmosphereSettings, post_process::bloom::Bloom,
-            };
-            // The camera owns its shell; returning to the menu despawns both.
+        }
+
+        if added || sky_mode_changed {
             if settings.light_fx {
                 let mut view = commands.entity(entity);
                 view.remove::<(bevy::pbr::Atmosphere, AtmosphereSettings)>()
@@ -280,8 +308,7 @@ pub fn apply(
                 for shell in &shells {
                     commands.entity(shell).despawn();
                 }
-                let mut view = commands.entity(entity);
-                view.insert((
+                commands.entity(entity).insert((
                     bevy::pbr::Atmosphere {
                         ground_albedo: Vec3::new(0.33, 0.46, 0.63),
                         ..bevy::pbr::Atmosphere::EARTH
@@ -297,6 +324,9 @@ pub fn apply(
                     ShadowFilteringMethod::Gaussian,
                 ));
             }
+        }
+
+        if added || bloom_changed {
             if settings.bloom {
                 commands.entity(entity).insert(Bloom {
                     intensity: 0.08,
@@ -305,14 +335,17 @@ pub fn apply(
             } else {
                 commands.entity(entity).remove::<Bloom>();
             }
-            commands.entity(entity).insert((
-                horizon(settings.distance),
-                if high_quality {
-                    Msaa::Sample4
-                } else {
-                    Msaa::Off
-                },
-            ));
+        }
+
+        if added || quality_changed {
+            commands.entity(entity).insert(if settings.quality {
+                Msaa::Sample4
+            } else {
+                Msaa::Off
+            });
+        }
+        if added || distance_changed {
+            commands.entity(entity).insert(horizon(settings.distance));
         }
     }
 }
