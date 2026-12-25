@@ -143,7 +143,10 @@ impl Style<'_> {
             for (label, style) in [
                 ("graphics.natural", crate::graphics::ShaderStyle::Natural),
                 ("graphics.vibrant", crate::graphics::ShaderStyle::Vibrant),
-                ("graphics.cinematic", crate::graphics::ShaderStyle::Cinematic),
+                (
+                    "graphics.cinematic",
+                    crate::graphics::ShaderStyle::Cinematic,
+                ),
             ] {
                 self.button(
                     q,
