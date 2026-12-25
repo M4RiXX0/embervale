@@ -21,3 +21,7 @@ debug = 0
 
 [profile.test]
 debug = 0
+
+[profile.release]
+# Enable cross-crate LLVM optimization for the shipped game executable.
+lto = "thin"
