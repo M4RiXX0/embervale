@@ -420,7 +420,11 @@ mod tests {
 
     #[test]
     fn shader_styles_produce_finite_bounded_uniforms() {
-        for style in [ShaderStyle::Natural, ShaderStyle::Vibrant, ShaderStyle::Cinematic] {
+        for style in [
+            ShaderStyle::Natural,
+            ShaderStyle::Vibrant,
+            ShaderStyle::Cinematic,
+        ] {
             let terrain = style.terrain_params();
             let sky = style.sky_params(true);
             assert!(terrain.is_finite() && sky.is_finite());
