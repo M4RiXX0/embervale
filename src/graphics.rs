@@ -222,14 +222,16 @@ pub fn update_shader_materials(
     if *last == Some(state) {
         return;
     }
-    *last = Some(state);
+    let Some(sky) = sky_materials.get_mut(&dome.1) else {
+        return;
+    };
+    let Some(ground) = terrain_materials.get_mut(&terrain.1) else {
+        return;
+    };
 
-    if let Some(material) = sky_materials.get_mut(&dome.1) {
-        material.extension.visuals = settings.shader_style.sky_params(settings.clouds);
-    }
-    if let Some(material) = terrain_materials.get_mut(&terrain.1) {
-        material.extension.visuals = settings.shader_style.terrain_params();
-    }
+    sky.extension.visuals = settings.shader_style.sky_params(settings.clouds);
+    ground.extension.visuals = settings.shader_style.terrain_params();
+    *last = Some(state);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -285,7 +287,7 @@ pub fn apply(
             continue;
         }
 
-        if added || fov_changed
+        if (added || fov_changed)
             && let Projection::Perspective(lens) = &mut *camera
         {
             lens.fov = (settings.fov as f32).to_radians();
