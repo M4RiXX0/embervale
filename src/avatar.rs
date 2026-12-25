@@ -100,6 +100,7 @@ impl Race {
         &self.definition().name_key
     }
 
+    #[cfg(test)]
     fn skin(self) -> [u32; 6] {
         self.definition().skin
     }

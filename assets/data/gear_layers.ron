@@ -1,5 +1,5 @@
 [
-    (layer: Cloth, key: "gear.cloth", cost: [2, 5, 4, 2], rope: 1, protection: 3),
-    (layer: Wood, key: "gear.wood", cost: [3, 6, 5, 2], rope: 2, protection: 10),
-    (layer: Iron, key: "gear.iron", cost: [4, 7, 6, 3], rope: 0, protection: 14),
+    (layer: Cloth, key: "gear.cloth", cost: (2, 5, 4, 2), rope: 1, protection: 3),
+    (layer: Wood, key: "gear.wood", cost: (3, 6, 5, 2), rope: 2, protection: 10),
+    (layer: Iron, key: "gear.iron", cost: (4, 7, 6, 3), rope: 0, protection: 14),
 ]
