@@ -46,6 +46,15 @@ struct TerrainMaterial(Handle<StandardMaterial>, Handle<ChunkMaterial>);
 
 type ChunkMaterial = bevy::pbr::ExtendedMaterial<StandardMaterial, TerrainLighting>;
 
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum FramePhase {
+    Input,
+    Gameplay,
+    State,
+    Presentation,
+    Diagnostics,
+}
+
 #[derive(Asset, bevy::render::render_resource::AsBindGroup, Reflect, Debug, Clone)]
 struct TerrainLighting {
     #[uniform(100)]
@@ -150,37 +159,93 @@ fn main() {
                 magic::setup,
             ),
         )
+        .configure_sets(
+            Update,
+            (
+                FramePhase::Input,
+                FramePhase::Gameplay,
+                FramePhase::State,
+                FramePhase::Presentation,
+                FramePhase::Diagnostics,
+            )
+                .chain(),
+        )
+        .add_systems(Update, menu::input.in_set(FramePhase::Input))
         .add_systems(
             Update,
             (
-                menu::input,
-                (
-                    player::look,
-                    life::tick,
-                    player::movement,
-                    lighting::update,
-                    interaction::edit_blocks,
-                    loot::simulate,
-                )
-                    .chain()
-                    .run_if(game::playing),
-                game::manage,
-                (loot::display, life::display, magic::display, magic::hud),
-                graphics::display,
-                graphics::apply,
-                rebuild_chunks,
-                menu::render,
-                menu::drag_icon,
-                menu::progress,
-                menu::hotbar,
-                hand::animate,
-                target::update.after(interaction::edit_blocks),
-                impact::update.after(interaction::edit_blocks),
-                (vitals::update, vitals::stamina),
-                hud::update_hud,
-                smoke::smoke_test.run_if(move || smoke),
+                player::look,
+                life::tick,
+                player::movement,
+                interaction::edit_blocks,
+                loot::simulate,
             )
-                .chain(),
+                .chain()
+                .run_if(game::playing)
+                .in_set(FramePhase::Gameplay),
+        )
+        .add_systems(
+            Update,
+            lighting::update
+                .run_if(game::playing)
+                .in_set(FramePhase::Gameplay),
+        )
+        .add_systems(Update, game::manage.in_set(FramePhase::State))
+        .add_systems(
+            Update,
+            (loot::display, life::display, magic::display, magic::hud)
+                .in_set(FramePhase::Presentation),
+        )
+        .add_systems(
+            Update,
+            (graphics::display, graphics::apply)
+                .chain()
+                .in_set(FramePhase::Presentation),
+        )
+        .add_systems(Update, rebuild_chunks.in_set(FramePhase::Presentation))
+        .add_systems(Update, menu::render.in_set(FramePhase::Presentation))
+        .add_systems(
+            Update,
+            menu::drag_icon
+                .after(menu::render)
+                .in_set(FramePhase::Presentation),
+        )
+        .add_systems(
+            Update,
+            menu::progress
+                .after(menu::render)
+                .after(rebuild_chunks)
+                .in_set(FramePhase::Presentation),
+        )
+        .add_systems(Update, menu::hotbar.in_set(FramePhase::Presentation))
+        .add_systems(Update, hand::animate.in_set(FramePhase::Presentation))
+        .add_systems(
+            Update,
+            target::update
+                .after(interaction::edit_blocks)
+                .in_set(FramePhase::Presentation),
+        )
+        .add_systems(
+            Update,
+            impact::update
+                .after(interaction::edit_blocks)
+                .in_set(FramePhase::Presentation),
+        )
+        .add_systems(
+            Update,
+            (vitals::update, vitals::stamina).in_set(FramePhase::Presentation),
+        )
+        .add_systems(
+            Update,
+            hud::update_hud
+                .after(rebuild_chunks)
+                .in_set(FramePhase::Presentation),
+        )
+        .add_systems(
+            Update,
+            smoke::smoke_test
+                .run_if(move || smoke)
+                .in_set(FramePhase::Diagnostics),
         )
         .run();
 }
