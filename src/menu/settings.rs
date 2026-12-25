@@ -141,9 +141,9 @@ impl Style<'_> {
         self.text(p, self.locale.text("graphics.style"), 18., GOLD);
         p.spawn(row()).with_children(|q| {
             for (label, style) in [
-                ("graphics.natural", ShaderStyle::Natural),
-                ("graphics.vibrant", ShaderStyle::Vibrant),
-                ("graphics.cinematic", ShaderStyle::Cinematic),
+                ("graphics.natural", crate::graphics::ShaderStyle::Natural),
+                ("graphics.vibrant", crate::graphics::ShaderStyle::Vibrant),
+                ("graphics.cinematic", crate::graphics::ShaderStyle::Cinematic),
             ] {
                 self.button(
                     q,
