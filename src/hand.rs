@@ -86,7 +86,7 @@ pub fn setup(
     let body = mats.add(StandardMaterial {
         unlit: true,
         base_color_texture: Some(assets.load_with_settings(
-            "textures/characters/weave.png,
+            "textures/characters/weave.png",
             |settings: &mut bevy::image::ImageLoaderSettings| {
                 settings.sampler = bevy::image::ImageSampler::nearest();
             },
