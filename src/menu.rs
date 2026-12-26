@@ -99,6 +99,7 @@ pub(super) enum Action {
     Quality(bool),
     LightFx(bool),
     Clouds(bool),
+    CloudCoverage(i32),
     Bloom(bool),
     Fog(bool),
     ShaderStyle(ShaderStyle),
