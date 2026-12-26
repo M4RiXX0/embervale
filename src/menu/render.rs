@@ -60,7 +60,7 @@ pub fn render(
         Page::Editor => (955., 675.),
         Page::Home => (1050., 710.),
         Page::Help => (720., 830.),
-        Page::Graphics => (720., 990.),
+        Page::Graphics => (720., 1040.),
         _ => (720., 700.),
     };
     let size = (window.width() / w).min(window.height() / h).max(0.1);
