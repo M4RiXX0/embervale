@@ -265,10 +265,9 @@ fn setup(
         ResMut<Assets<StandardMaterial>>,
         ResMut<Assets<ChunkMaterial>>,
     ),
-    mut images: ResMut<Assets<Image>>,
+    (mut images, mut meshes): (ResMut<Assets<Image>>, ResMut<Assets<Mesh>>),
     world: Res<World>,
     mut session: ResMut<game::Session>,
-    mut meshes: ResMut<Assets<Mesh>>,
     graphics: Res<graphics::Graphics>,
 ) {
     if session.slot == 0 {
