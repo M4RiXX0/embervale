@@ -89,6 +89,7 @@ pub struct Graphics {
     pub quality: bool,
     pub light_fx: bool,
     pub clouds: bool,
+    pub cloud_coverage: i32,
     pub bloom: bool,
     pub fog: bool,
     pub shader_style: ShaderStyle,
@@ -105,6 +106,7 @@ impl Default for Graphics {
             quality: false,
             light_fx: true,
             clouds: true,
+            cloud_coverage: 65,
             bloom: false,
             fog: true,
             shader_style: ShaderStyle::Vibrant,
@@ -122,6 +124,7 @@ impl Graphics {
         }
         self.distance = self.distance.clamp(2, MAX_DISTANCE);
         self.fov = self.fov.clamp(40, 100);
+        self.cloud_coverage = self.cloud_coverage.clamp(0, 100);
         self
     }
     pub fn load() -> Self {
@@ -237,9 +240,9 @@ pub fn update_shader_materials(
     terrain: Res<crate::TerrainMaterial>,
     mut sky_materials: ResMut<Assets<crate::lighting::SkyMaterial>>,
     mut terrain_materials: ResMut<Assets<crate::ChunkMaterial>>,
-    mut last: Local<Option<(ShaderStyle, bool)>>,
+    mut last: Local<Option<(ShaderStyle, bool, i32)>>,
 ) {
-    let state = (settings.shader_style, settings.clouds);
+    let state = (settings.shader_style, settings.clouds, settings.cloud_coverage);
     if *last == Some(state) {
         return;
     }
@@ -251,6 +254,7 @@ pub fn update_shader_materials(
     };
 
     sky.extension.visuals = settings.shader_style.sky_params(settings.clouds);
+    sky.extension.cloud_settings = Vec4::new(settings.cloud_coverage as f32 / 100.0, 1.0, 0.0, 0.0);
     ground.extension.visuals = settings.shader_style.terrain_params();
     *last = Some(state);
 }
@@ -444,6 +448,7 @@ mod tests {
             quality: true,
             light_fx: false,
             clouds: false,
+            cloud_coverage: 140,
             bloom: true,
             fog: false,
             shader_style: ShaderStyle::Cinematic,
@@ -461,6 +466,7 @@ mod tests {
             .unwrap()
             .bounded();
         assert_eq!((invalid.distance, invalid.fov), (MAX_DISTANCE, 40));
+        assert_eq!(invalid.cloud_coverage, 65);
         assert!(invalid.shadows && invalid.light_fx && invalid.clouds);
         assert!(!invalid.bloom);
         assert_eq!(invalid.shader_style, ShaderStyle::Vibrant);
