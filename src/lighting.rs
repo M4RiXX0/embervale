@@ -35,6 +35,8 @@ fn sun_direction(angle: f32) -> Vec3 {
 pub struct SkyPaint {
     #[uniform(100)]
     pub visuals: Vec4,
+    #[uniform(101)]
+    pub cloud_settings: Vec4,
 }
 impl bevy::pbr::MaterialExtension for SkyPaint {
     fn fragment_shader() -> bevy::shader::ShaderRef {
@@ -65,6 +67,7 @@ pub fn setup(
             },
             extension: SkyPaint {
                 visuals: settings.shader_style.sky_params(settings.clouds),
+                cloud_settings: Vec4::new(settings.cloud_coverage as f32 / 100.0, 1.0, 0.0, 0.0),
             },
         }),
     ));
