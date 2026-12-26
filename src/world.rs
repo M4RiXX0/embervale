@@ -253,7 +253,7 @@ pub fn chunk_of(p: IVec3) -> IVec2 {
     p.xz().div_euclid(IVec2::splat(CHUNK))
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Column {
     rocky: bool,
     height: Option<i32>,
@@ -295,9 +295,36 @@ struct CachedColumn {
     pos: IVec2,
     column: Column,
 }
+
+// Adjacent chunk meshes overlap. Cache their shared terrain columns and tree roots
+// per worker to avoid repeating procedural-noise work without locks or unbounded memory.
+const TERRAIN_CACHE_SIZE: usize = 1024;
+struct CachedGround {
+    seed: u32,
+    settings: Settings,
+    pos: IVec2,
+    column: Column,
+}
+struct CachedTree {
+    seed: u32,
+    settings: Settings,
+    pos: IVec2,
+    tree: Option<(i32, u32)>,
+}
+fn terrain_cache_index(seed: u32, settings: Settings, pos: IVec2) -> usize {
+    let settings_key = (settings.radius as u32).rotate_left(13)
+        ^ if settings.wrap { 0x9e37_79b9 } else { 0 };
+    hash(seed ^ settings_key, pos.x, pos.y) as usize & (TERRAIN_CACHE_SIZE - 1)
+}
 thread_local! {
     static COLUMNS: std::cell::RefCell<[Option<CachedColumn>;256]> = const {
         std::cell::RefCell::new([const {None};256])
+    };
+    static GROUND_COLUMNS: std::cell::RefCell<[Option<CachedGround>;TERRAIN_CACHE_SIZE]> = const {
+        std::cell::RefCell::new([const {None};TERRAIN_CACHE_SIZE])
+    };
+    static TREE_ROOTS: std::cell::RefCell<[Option<CachedTree>;TERRAIN_CACHE_SIZE]> = const {
+        std::cell::RefCell::new([const {None};TERRAIN_CACHE_SIZE])
     };
 }
 impl World {
@@ -405,8 +432,50 @@ impl World {
             features: Vec::new(),
         }
     }
+    fn cached_ground(&self, seed: u32, p: IVec2) -> Column {
+        let index = terrain_cache_index(seed, self.settings, p);
+        GROUND_COLUMNS.with_borrow_mut(|table| {
+            let slot = &mut table[index];
+            if let Some(entry) = slot
+                && entry.seed == seed
+                && entry.settings == self.settings
+                && entry.pos == p
+            {
+                return entry.column.clone();
+            }
+            let column = self.ground(seed, p);
+            *slot = Some(CachedGround {
+                seed,
+                settings: self.settings,
+                pos: p,
+                column: column.clone(),
+            });
+            column
+        })
+    }
     fn tree(&self, seed: u32, q: IVec2) -> Option<(i32, u32)> {
         let root = self.settings.canonical(IVec3::new(q.x, 0, q.y))?.xz();
+        let index = terrain_cache_index(seed, self.settings, root);
+        TREE_ROOTS.with_borrow_mut(|table| {
+            let slot = &mut table[index];
+            if let Some(entry) = slot
+                && entry.seed == seed
+                && entry.settings == self.settings
+                && entry.pos == root
+            {
+                return entry.tree;
+            }
+            let tree = self.tree_uncached(seed, root);
+            *slot = Some(CachedTree {
+                seed,
+                settings: self.settings,
+                pos: root,
+                tree,
+            });
+            tree
+        })
+    }
+    fn tree_uncached(&self, seed: u32, root: IVec2) -> Option<(i32, u32)> {
         let roll = hash(seed ^ 9845, root.x, root.y);
         if root.abs().max_element() < 5 || !roll.is_multiple_of(52) {
             return None;
