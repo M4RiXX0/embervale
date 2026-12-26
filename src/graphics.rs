@@ -89,6 +89,7 @@ pub struct Graphics {
     pub light_fx: bool,
     pub clouds: bool,
     pub bloom: bool,
+    pub fog: bool,
     pub shader_style: ShaderStyle,
     pub vsync: bool,
     pub fov: i32,
@@ -104,6 +105,7 @@ impl Default for Graphics {
             light_fx: true,
             clouds: true,
             bloom: false,
+            fog: true,
             shader_style: ShaderStyle::Vibrant,
             vsync: true,
             fov: 45,
@@ -262,7 +264,7 @@ pub fn apply(
     mut cameras: Query<(Entity, &mut Projection), With<crate::player::Player>>,
     mut last: Local<Option<Graphics>>,
 ) {
-    use bevy::{light::ShadowFilteringMethod, pbr::AtmosphereSettings, post_process::bloom::Bloom};
+    use bevy::{light::ShadowFilteringMethod, post_process::bloom::Bloom};
 
     // Remember the actual applied values. Changing one option must not rebuild
     // unrelated camera effects (for example, toggling VSync must not reset sky LUTs).
@@ -274,6 +276,7 @@ pub fn apply(
     let fov_changed = previous.is_none_or(|old| old.fov != settings.fov);
     let sky_mode_changed = previous.is_none_or(|old| old.light_fx != settings.light_fx);
     let bloom_changed = previous.is_none_or(|old| old.bloom != settings.bloom);
+    let fog_changed = previous.is_none_or(|old| old.fog != settings.fog);
 
     if vsync_changed {
         window.present_mode = if settings.vsync {
@@ -305,36 +308,20 @@ pub fn apply(
         }
 
         if added || sky_mode_changed {
-            if settings.light_fx {
-                let mut view = commands.entity(entity);
-                view.remove::<(bevy::pbr::Atmosphere, AtmosphereSettings)>()
-                    .insert(ShadowFilteringMethod::Hardware2x2);
-                if shells.is_empty() {
-                    view.with_child((
-                        crate::lighting::SkyShell,
-                        Mesh3d(dome.0.clone()),
-                        MeshMaterial3d(dome.1.clone()),
-                        bevy::light::NotShadowCaster,
-                    ));
-                }
+            // Keep the custom sky (and its cloud layer) in both performance modes.
+            // This toggle changes shadow filtering only, never the sky implementation.
+            let mut view = commands.entity(entity);
+            view.insert(if settings.light_fx {
+                ShadowFilteringMethod::Hardware2x2
             } else {
-                for shell in &shells {
-                    commands.entity(shell).despawn();
-                }
-                commands.entity(entity).insert((
-                    bevy::pbr::Atmosphere {
-                        ground_albedo: Vec3::new(0.33, 0.46, 0.63),
-                        ..bevy::pbr::Atmosphere::EARTH
-                    },
-                    AtmosphereSettings {
-                        // Keep ray integration quality, but sample the smooth sky on a coarser grid.
-                        transmittance_lut_size: UVec2::new(192, 96),
-                        sky_view_lut_size: UVec2::new(256, 128),
-                        aerial_view_lut_size: UVec3::new(24, 24, 24),
-                        aerial_view_lut_max_distance: 1000.,
-                        ..default()
-                    },
-                    ShadowFilteringMethod::Gaussian,
+                ShadowFilteringMethod::Gaussian
+            });
+            if shells.is_empty() {
+                view.with_child((
+                    crate::lighting::SkyShell,
+                    Mesh3d(dome.0.clone()),
+                    MeshMaterial3d(dome.1.clone()),
+                    bevy::light::NotShadowCaster,
                 ));
             }
         }
@@ -357,8 +344,13 @@ pub fn apply(
                 Msaa::Off
             });
         }
-        if added || distance_changed {
-            commands.entity(entity).insert(horizon(settings.distance));
+        if added || distance_changed || fog_changed {
+            let mut view = commands.entity(entity);
+            if settings.fog {
+                view.insert(horizon(settings.distance));
+            } else {
+                view.remove::<DistanceFog>();
+            }
         }
     }
 }
@@ -398,10 +390,8 @@ mod tests {
                     app.update();
 
                     let world = app.world_mut();
-                    assert_eq!(
-                        world.get::<bevy::pbr::Atmosphere>(camera).is_none(),
-                        light_fx
-                    );
+                    assert!(world.get::<bevy::pbr::Atmosphere>(camera).is_none());
+                    assert!(world.get::<DistanceFog>(camera).is_some());
                     assert_eq!(world.get::<Bloom>(camera).is_some(), bloom);
                     assert_eq!(
                         world
@@ -426,11 +416,18 @@ mod tests {
                     assert_eq!(cascades.bounds.len(), if quality { 4 } else { 3 });
                     assert_eq!(
                         world.query::<&SkyShell>().iter(world).count(),
-                        usize::from(light_fx)
+                        1
                     );
                 }
             }
         }
+
+        *app.world_mut().resource_mut::<Graphics>() = Graphics {
+            fog: false,
+            ..default()
+        };
+        app.update();
+        assert!(app.world().get::<DistanceFog>(camera).is_none());
 
         let world = app.world_mut();
         world.despawn(camera);
@@ -444,6 +441,7 @@ mod tests {
             light_fx: false,
             clouds: false,
             bloom: true,
+            fog: false,
             shader_style: ShaderStyle::Cinematic,
             shadows: false,
             vsync: false,
