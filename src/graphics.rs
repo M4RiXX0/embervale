@@ -203,11 +203,9 @@ pub fn display(
         return;
     }
     *last = Some(state);
-    let borderless = WindowMode::BorderlessFullscreen(MonitorSelection::Current);
     window.mode = match settings.screen {
         Screen::Window => {
             window.decorations = true;
-            window.position = bevy::window::WindowPosition::Centered(MonitorSelection::Current);
             let (w, h) = settings.size;
             let (w, h) = monitor.map_or((w, h), |m| {
                 (w.min(m.physical_width), h.min(m.physical_height))
@@ -217,7 +215,6 @@ pub fn display(
         }
         Screen::Borderless => {
             window.decorations = false;
-            window.position = bevy::window::WindowPosition::Centered(MonitorSelection::Current);
             if let Some((_, size, _)) = mode {
                 window.resolution.set_physical_resolution(size.x, size.y);
             }
