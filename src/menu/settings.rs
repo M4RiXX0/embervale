@@ -200,6 +200,13 @@ impl Style<'_> {
                 self.locale.text("graphics.off"),
                 self.locale.text("graphics.on"),
             ),
+            (
+                self.locale.text("graphics.fog"),
+                g.fog,
+                Fog,
+                self.locale.text("graphics.off"),
+                self.locale.text("graphics.on"),
+            ),
         ] {
             p.spawn(Node {
                 width: px(605),
