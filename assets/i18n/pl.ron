@@ -171,6 +171,7 @@
     "graphics.image": "Jakość obrazu",
     "graphics.bloom": "Bloom / poświata",
     "graphics.clouds": "Chmury",
+    "graphics.cloud_coverage": "Pokrycie chmur",
     "graphics.style": "Styl shaderów",
     "graphics.natural": "Naturalny",
     "graphics.vibrant": "Vibrant",
