@@ -143,7 +143,7 @@ impl World {
                 let pos = self.settings.canonical(IVec3::new(q.x, 0, q.y))?.xz();
                 Some((
                     self.seed
-                        .map_or_else(Column::default, |seed| self.ground(seed, pos)),
+                        .map_or_else(Column::default, |seed| self.cached_ground(seed, pos)),
                     self.edits.get(&pos),
                 ))
             })
