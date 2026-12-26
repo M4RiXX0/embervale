@@ -15,12 +15,12 @@ nowych materiałów dla każdego chunka i nie wymaga przebudowy geometrii.
 
 ## Niezależne efekty
 
-- **Chmury** sterują kryciem w shaderze własnego nieba; ustawienie działa po włączeniu
-  opcji Lżejsze efekty (przy atmosferze Bevy nie jest używany shader sky.wgsl).
-- **Bloom** jest niezależny od trybu lekkiego nieba i można go włączyć również wtedy,
-  gdy używana jest atmosfera Bevy.
-- **Lżejsze efekty** przełączają własne stylizowane niebo z teksturą chmur i sprzętowym
-  filtrowaniem cieni na atmosferę Bevy i filtrowanie Gaussian.
+- **Chmury** są częścią własnego shadera nieba i pozostają widoczne niezależnie
+  od wybranego filtrowania cieni.
+- **Filtrowanie cieni** wybiera sprzętowe filtrowanie 2×2 albo filtrowanie Gaussian;
+  nie przełącza już całego modelu nieba.
+- **Mgła dystansowa** ma osobny przełącznik i nie zależy od zasięgu widoku.
+- **Bloom** jest niezależny od nieba, mgły i jakości obrazu.
 - **Jakość obrazu** steruje MSAA i rozdzielczością map cieni; **Cienie** można wyłączyć
   niezależnie.
 
