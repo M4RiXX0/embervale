@@ -17,7 +17,7 @@ fn fragment(v: VertexOutput) -> @location(0) vec4<f32> {
     let glow = vec3(1.0,0.77,0.42)*(0.35*exp2(-9.0*delta)+1.4*exp2(-140.0*delta));
     rgb += glow;
     // Avoid the cloud texture fetch entirely when clouds are disabled.
-    if visuals.x > 0.0 && cloud_settings.x > 0.0 {
+    if visuals.x > 0.0 && cloud_settings.x > 0.0 && height > 0.05 {
         let uv = fract(ray.xz * (0.12/max(height,0.04)) + vec2(0.37,0.25));
         let density = textureSampleLevel(base_color_texture,base_color_sampler,uv,0.0).r;
         let cover = smoothstep(0.05,0.29,height)*smoothstep(0.215,0.38,density);
