@@ -287,6 +287,29 @@ fn local_read_benchmark() {
 }
 
 #[test]
+fn terrain_generation_caches_match_uncached_results() {
+    for (seed, radius, wrap) in [
+        (0, 16, true),
+        (0, 19, false),
+        (42, 127, true),
+        (u32::MAX, 4096, false),
+    ] {
+        let world = World::generate(seed, Settings { radius, wrap });
+        for x in [-radius + 1, -17, -1, 0, 15, radius - 1] {
+            for z in [-radius + 1, -9, 0, 11, radius - 1] {
+                let pos = IVec2::new(x, z);
+                let cached = world.cached_ground(seed, pos);
+                let uncached = world.ground(seed, pos);
+                assert_eq!(cached.height, uncached.height);
+                assert_eq!(cached.rocky, uncached.rocky);
+                let root = world.settings.canonical(IVec3::new(x, 0, z)).unwrap().xz();
+                assert_eq!(world.tree(seed, pos), world.tree_uncached(seed, root));
+            }
+        }
+    }
+}
+
+#[test]
 fn cached_columns_follow_settings_world_and_edits() {
     for (seed, radius, wrap) in [
         (0, 16, true),
