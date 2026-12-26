@@ -221,6 +221,19 @@ impl Style<'_> {
                 });
             });
         }
+        p.spawn(Node {
+            width: px(605),
+            justify_content: JustifyContent::SpaceBetween,
+            ..row()
+        })
+        .with_children(|q| {
+            self.text(q, self.locale.text("graphics.cloud_coverage"), 19., CREAM);
+            q.spawn(row()).with_children(|r| {
+                self.button(r, "−", CloudCoverage(-10), false, 64.);
+                self.text(r, format!("{}%", g.cloud_coverage), 19., GOLD);
+                self.button(r, "+", CloudCoverage(10), false, 64.);
+            });
+        });
         p.spawn(row()).with_children(|q| {
             self.button(q, self.locale.text("graphics.defaults"), Reset, false, 170.);
             self.button(
