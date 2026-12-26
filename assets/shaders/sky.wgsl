@@ -2,6 +2,7 @@
 #import bevy_pbr::{forward_io::VertexOutput, mesh_view_bindings as scene,
     pbr_bindings::{base_color_texture, base_color_sampler}}
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> visuals: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(101) var<uniform> cloud_settings: vec4<f32>;
 
 @fragment
 fn fragment(v: VertexOutput) -> @location(0) vec4<f32> {
@@ -19,7 +20,7 @@ fn fragment(v: VertexOutput) -> @location(0) vec4<f32> {
     let density = textureSampleLevel(base_color_texture,base_color_sampler,uv,0.0).r;
     let cover = smoothstep(0.05,0.29,height)*smoothstep(0.215,0.38,density);
     let cloud = mix(horizon,vec3(1.95,1.83,1.62),smoothstep(0.21,0.42,density));
-    rgb = mix(rgb,cloud+glow,cover*0.88*visuals.x);
+    rgb = mix(rgb,cloud+glow,cover*0.88*visuals.x*cloud_settings.x);
     rgb += vec3(9.0,7.0,4.0)*(1.0-smoothstep(0.00048,0.00063,delta));
     let luminance = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
     rgb = (mix(vec3(luminance), rgb, visuals.y) - vec3(0.5)) * visuals.z + vec3(0.5);
