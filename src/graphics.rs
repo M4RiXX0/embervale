@@ -35,11 +35,17 @@ impl Screen {
         let mut list = match (self, monitor) {
             (Self::Exclusive, None) => SIZES.to_vec(),
             (Self::Exclusive, Some(m)) => {
-                let modes = m.video_modes.iter()
+                let modes = m
+                    .video_modes
+                    .iter()
                     .map(|v| v.physical_size.into())
                     .filter(|&(w, h)| w >= 960 && h >= 540)
                     .collect::<Vec<_>>();
-                if modes.is_empty() { vec![m.physical_size().into()] } else { modes }
+                if modes.is_empty() {
+                    vec![m.physical_size().into()]
+                } else {
+                    modes
+                }
             },
             (Self::Borderless, Some(m)) => vec![m.physical_size().into()],
             (Self::Window, _) => SIZES
@@ -201,6 +207,7 @@ pub fn display(
     window.mode = match settings.screen {
         Screen::Window => {
             window.decorations = true;
+            window.position = bevy::window::WindowPosition::Centered(MonitorSelection::Current);
             let (w, h) = settings.size;
             let (w, h) = monitor.map_or((w, h), |m| {
                 (w.min(m.physical_width), h.min(m.physical_height))
@@ -210,6 +217,7 @@ pub fn display(
         }
         Screen::Borderless => {
             window.decorations = false;
+            window.position = bevy::window::WindowPosition::Centered(MonitorSelection::Current);
             if let Some((_, size, _)) = mode {
                 window.resolution.set_physical_resolution(size.x, size.y);
             }
@@ -254,7 +262,8 @@ pub fn update_shader_materials(
     };
 
     sky.extension.visuals = settings.shader_style.sky_params(settings.clouds);
-    sky.extension.cloud_settings = Vec4::new(settings.cloud_coverage as f32 / 100.0, 1.0, 0.0, 0.0);
+    sky.extension.cloud_settings =
+        Vec4::new(settings.cloud_coverage as f32 / 100.0, 1.0, 0.0, 0.0);
     ground.extension.visuals = settings.shader_style.terrain_params();
     *last = Some(state);
 }
@@ -422,10 +431,7 @@ mod tests {
                     let (sun, cascades) = sun.single(world).unwrap();
                     assert!(sun.shadows_enabled);
                     assert_eq!(cascades.bounds.len(), if quality { 4 } else { 3 });
-                    assert_eq!(
-                        world.query::<&SkyShell>().iter(world).count(),
-                        1
-                    );
+                    assert_eq!(world.query::<&SkyShell>().iter(world).count(), 1);
                 }
             }
         }
