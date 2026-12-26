@@ -171,6 +171,7 @@
     "graphics.image": "Image quality",
     "graphics.bloom": "Bloom",
     "graphics.clouds": "Clouds",
+    "graphics.cloud_coverage": "Cloud coverage",
     "graphics.style": "Shader style",
     "graphics.natural": "Natural",
     "graphics.vibrant": "Vibrant",
