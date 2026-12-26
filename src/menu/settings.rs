@@ -176,8 +176,8 @@ impl Style<'_> {
                 self.locale.text("graphics.light_fx"),
                 g.light_fx,
                 LightFx,
-                self.locale.text("graphics.off"),
-                self.locale.text("graphics.on"),
+                self.locale.text("graphics.gaussian"),
+                self.locale.text("graphics.hardware"),
             ),
             (
                 self.locale.text("graphics.image"),
