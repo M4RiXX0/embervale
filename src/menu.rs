@@ -100,6 +100,7 @@ pub(super) enum Action {
     LightFx(bool),
     Clouds(bool),
     Bloom(bool),
+    Fog(bool),
     ShaderStyle(ShaderStyle),
     Bind(CommandKey),
     DefaultKeys,
