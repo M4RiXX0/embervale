@@ -33,6 +33,7 @@ pub const SIZES: [(u32, u32); 10] = [
 impl Screen {
     pub fn choices(self, monitor: Option<&Monitor>) -> Vec<(u32, u32)> {
         let mut list = match (self, monitor) {
+            (Self::Exclusive, None) => SIZES.to_vec(),
             (Self::Exclusive, Some(m)) => {
                 let modes = m.video_modes.iter()
                     .map(|v| v.physical_size.into())
@@ -222,7 +223,10 @@ pub fn display(
                     MonitorSelection::Entity(id),
                     VideoModeSelection::Current,
                 ),
-                _ => borderless,
+                _ => WindowMode::Fullscreen(
+                    MonitorSelection::Current,
+                    VideoModeSelection::Current,
+                ),
             }
         },
     };
@@ -502,7 +506,7 @@ fn fullscreen_handles_missing_primary_and_mode_changes() {
     app.update();
     assert!(matches!(
         app.world().get::<Window>(win).unwrap().mode,
-        WindowMode::BorderlessFullscreen(_)
+        WindowMode::Fullscreen(MonitorSelection::Current, VideoModeSelection::Current)
     ));
     let id = app
         .world_mut()
@@ -519,7 +523,7 @@ fn fullscreen_handles_missing_primary_and_mode_changes() {
     app.update();
     assert!(matches!(
         app.world().get::<Window>(win).unwrap().mode,
-        WindowMode::BorderlessFullscreen(_)
+        WindowMode::Fullscreen(MonitorSelection::Entity(e), VideoModeSelection::Current) if e == id
     ));
     app.world_mut()
         .get_mut::<Monitor>(id)
