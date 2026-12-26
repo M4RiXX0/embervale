@@ -16,7 +16,7 @@ nowych materiałów dla każdego chunka i nie wymaga przebudowy geometrii.
 ## Niezależne efekty
 
 - **Chmury** są częścią własnego shadera nieba i pozostają widoczne niezależnie
-  od wybranego filtrowania cieni.
+  od wybranego filtrowania cieni. Ich pokrycie można regulować w zakresie 0–100%.
 - **Filtrowanie cieni** wybiera sprzętowe filtrowanie 2×2 albo filtrowanie Gaussian;
   nie przełącza już całego modelu nieba.
 - **Mgła dystansowa** ma osobny przełącznik i nie zależy od zasięgu widoku.
