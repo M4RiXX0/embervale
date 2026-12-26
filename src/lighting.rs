@@ -67,12 +67,7 @@ pub fn setup(
             },
             extension: SkyPaint {
                 visuals: settings.shader_style.sky_params(settings.clouds),
-                cloud_settings: Vec4::new(
-                    settings.cloud_coverage as f32 / 100.0,
-                    1.0,
-                    0.0,
-                    0.0,
-                ),
+                cloud_settings: Vec4::new(settings.cloud_coverage as f32 / 100.0, 1.0, 0.0, 0.0),
             },
         }),
     ));
