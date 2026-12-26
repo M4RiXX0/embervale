@@ -168,6 +168,8 @@
     "graphics.fog": "Distance fog",
     "graphics.fullscreen": "Fullscreen",
     "graphics.light_fx": "Shadow filtering",
+    "graphics.gaussian": "Gaussian",
+    "graphics.hardware": "Hardware 2×2",
     "graphics.image": "Image quality",
     "graphics.bloom": "Bloom",
     "graphics.clouds": "Clouds",
