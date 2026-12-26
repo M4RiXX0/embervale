@@ -168,6 +168,8 @@
     "graphics.fog": "Mgła dystansowa",
     "graphics.fullscreen": "Pełny ekran",
     "graphics.light_fx": "Filtrowanie cieni",
+    "graphics.gaussian": "Gaussian",
+    "graphics.hardware": "Sprzętowe 2×2",
     "graphics.image": "Jakość obrazu",
     "graphics.bloom": "Bloom / poświata",
     "graphics.clouds": "Chmury",
