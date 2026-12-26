@@ -317,7 +317,7 @@ pub fn input(
         Action::Clouds(on) => menu.pending.clouds = on,
         Action::CloudCoverage(delta) => {
             menu.pending.cloud_coverage = (menu.pending.cloud_coverage + delta).clamp(0, 100);
-        },
+        }
         Action::Bloom(on) => menu.pending.bloom = on,
         Action::Fog(on) => menu.pending.fog = on,
         Action::ShaderStyle(style) => menu.pending.shader_style = style,
