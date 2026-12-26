@@ -316,6 +316,7 @@ pub fn input(
         Action::LightFx(on) => menu.pending.light_fx = on,
         Action::Clouds(on) => menu.pending.clouds = on,
         Action::Bloom(on) => menu.pending.bloom = on,
+        Action::Fog(on) => menu.pending.fog = on,
         Action::ShaderStyle(style) => menu.pending.shader_style = style,
         Action::Quality(on) => menu.pending.quality = on,
         Action::Bind(a) => menu.capture = Some(a),
