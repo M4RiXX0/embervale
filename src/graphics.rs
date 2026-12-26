@@ -33,12 +33,13 @@ pub const SIZES: [(u32, u32); 10] = [
 impl Screen {
     pub fn choices(self, monitor: Option<&Monitor>) -> Vec<(u32, u32)> {
         let mut list = match (self, monitor) {
-            (Self::Exclusive, Some(m)) => m
-                .video_modes
-                .iter()
-                .map(|v| v.physical_size.into())
-                .filter(|&(w, h)| w >= 960 && h >= 540)
-                .collect(),
+            (Self::Exclusive, Some(m)) => {
+                let modes = m.video_modes.iter()
+                    .map(|v| v.physical_size.into())
+                    .filter(|&(w, h)| w >= 960 && h >= 540)
+                    .collect::<Vec<_>>();
+                if modes.is_empty() { vec![m.physical_size().into()] } else { modes }
+            },
             (Self::Borderless, Some(m)) => vec![m.physical_size().into()],
             (Self::Window, _) => SIZES
                 .into_iter()
@@ -193,6 +194,7 @@ pub fn display(
     let borderless = WindowMode::BorderlessFullscreen(MonitorSelection::Current);
     window.mode = match settings.screen {
         Screen::Window => {
+            window.decorations = true;
             let (w, h) = settings.size;
             let (w, h) = monitor.map_or((w, h), |m| {
                 (w.min(m.physical_width), h.min(m.physical_height))
@@ -200,13 +202,26 @@ pub fn display(
             window.resolution.set_physical_resolution(w, h);
             WindowMode::Windowed
         }
-        Screen::Borderless => borderless,
-        Screen::Exclusive => match mode {
-            Some((id, _, Some(video))) => WindowMode::Fullscreen(
-                MonitorSelection::Entity(id),
-                VideoModeSelection::Specific(video),
-            ),
-            _ => borderless,
+        Screen::Borderless => {
+            window.decorations = false;
+            if let Some((_, size, _)) = mode {
+                window.resolution.set_physical_resolution(size.x, size.y);
+            }
+            WindowMode::Windowed
+        }
+        Screen::Exclusive => {
+            window.decorations = true;
+            match mode {
+                Some((id, _, Some(video))) => WindowMode::Fullscreen(
+                    MonitorSelection::Entity(id),
+                    VideoModeSelection::Specific(video),
+                ),
+                Some((id, _, None)) => WindowMode::Fullscreen(
+                    MonitorSelection::Entity(id),
+                    VideoModeSelection::Current,
+                ),
+                _ => borderless,
+            }
         },
     };
 }
