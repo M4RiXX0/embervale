@@ -46,7 +46,7 @@ impl Screen {
                 } else {
                     modes
                 }
-            },
+            }
             (Self::Borderless, Some(m)) => vec![m.physical_size().into()],
             (Self::Window, _) => SIZES
                 .into_iter()
@@ -234,12 +234,9 @@ pub fn display(
                     MonitorSelection::Entity(id),
                     VideoModeSelection::Current,
                 ),
-                _ => WindowMode::Fullscreen(
-                    MonitorSelection::Current,
-                    VideoModeSelection::Current,
-                ),
+                _ => WindowMode::Fullscreen(MonitorSelection::Current, VideoModeSelection::Current),
             }
-        },
+        }
     };
 }
 pub fn update_shader_materials(
@@ -250,7 +247,11 @@ pub fn update_shader_materials(
     mut terrain_materials: ResMut<Assets<crate::ChunkMaterial>>,
     mut last: Local<Option<(ShaderStyle, bool, i32)>>,
 ) {
-    let state = (settings.shader_style, settings.clouds, settings.cloud_coverage);
+    let state = (
+        settings.shader_style,
+        settings.clouds,
+        settings.cloud_coverage,
+    );
     if *last == Some(state) {
         return;
     }
@@ -262,8 +263,7 @@ pub fn update_shader_materials(
     };
 
     sky.extension.visuals = settings.shader_style.sky_params(settings.clouds);
-    sky.extension.cloud_settings =
-        Vec4::new(settings.cloud_coverage as f32 / 100.0, 1.0, 0.0, 0.0);
+    sky.extension.cloud_settings = Vec4::new(settings.cloud_coverage as f32 / 100.0, 1.0, 0.0, 0.0);
     ground.extension.visuals = settings.shader_style.terrain_params();
     *last = Some(state);
 }
