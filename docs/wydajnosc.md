@@ -48,8 +48,36 @@ wersję. Mediany dla chunków 16 × 16 używanych w grze:
 
 To czasy budowania siatek, nie FPS ani czas ładowania całego świata. Porównuj
 wersje w obrębie jednej serii, bo czasy bazowe różnią się między sesjami.
-Maska zajmuje 56 bajtów na kolumnę z marginesem (18 × 18 kolumn na chunk).
+Przy 385 warstwach maska zajmowała 56 bajtów na kolumnę (18 × 18 kolumn na chunk).
 Wątek zachowuje tablicę wyszukiwania ścian i czyści tylko użyte wpisy.
+
+## Lot i doczytywanie terenu
+
+W v15 zakres Y to −256…512 włącznie. Maska AO ma 13 słów po 64 bity,
+czyli 104 bajty na kolumnę, 33 696 bajtów na budowaną siatkę 16 × 16 z marginesem.
+Nie jest przechowywana w gotowych siatkach. Porównuj `compare_sizes` w obrębie
+jednej sesji, zwłaszcza po zmianie wysokości świata.
+
+27.12.2026: `4cf301d` (385 warstw) i v15 z cache narożników szumu (769 warstw),
+trzy serie A–B–B–A w release, po 72 próbki. Mediana `full16_us` spadła
+z 8190,5 do 7036 µs, a `edit16_us` ze 158 do 139 µs. Liczby wierzchołków
+dla trzech ziaren pozostały takie same. Pomiar nie obejmuje renderowania.
+
+```sh
+EMBERVALE_DATA="$(mktemp -d)" target/release/embervale --smoke-test --stream-view
+```
+
+Po rozgrzewce kamera na Y=48 leci w stronę −Z o jeden blok na każdą ze 120
+klatek. Trasa ma stałą długość, a nie stałą prędkość w sekundach. Sprawdź
+`Stream` (najwięcej brakujących lub nieaktualnych siatek oraz zaległość na końcu),
+`Frame ms` i `Over 60 FPS budget`. Nie łącz z innymi trybami widoku.
+
+F3 pokazuje gotowe siatki oczekujące na przekazanie do Bevy oraz rozmiar danych
+przekazanych w próbkowanej klatce, nie transfer zmierzony na GPU. Po klatce
+dłuższej niż 16,67 ms budżet wynosi 256 KiB, poniżej 11,11 ms 640 KiB,
+w pozostałych przypadkach 384 KiB. Pierwsza siatka zawsze może przekroczyć
+limit. Pierwsze ładowanie i ekran ładowania nie ograniczają bajtów. Łącznie zadania i oczekujące
+wyniki zajmują najwyżej 8 miejsc. Kierunek widoku rozstrzyga remisy odległości.
 
 ## Pomiar renderowania
 

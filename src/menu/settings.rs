@@ -63,8 +63,15 @@ impl Style<'_> {
         let caption = value.map_or_else(
             || self.locale.text("world.radius_help").into(),
             |r| {
-                self.locale
-                    .format("world.size", &[("width", &(2 * r)), ("depth", &(2 * r))])
+                self.locale.format(
+                    "world.size",
+                    &[
+                        ("width", &(2 * r)),
+                        ("depth", &(2 * r)),
+                        ("min_y", &crate::world::MIN_Y),
+                        ("max_y", &crate::world::MAX_Y),
+                    ],
+                )
             },
         );
         self.text(p, caption, 17., GOLD);

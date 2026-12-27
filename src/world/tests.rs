@@ -2,6 +2,54 @@ use super::mesh::{compact_indices, corner_light};
 use super::*;
 use bevy::mesh::Indices;
 #[test]
+fn sparse_snapshot_includes_exactly_the_one_cell_halo() {
+    let mut w = World::default();
+    for x in [-18, -17, -16, -1, 0, 1] {
+        w.set(IVec3::new(x, 512, 0), Some(Block::Stone));
+    }
+    let copy = w.mesh_snapshot(IVec2::NEG_X);
+    assert_eq!(copy.edits.len(), 4);
+    for x in [-17, -16, -1, 0] {
+        assert!(copy.solid(IVec3::new(x, 512, 0)));
+    }
+}
+#[test]
+fn noise_cell_cache_preserves_periodic_interpolation() {
+    for radius in [16, 19, 127, 10000, MAX_RADIUS] {
+        for seed in [42, 0, u32::MAX] {
+            let w = World::generate(seed, Settings { radius, wrap: true });
+            for (scale, salt) in [
+                (96, 123),
+                (28, 456),
+                (10, 789),
+                (7, 991),
+                (38, 772),
+                (7, 151),
+            ] {
+                let n = (2 * radius / scale).max(2);
+                for x in [-radius, -radius + 1, -1, 0, 1, radius - 1] {
+                    let p = IVec2::new(x, -x - 1);
+                    let q = (p + IVec2::splat(radius)).as_vec2() * (n as f32 / (2 * radius) as f32);
+                    let f = q.fract();
+                    let t = f * f * (Vec2::splat(3.) - 2. * f);
+                    let cell = q.floor().as_ivec2();
+                    let val = |dx, dz| {
+                        hash(seed ^ salt, (cell.x + dx) % n, (cell.y + dz) % n) as f32
+                            / u32::MAX as f32
+                            * 2.
+                            - 1.
+                    };
+                    let row = |z| val(0, z).lerp(val(1, z), t.x);
+                    let expected = row(0).lerp(row(1), t.y);
+                    for _ in 0..2 {
+                        assert_eq!(w.noise(seed, p, scale, salt).to_bits(), expected.to_bits());
+                    }
+                }
+            }
+        }
+    }
+}
+#[test]
 fn reused_mesh_scratch_isolated_across_sizes_worlds_and_edits() {
     let mut w = World::generate(
         123,

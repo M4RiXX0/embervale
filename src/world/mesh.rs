@@ -159,6 +159,21 @@ impl World {
             return copy;
         }
         let origin = chunk * CHUNK;
+        // Away from seams, scanning a few edited columns costs less than 324 lookups.
+        let lo = origin - IVec2::ONE;
+        let hi = origin + IVec2::splat(CHUNK);
+        if self.edits.capacity() < ((CHUNK + 2) * (CHUNK + 2)) as usize
+            && lo.min_element() >= -self.settings.radius
+            && hi.max_element() < self.settings.radius
+        {
+            copy.edits.extend(
+                self.edits
+                    .iter()
+                    .filter(|(p, _)| p.cmpge(lo).all() && p.cmple(hi).all())
+                    .map(|(&p, e)| (p, e.clone())),
+            );
+            return copy;
+        }
         for x in origin.x - 1..=origin.x + CHUNK {
             for z in origin.y - 1..=origin.y + CHUNK {
                 if let Some(q) = self.settings.canonical(IVec3::new(x, 0, z))

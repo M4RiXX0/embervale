@@ -92,7 +92,7 @@
     // debug
     "debug.creative": "{fly}: fly | {sprint}: sprint | {crouch}: crouch",
     "debug.flight": "Flight: {up} / {down} | {sprint}: boost | {fly}: land",
-    "debug.meshes": "Meshes {done}/{total} | In view {visible}/{copies} | Tasks {tasks} | Queue {queue} | Geometry {memory} MiB",
+    "debug.meshes": "Meshes {done}/{total} | In view {visible}/{copies} | Geometry {memory} MiB\nTasks {tasks} | Queue {queue} | Pending {pending} | Submitted {uploaded} KiB/frame",
     "debug.position": "\n{key} | {fps} FPS | {ms} ms (peak {peak} ms) | XYZ {x} {y} {z} | Chunk {cx}, {cz}\n{stats}",
     "debug.shortcuts": "Esc: pause   {save}: save   {bag}: inventory   {drop}: drop",
     "debug.survival": "{heal}: cast | {boards}: planks | {bricks}: bricks",
@@ -361,7 +361,7 @@
     "world.restore": "Restore",
     "world.restored": "World restored",
     "world.save_name": "Save name",
-    "world.size": "{width} × {depth} blocks     ·     Y −128 to 256",
+    "world.size": "{width} × {depth} blocks     ·     Y {min_y} to {max_y}",
     "world.trash": "Trash",
     "world.trash_question": "Move to trash?",
     "world.trashed": "Moved to trash",

@@ -246,6 +246,49 @@ fn upgraded_wardrobe_and_depleted_iron_roundtrip() {
     fs::remove_file(path).unwrap();
 }
 #[test]
+fn height_upgrade_backs_up_v14_and_preserves_both_extremes() {
+    let dir = std::env::temp_dir().join(format!("ev-height-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("world.ron");
+    let mut s = Session {
+        file: path.clone(),
+        stats: Stats {
+            hp: 20,
+            ..default()
+        },
+        ..default()
+    };
+    let mut w = World::generate(s.stats.seed, default());
+    let player = Player::default();
+    let sun = SolarTime::default();
+    w.set(IVec3::new(1, 256, 1), Some(Block::Bricks));
+    assert!(s.save(&w, w.spawn(), &player, &sun));
+    let (mut old, _) = Save::read(&path).unwrap();
+    old.version = 14;
+    old.edits.push(([0, -128, 0], None));
+    old.write(&path).unwrap();
+    assert!(Save::read(&path).is_err());
+    old.edits.pop();
+    old.write(&path).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    let (old, mut w) = Save::read(&path).unwrap();
+    s.original_version = Some(old.version);
+    for y in [-255, -128] {
+        w.set(IVec3::Y * y, None);
+    }
+    w.set(IVec3::Y * 512, Some(Block::Bricks));
+    assert_eq!(w.spawn().y, 514.65);
+    assert!(s.save(&w, w.spawn(), &player, &sun));
+    let (new, restored) = Save::read(&path).unwrap();
+    assert_eq!(new.version, SAVE_VERSION);
+    assert_eq!(fs::read(path.with_extension("v14-0.bak")).unwrap(), bytes);
+    assert_eq!(restored.edits, w.edits);
+    assert!(restored.solid(IVec3::Y * -256));
+    assert!(!restored.solid(IVec3::Y * -255));
+    assert_eq!(restored.block(IVec3::Y * 512), Some(Block::Bricks));
+    fs::remove_dir_all(dir).unwrap();
+}
+#[test]
 fn save_roundtrip_and_reject_floor_edit() {
     let mut world = World::generate(
         123,

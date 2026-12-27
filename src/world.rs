@@ -4,8 +4,8 @@ use bevy::prelude::*;
 use std::collections::{HashMap, HashSet};
 
 pub const CHUNK: i32 = 16;
-pub const MIN_Y: i32 = -128;
-pub const MAX_Y: i32 = 256;
+pub const MIN_Y: i32 = -256;
+pub const MAX_Y: i32 = 512;
 pub const SEA: i32 = 0;
 pub const MAX_RADIUS: i32 = 65_536;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -313,7 +313,15 @@ struct CachedTree {
 fn ground_index(pos: IVec2) -> usize {
     (pos.x as usize % GROUND_SIDE) + (pos.y as usize % GROUND_SIDE) * GROUND_SIDE
 }
+struct NoiseCell {
+    key: (u32, i32, IVec2),
+    values: [f32; 4],
+}
 thread_local! {
+    // Consecutive columns usually share all four lattice values for a scale.
+    static NOISE_CELLS: std::cell::RefCell<[Option<NoiseCell>;16]> = const {
+        std::cell::RefCell::new([const {None};16])
+    };
     static COLUMNS: std::cell::RefCell<[Option<CachedColumn>;256]> = const {
         std::cell::RefCell::new([const {None};256])
     };
@@ -384,8 +392,19 @@ impl World {
         let val = |x: i32, z: i32| {
             hash(seed ^ salt, (cell.x + x) % n, (cell.y + z) % n) as f32 / u32::MAX as f32 * 2. - 1.
         };
-        let row = |z| val(0, z).lerp(val(1, z), t.x);
-        row(0).lerp(row(1), t.y)
+        let key = (seed ^ salt, n, cell);
+        let [a, b, c, d] = NOISE_CELLS.with_borrow_mut(|cells| {
+            let slot = &mut cells[salt as usize % 16];
+            if let Some(hit) = slot
+                && hit.key == key
+            {
+                return hit.values;
+            }
+            let values = [val(0, 0), val(1, 0), val(0, 1), val(1, 1)];
+            *slot = Some(NoiseCell { key, values });
+            values
+        });
+        a.lerp(b, t.x).lerp(c.lerp(d, t.x), t.y)
     }
     fn height(&self, seed: u32, p: IVec2) -> i32 {
         let noise = |size, salt| self.noise(seed, p, size, salt);
@@ -571,7 +590,21 @@ impl World {
         }
     }
     pub fn spawn(&self) -> Vec3 {
-        let top = (MIN_Y..=MAX_Y)
+        // Empty sky above the spawn column cannot contain a landing surface.
+        let column = self.column(IVec2::ZERO);
+        let ceiling = column
+            .height
+            .into_iter()
+            .chain(column.features.iter().map(|t| t.0))
+            .chain(
+                self.edits
+                    .get(&IVec2::ZERO)
+                    .and_then(|e| e.keys().next_back().copied()),
+            )
+            .max()
+            .unwrap_or(SEA)
+            .min(MAX_Y);
+        let top = (MIN_Y..=ceiling)
             .rev()
             .find(|&y| self.solid(IVec3::new(0, y, 0)))
             .unwrap_or(SEA);

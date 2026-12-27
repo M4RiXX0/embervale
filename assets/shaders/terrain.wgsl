@@ -14,6 +14,11 @@ fn fragment(v: VertexOutput) -> @location(0) vec4<f32> {
     if texel.a < 0.5 { discard; }
     let n = v.world_normal;
     let eye = scene::view.world_position - v.world_position.xyz;
+    let distance = length(eye);
+    // Preserve cutout silhouettes, but skip lighting beyond fully opaque linear fog.
+    if scene::fog.be.y > scene::fog.be.x && distance >= scene::fog.be.y && scene::fog.base_color.a == 1.0 {
+        return vec4(scene::fog.base_color.rgb, 1.0);
+    }
     let sun = &scene::lights.directional_lights[0];
     let l = (*sun).direction_to_light.xyz;
     let noon = smoothstep(0.04, 0.85, l.y);
@@ -32,12 +37,12 @@ fn fragment(v: VertexOutput) -> @location(0) vec4<f32> {
         light += warmth * (0.30 * incidence * visibility);
     }
     // A soft backlight for green foliage, strongest when viewed toward the sun.
-    let distance = length(eye);
-    let forward = max(0.0, -dot(eye,l)/max(distance,0.001));
+    let inv_distance = 1.0 / max(distance,0.001);
+    let forward = max(0.0, -dot(eye,l)*inv_distance);
     let green = smoothstep(0.035,0.16,texel.g-max(texel.r,texel.b));
     light += green * vec3(0.078,0.045,0.012) * (0.42 + forward*forward);
     if lantern > 0.0 && distance < 8.0 {
-        let facing = max(dot(n,eye) / max(distance,0.001),0.0);
+        let facing = max(dot(n,eye) * inv_distance,0.0);
         let falloff = 1.0 - smoothstep(0.0,8.0,distance);
         light += vec3(0.46,0.29,0.10) * falloff * (0.32 + 0.68 * facing);
     }

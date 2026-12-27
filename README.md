@@ -195,8 +195,8 @@ odpowiedniej umiejętności (maks. 10). Każda ranga Rzemiosła zwiększa tempo 
 pasującym narzędziem o 2,5%, Uprawy przyspiesza wzrost o 3%, a Walki atak o 1%.
 Nagrody XP za zbiory i wytwarzanie maleją wraz z odpowiednią rangą.
 
-Format zapisu v14 używa nadal generatora i katalogu `saves-v12`. Przy pierwszym
-zapisie po migracji gra tworzy kopię starego pliku. Starszy program nie odczyta v14.
+Format zapisu v15 używa nadal generatora i katalogu `saves-v12`. Przy pierwszym
+zapisie po migracji gra tworzy kopię starego pliku. Starszy program nie odczyta v15.
 Podgląd bez użycia własnego świata: `cargo run --locked -- --smoke-test --training-view`.
 
 ## Magia w przetrwaniu — E → Magia
@@ -398,7 +398,9 @@ wracają do ekwipunku, gdy jest w nim miejsce.
   Przy ręcznej aktualizacji kopiuj razem program i cały katalog `assets`.
 - Prosty HUD i celownik. Dno świata jest niezniszczalne.
 
-Wysokość: 385 warstw od Y=−128 (niezniszczalne dno) do Y=256 włącznie.
+Wysokość: 769 warstw od Y=−256 (niezniszczalne dno) do Y=512 włącznie.
+W starszych światach można teraz przekopać dawne dno na Y=−128. Powierzchnia
+i istniejące budowle zachowują współrzędne.
 Poziom morza Y=0 to punkt odniesienia generatora.
 Brak wody i multiplayera.
 Kod gry jest w Rust; sterownik Vulkan i zależności systemowego okna pozostają

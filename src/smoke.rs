@@ -28,6 +28,7 @@ pub fn smoke_test(
     mut frames: Local<u32>,
     chunks: Res<crate::ChunkEntities>,
     mut warm: Local<u32>,
+    mut peak_missing: Local<usize>,
     mut exit: MessageWriter<AppExit>,
     mut commands: Commands,
     visible: Single<&bevy::camera::visibility::VisibleEntities, With<player::Player>>,
@@ -53,7 +54,24 @@ pub fn smoke_test(
         }
     }
     let screenshot = std::env::var("BLOCKCRAFT_SCREENSHOT").ok();
-    if screenshot.is_some() || std::env::args().any(|a| a == "--fixed-view") {
+    let streaming = std::env::args().any(|a| a == "--stream-view");
+    if streaming {
+        // Diagnostics runs after streaming. Move once for each upcoming interval.
+        let step = frames.saturating_sub(59).min(120) as f32;
+        **camera = Transform::from_xyz(-18., 48., 28. - step)
+            .looking_to(Vec3::new(0., -0.55, -1.), Vec3::Y);
+        if (61..=180).contains(&*frames) {
+            let (done, total) = chunks.progress();
+            *peak_missing = (*peak_missing).max(total - done);
+            if *frames == 180 {
+                info!(
+                    "Stream: 120 blocks, peak missing {}, end missing {}",
+                    *peak_missing,
+                    total - done
+                );
+            }
+        }
+    } else if screenshot.is_some() || std::env::args().any(|a| a == "--fixed-view") {
         // Stable verification view, independent of focus and desktop mouse events.
         let target = if std::env::args().any(|arg| arg == "--sun-view") {
             Vec3::new(23., 83., -63.)

@@ -283,6 +283,13 @@ pub fn apply(
     // Remember the actual applied values. Changing one option must not rebuild
     // unrelated camera effects (for example, toggling VSync must not reset sky LUTs).
     let previous = last.replace(*settings);
+    if previous == Some(*settings)
+        && !cameras
+            .iter_mut()
+            .any(|(_, projection)| projection.is_added())
+    {
+        return;
+    }
     let vsync_changed = previous.is_none_or(|old| old.vsync != settings.vsync);
     let shadows_changed = previous.is_none_or(|old| old.shadows != settings.shadows);
     let quality_changed = previous.is_none_or(|old| old.quality != settings.quality);

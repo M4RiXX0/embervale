@@ -92,7 +92,7 @@
     // debug
     "debug.creative": "{fly}: latanie | {sprint}: sprint | {crouch}: kucanie",
     "debug.flight": "Lot: {up} / {down} | {sprint}: turbo | {fly}: wyłącz",
-    "debug.meshes": "Siatki {done}/{total} | W kadrze {visible}/{copies} | Zadania {tasks} | Kolejka {queue} | Geometria {memory} MiB",
+    "debug.meshes": "Siatki {done}/{total} | W kadrze {visible}/{copies} | Geometria {memory} MiB\nZadania {tasks} | Kolejka {queue} | Do wysłania {pending} | Wysłano {uploaded} KiB/klatkę",
     "debug.position": "\n{key} | {fps} FPS | {ms} ms (maks. {peak} ms) | XYZ {x} {y} {z} | Chunk {cx}, {cz}\n{stats}",
     "debug.shortcuts": "Esc: pauza   {save}: zapis   {bag}: plecak   {drop}: wyrzuć",
     "debug.survival": "{heal}: zaklęcie | {boards}: deski | {bricks}: cegły",
@@ -361,7 +361,7 @@
     "world.restore": "Przywróć",
     "world.restored": "Przywrócono świat",
     "world.save_name": "Zapisz nazwę",
-    "world.size": "{width} × {depth} kratek     ·     Y od −128 do 256",
+    "world.size": "{width} × {depth} kratek     ·     Y od {min_y} do {max_y}",
     "world.trash": "Kosz",
     "world.trash_question": "Przenieść do kosza?",
     "world.trashed": "Przeniesiono do kosza",

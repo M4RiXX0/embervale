@@ -10,7 +10,7 @@ use std::{
     path::Path,
 };
 const MAX_BYTES: usize = 64 * 1024 * 1024;
-pub(super) const SAVE_VERSION: u8 = 14;
+pub(super) const SAVE_VERSION: u8 = 15;
 #[derive(Serialize, Deserialize)]
 pub(super) struct Save {
     pub(super) version: u8,
@@ -71,6 +71,11 @@ impl Save {
             (pools.hp, pools.mp)
         };
         let eye = Vec3::from_array(save.pos);
+        let (floor, ceiling) = if save.version < 15 {
+            (-128, 256)
+        } else {
+            (MIN_Y, MAX_Y)
+        };
         let bad = || io::Error::other("Nieprawidlowy zapis");
         if !matches!(save.version, 1..=SAVE_VERSION)
             || (save.version != 1 && !save.blocks.is_empty())
@@ -100,7 +105,7 @@ impl Save {
             || !(0.0..=max_mp as f32).contains(&save.stats.mana.0)
             || save.stats.bag.iter().any(|&v| v > 10000000)
             || !eye.is_finite()
-            || !(MIN_Y as f32..=MAX_Y as f32 + 4.).contains(&eye.y)
+            || !(floor as f32..=ceiling as f32 + 4.).contains(&eye.y)
             || !save.player.valid()
             || !save.sun.valid()
             || (save.player.flying && !save.stats.creative)
@@ -140,6 +145,7 @@ impl Save {
         for &xyz in &save.depleted {
             let p = IVec3::from_array(xyz);
             if save.version < 9
+                || !(floor + 1..=ceiling).contains(&p.y)
                 || !world.editable(p)
                 || settings.canonical(p) != Some(p)
                 || !world.has_iron(p)
@@ -173,6 +179,7 @@ impl Save {
                 let p = IVec3::from_array(xyz);
                 if (b.is_some_and(|b| !b.placeable())
                     && !(b == Some(Block::Tuft) && save.stats.remaining(p).is_some()))
+                    || !(floor + 1..=ceiling).contains(&p.y)
                     || !world.editable(p)
                     || settings.canonical(p) != Some(p)
                     || world
