@@ -34,6 +34,23 @@ A–B–B–A, cztery razy, z filtrami `compare_sizes local_read_benchmark` oraz
 Obie wersje: 181 848, 156 756 i 118 248 wierzchołków dla ziaren 123, 456 i 789;
 166 300 niepustych odczytów. Różnice czasów są małe i nie mierzą zmiany FPS.
 
+### Maski cieniowania i ponowne użycie tablicy ścian (27.12.2026)
+
+Punkt odniesienia: `287403a`. Ponownie zmierzono obie wersje release na tej
+samej maszynie, bez równoległej kompilacji. Cztery serie A–B–B–A testu
+`compare_sizes --ignored --nocapture --test-threads=1` dały po 96 próbek na
+wersję. Mediany dla chunków 16 × 16 używanych w grze:
+
+| Pomiar CPU | Przed (µs) | Po (µs) | Skrócenie czasu |
+| --- | ---: | ---: | ---: |
+| Siatki obszaru 128 × 128 | 10 777,5 | 7 973,5 | 26,0% |
+| Przebudowa po edycji | 209 | 156 | 25,4% |
+
+To czasy budowania siatek, nie FPS ani czas ładowania całego świata. Porównuj
+wersje w obrębie jednej serii, bo czasy bazowe różnią się między sesjami.
+Maska zajmuje 56 bajtów na kolumnę z marginesem (18 × 18 kolumn na chunk).
+Wątek zachowuje tablicę wyszukiwania ścian i czyści tylko użyte wpisy.
+
 ## Pomiar renderowania
 
 Po kompilacji release skopiuj `graphics.ron` do osobnego `test_dir` i uruchom:

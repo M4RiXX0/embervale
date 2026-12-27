@@ -2,6 +2,31 @@ use super::mesh::{compact_indices, corner_light};
 use super::*;
 use bevy::mesh::Indices;
 #[test]
+fn reused_mesh_scratch_isolated_across_sizes_worlds_and_edits() {
+    let mut w = World::generate(
+        123,
+        Settings {
+            radius: 19,
+            wrap: true,
+        },
+    );
+    w.set(IVec3::new(15, -64, 15), None);
+    w.set(IVec3::new(16, MAX_Y, 15), Some(Block::Bricks));
+    let other = World::generate(456, default());
+    let expected = w.mesh(IVec2::ZERO);
+    for far in [false, true] {
+        let _ = other.build_mesh::<32>(IVec2::NEG_ONE, far);
+        let _ = w.build_mesh::<CHUNK>(IVec2::X, far);
+        assert_eq!(World::default().mesh(IVec2::ZERO).count_vertices(), 0);
+        let actual = w.mesh(IVec2::ZERO);
+        assert!(
+            actual.create_packed_vertex_buffer_data()
+                == expected.create_packed_vertex_buffer_data()
+        );
+        assert!(actual.get_index_buffer_bytes() == expected.get_index_buffer_bytes());
+    }
+}
+#[test]
 fn dense_chunks_keep_full_index_range() {
     assert!(matches!(compact_indices(vec![65535],65536),Indices::U16(v) if v==[65535]));
     assert!(matches!(compact_indices(vec![65536],65537),Indices::U32(v) if v==[65536]));

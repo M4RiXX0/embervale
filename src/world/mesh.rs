@@ -4,6 +4,7 @@ use bevy::{asset::RenderAssetUsages, mesh::Indices, render::render_resource::Pri
 const N: usize = crate::textures::REPEAT;
 // Sparse list of occupied 4x4 masks. The dense lookup only stores indices.
 struct Patch {
+    key: usize,
     face: usize,
     origin: IVec3,
     tiles: [Option<Tile>; N * N],
@@ -12,6 +13,10 @@ struct Patch {
 struct Patches {
     lookup: Vec<u32>,
     list: Vec<Patch>,
+}
+thread_local! {
+    // Keep scratch space on the worker; no references to the world or mesh escape.
+    static PATCHES: std::cell::RefCell<Patches> = std::cell::RefCell::default();
 }
 impl Patches {
     fn add<const SIDE: i32>(&mut self, face: usize, p: IVec3, tile: Tile) {
@@ -34,7 +39,7 @@ impl Patches {
         };
         let row_count = if matches!(face, 2 | 3) { cols } else { rows };
         let key = face * plane + (slice * row_count + a / N) * cols + b / N;
-        if self.lookup.is_empty() {
+        if self.lookup.len() < 6 * plane {
             self.lookup.resize(6 * plane, 0);
         }
         let entry = &mut self.lookup[key];
@@ -43,6 +48,7 @@ impl Patches {
         if *entry == 0 {
             let (_, _, u, v) = FACES[face];
             self.list.push(Patch {
+                key,
                 face,
                 origin: p - u.as_ivec3() * i as i32 - v.as_ivec3() * j as i32,
                 tiles: [None; N * N],
@@ -50,6 +56,50 @@ impl Patches {
             *entry = self.list.len() as u32;
         }
         self.list[*entry as usize - 1].tiles[i * N + j] = Some(tile);
+    }
+}
+// One bit per height, including MAX_Y. Only opaque blocks cast corner shadows.
+#[derive(Default)]
+struct Occlusion([u64; ((MAX_Y - MIN_Y + 1) as usize).div_ceil(64)]);
+impl Occlusion {
+    fn new(
+        column: &Column,
+        edits: Option<&std::collections::BTreeMap<i32, Option<Block>>>,
+    ) -> Self {
+        let mut mask = Self::default();
+        if let Some(h) = column.height {
+            let top = (h - MIN_Y) as usize;
+            mask.0[..top / 64].fill(u64::MAX);
+            mask.0[top / 64] = u64::MAX >> (63 - top % 64);
+        }
+        // Column::block prefers ground, then the first feature at a given height.
+        for &(y, block) in column.features.iter().rev() {
+            if column.height.is_none_or(|h| y > h) {
+                mask.set(y, Some(block));
+            }
+        }
+        if let Some(edits) = edits {
+            for (&y, &block) in edits {
+                mask.set(y, block);
+            }
+        }
+        mask
+    }
+    fn set(&mut self, y: i32, block: Option<Block>) {
+        if !(MIN_Y..=MAX_Y).contains(&y) {
+            return;
+        }
+        let i = (y - MIN_Y) as usize;
+        let bit = 1u64 << (i % 64);
+        if block.is_some_and(|b| b.placeable() && b != Block::Leaves) {
+            self.0[i / 64] |= bit;
+        } else {
+            self.0[i / 64] &= !bit;
+        }
+    }
+    fn contains(&self, y: i32) -> bool {
+        let i = (y - MIN_Y) as usize;
+        i <= (MAX_Y - MIN_Y) as usize && self.0[i / 64] & (1u64 << (i % 64)) != 0
     }
 }
 impl Patch {
@@ -127,12 +177,19 @@ impl World {
         self.build_mesh::<SIDE>(chunk, false)
     }
     pub(crate) fn build_mesh<const SIDE: i32>(&self, chunk: IVec2, distant: bool) -> Mesh {
+        PATCHES.with_borrow_mut(|patches| self.mesh_into::<SIDE>(chunk, distant, patches))
+    }
+    fn mesh_into<const SIDE: i32>(
+        &self,
+        chunk: IVec2,
+        distant: bool,
+        patches: &mut Patches,
+    ) -> Mesh {
         let mut positions = Vec::with_capacity((SIDE * SIDE * 12) as usize);
         let mut normals = Vec::with_capacity(positions.capacity());
         let mut colors = Vec::with_capacity(positions.capacity());
         let mut uvs = Vec::with_capacity(positions.capacity());
         let mut indices = Vec::with_capacity(positions.capacity() * 3 / 2);
-        let mut patches = Patches::default();
         let faces = FACES;
         // A one-cell halo supplies face visibility and corner AO across seams.
         let start_col = chunk * SIDE;
@@ -189,6 +246,15 @@ impl World {
                 .copied()
                 .unwrap_or_else(|| c.block(p.y))
         };
+        let masks: Vec<_> = columns
+            .iter()
+            .map(|column| {
+                column
+                    .as_ref()
+                    .map_or_else(Occlusion::default, |(c, e)| Occlusion::new(c, *e))
+            })
+            .collect();
+        let opaque = |p: IVec3| masks[index(p.xz())].contains(p.y);
         let mut candidates = Vec::new();
         // Partial edge chunks own only canonical cells, even in a wrapping world.
         let r = self.settings.radius;
@@ -326,7 +392,7 @@ impl World {
                             }
                             indices.extend([0, 1, 2, 0, 2, 3, 2, 1, 0, 3, 2, 0].map(|i| start + i));
                         }
-                        let brightness = face_light(get, p + normal, u.as_ivec3(), v.as_ivec3());
+                        let brightness = face_light(opaque, p + normal, u.as_ivec3(), v.as_ivec3());
                         let tile = block.tile(normal);
                         if brightness == [1.; 4] {
                             patches.add::<SIDE>(face, p, tile);
@@ -355,7 +421,8 @@ impl World {
                 }
             }
         }
-        for patch in patches.list {
+        for patch in patches.list.drain(..) {
+            patches.lookup[patch.key] = 0;
             let normal = FACES[patch.face].0.as_vec3().to_array();
             patch.rectangles(|p, u, v, tile, h, w| {
                 let start = positions.len() as u32;
@@ -365,6 +432,10 @@ impl World {
                 uvs.extend([0, 1, 2, 3].map(|i| tile.repeated(i, h, w)));
                 indices.extend([0, 1, 2, 0, 2, 3].map(|i| start + i));
             });
+        }
+        // Avoid retaining a huge list on every worker after a dense build.
+        if patches.list.capacity() > 4096 {
+            patches.list = Vec::new();
         }
         let indices = compact_indices(indices, positions.len());
         Mesh::new(
@@ -394,8 +465,8 @@ pub(super) fn compact_indices(indices: Vec<u32>, vertices: usize) -> Indices {
 }
 
 // Each axial neighbor contributes to two corners. Sample it only once.
-fn face_light(get: impl Fn(IVec3) -> Option<Block>, center: IVec3, u: IVec3, v: IVec3) -> [f32; 4] {
-    let opaque = |offset| get(center + offset).is_some_and(|b| b.placeable() && b != Block::Leaves);
+fn face_light(is_opaque: impl Fn(IVec3) -> bool, center: IVec3, u: IVec3, v: IVec3) -> [f32; 4] {
+    let opaque = |offset| is_opaque(center + offset);
     let [l, r, d, t] = [-u, u, -v, v].map(opaque);
     let shade = |a: bool, b: bool, offset: IVec3| {
         if a && b {
@@ -425,7 +496,50 @@ fn shared_samples_match_individual_corners() {
         };
         let expected = [(-1, -1), (1, -1), (1, 1), (-1, 1)]
             .map(|(a, b)| corner_light(get, IVec3::ZERO, IVec3::ZERO, u * a, v * b));
-        assert_eq!(face_light(get, IVec3::ZERO, u, v), expected);
+        assert_eq!(
+            face_light(|p| get(p).is_some(), IVec3::ZERO, u, v),
+            expected
+        );
+    }
+}
+#[test]
+fn occlusion_matches_column_and_edit_precedence() {
+    let edits = std::collections::BTreeMap::from([
+        (MIN_Y + 1, None),
+        (-64, Some(Block::Leaves)),
+        (1, None),
+        (63, Some(Block::Bricks)),
+        (64, Some(Block::Tuft)),
+        (MAX_Y, Some(Block::Stone)),
+    ]);
+    for height in [None, Some(-65), Some(0), Some(63), Some(MAX_Y)] {
+        let c = Column {
+            height,
+            features: vec![
+                (0, Block::Leaves),
+                (1, Block::Wood),
+                (2, Block::Wood),
+                (2, Block::Leaves),
+                (3, Block::Leaves),
+                (3, Block::Wood),
+            ],
+            ..default()
+        };
+        for changes in [None, Some(&edits)] {
+            let mask = Occlusion::new(&c, changes);
+            for y in MIN_Y - 1..=MAX_Y + 1 {
+                let block = changes
+                    .and_then(|m| m.get(&y))
+                    .copied()
+                    .unwrap_or_else(|| c.block(y));
+                assert_eq!(
+                    mask.contains(y),
+                    (MIN_Y..=MAX_Y).contains(&y)
+                        && block.is_some_and(|b| b.placeable() && b != Block::Leaves),
+                    "height={height:?} y={y}"
+                );
+            }
+        }
     }
 }
 #[cfg(test)]
