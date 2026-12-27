@@ -295,17 +295,52 @@ fn terrain_generation_caches_match_uncached_results() {
         (u32::MAX, 4096, false),
     ] {
         let world = World::generate(seed, Settings { radius, wrap });
-        for x in [-radius + 1, -17, -1, 0, 15, radius - 1] {
-            for z in [-radius + 1, -9, 0, 11, radius - 1] {
-                let pos = IVec2::new(x, z);
-                let cached = world.cached_ground(seed, pos);
+        let mut trees = 0;
+        for x in -radius - 2..-radius + 34 {
+            for z in -radius - 2..-radius + 34 {
+                let q = IVec2::new(x, z);
+                let Some(root) = world.settings.canonical(IVec3::new(x, 0, z)) else {
+                    assert_eq!(world.tree(seed, q), None);
+                    continue;
+                };
+                let pos = root.xz();
                 let uncached = world.ground(seed, pos);
-                assert_eq!(cached.height, uncached.height);
-                assert_eq!(cached.rocky, uncached.rocky);
-                let root = world.settings.canonical(IVec3::new(x, 0, z)).unwrap().xz();
-                assert_eq!(world.tree(seed, pos), world.tree_uncached(seed, root));
+                let tree = if pos.abs().max_element() >= 5
+                    && hash(seed ^ 9845, pos.x, pos.y).is_multiple_of(52)
+                {
+                    world.tree_candidate(seed, pos)
+                } else {
+                    None
+                };
+                trees += usize::from(tree.is_some());
+                for _ in 0..2 {
+                    let cached = world.cached_ground(seed, pos);
+                    assert_eq!(cached.height, uncached.height);
+                    assert_eq!(cached.rocky, uncached.rocky);
+                    assert!(cached.features.is_empty());
+                    assert_eq!(world.tree(seed, q), tree);
+                }
             }
         }
+        if radius == 16 {
+            assert!(trees > 0);
+        }
+    }
+}
+
+#[test]
+fn partial_chunk_owns_only_its_cells_and_respects_the_world_edge() {
+    for wrap in [false, true] {
+        let mut w = World {
+            settings: Settings { radius: 19, wrap },
+            ..default()
+        };
+        w.set(IVec3::new(18, 0, 0), Some(Block::Stone));
+        let edge = IVec2::X;
+        assert_eq!(w.mesh(edge).count_vertices(), if wrap { 24 } else { 20 });
+        w.set(IVec3::new(-19, 0, 0), Some(Block::Stone));
+        assert_eq!(w.mesh(edge).count_vertices(), 20);
+        assert_eq!(w.build_mesh::<CHUNK>(edge, true).count_vertices(), 20);
     }
 }
 

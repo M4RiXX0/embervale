@@ -131,7 +131,7 @@ impl World {
         let mut normals = Vec::with_capacity(positions.capacity());
         let mut colors = Vec::with_capacity(positions.capacity());
         let mut uvs = Vec::with_capacity(positions.capacity());
-        let mut indices = Vec::new();
+        let mut indices = Vec::with_capacity(positions.capacity() * 3 / 2);
         let mut patches = Patches::default();
         let faces = FACES;
         // A one-cell halo supplies face visibility and corner AO across seams.
@@ -167,13 +167,12 @@ impl World {
                     }
                 }
             }
-            for (i, col) in columns.iter_mut().enumerate() {
-                if let Some((c, _)) = col {
+            if !distant {
+                for (i, col) in columns.iter_mut().enumerate() {
+                    let Some((c, _)) = col else { continue };
                     let q = base + IVec2::new(i as i32 % stride, i as i32 / stride);
                     let pos = self.settings.canonical(IVec3::new(q.x, 0, q.y)).unwrap();
-                    if !distant {
-                        self.scatter(c, seed, pos.xz());
-                    }
+                    self.scatter(c, seed, pos.xz());
                 }
             }
         }
@@ -191,12 +190,11 @@ impl World {
                 .unwrap_or_else(|| c.block(p.y))
         };
         let mut candidates = Vec::new();
-        for x in start_col.x..start_col.x + SIDE {
-            for z in start_col.y..start_col.y + SIDE {
+        // Partial edge chunks own only canonical cells, even in a wrapping world.
+        let r = self.settings.radius;
+        for x in start_col.x.max(-r)..(start_col.x + SIDE).min(r) {
+            for z in start_col.y.max(-r)..(start_col.y + SIDE).min(r) {
                 let q = IVec2::new(x, z);
-                if self.settings.canonical(IVec3::new(x, 0, z)) != Some(IVec3::new(x, 0, z)) {
-                    continue;
-                }
                 let (col, _) = columns[index(q)].as_ref().unwrap();
                 candidates.clear();
                 let mut low = col.height.unwrap_or(SEA);
@@ -286,11 +284,14 @@ impl World {
                     }
                     for (face, &(normal, corner, u, v)) in faces.iter().enumerate() {
                         if (y == MIN_Y && normal == IVec3::NEG_Y)
-                            || self.settings.canonical(p + normal).is_none()
-                            || get(p + normal).is_some_and(|b| {
-                                b.placeable() && (b != Block::Leaves || block == Block::Leaves)
-                            })
+                            || (!self.settings.wrap && columns[index(q + normal.xz())].is_none())
                         {
+                            continue;
+                        }
+                        let neighbor = get(p + normal);
+                        if neighbor.is_some_and(|b| {
+                            b.placeable() && (b != Block::Leaves || block == Block::Leaves)
+                        }) {
                             continue;
                         }
                         // A slanted cutout breaks the outer silhouette of near leaves.
@@ -298,7 +299,7 @@ impl World {
                         // coordinates so rebuilt and wrapped copies have the same silhouette.
                         if block == Block::Leaves
                             && !distant
-                            && get(p + normal).is_none()
+                            && neighbor.is_none()
                             && [u, -u, v, -v]
                                 .into_iter()
                                 .filter(|d| get(p + d.as_ivec3()).is_none())

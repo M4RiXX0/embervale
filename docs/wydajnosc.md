@@ -18,6 +18,22 @@ Porównuj mediany `full16_us` i `edit16_us` dla używanego w grze rozmiaru 16.
 Liczba wierzchołków nie obejmuje indeksów ani pamięci atlasu. FPS sprawdzaj
 osobno, z tym samym widokiem, rozdzielczością, profilem i zasięgiem cieni.
 
+### Porównanie cache terenu (27.12.2026)
+
+Punkt odniesienia: `9520ec6` (po scaleniu `main`, przed zmniejszeniem cache).
+Na jednej maszynie uruchomiono gotowe binaria testowe release w kolejności
+A–B–B–A, cztery razy, z filtrami `compare_sizes local_read_benchmark` oraz
+`--ignored --nocapture --test-threads=1`. Mediany w µs:
+
+| Pomiar CPU | Próbek na wersję | Przed | Po |
+| --- | ---: | ---: | ---: |
+| Siatki 128 × 128, chunk 16 | 96 | 9856,5 | 9684,5 |
+| Przebudowa po edycji, chunk 16 | 96 | 192 | 187 |
+| 320 000 odczytów | 40 | 5236,5 | 5150,5 |
+
+Obie wersje: 181 848, 156 756 i 118 248 wierzchołków dla ziaren 123, 456 i 789;
+166 300 niepustych odczytów. Różnice czasów są małe i nie mierzą zmiany FPS.
+
 ## Pomiar renderowania
 
 Po kompilacji release skopiuj `graphics.ron` do osobnego `test_dir` i uruchom:
