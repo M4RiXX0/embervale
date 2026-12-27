@@ -10,19 +10,17 @@ pub struct Pools {
 }
 impl Race {
     pub fn pools(self, level: u32) -> Pools {
-        let (hp, mp, health_gain, mana_gain) = match self {
-            Self::Human => (20, 10, 2, 2),
-            Self::Elf => (18, 18, 2, 3),
-            Self::Dusk => (16, 22, 2, 4),
-            Self::Dwarf => (28, 6, 3, 1),
-            Self::HalfElf => (20, 14, 2, 3),
-            Self::Halfling => (22, 8, 3, 1),
-            Self::HalfDusk => (18, 16, 2, 3),
-        };
+        let definition = self.definition();
         let steps = level.saturating_sub(1).min(9999);
         Pools {
-            hp: (hp + steps * health_gain).min(9999),
-            mp: (mp + steps * mana_gain).min(9999),
+            hp: definition
+                .hp
+                .saturating_add(steps.saturating_mul(definition.hp_per_level))
+                .min(9999),
+            mp: definition
+                .mp
+                .saturating_add(steps.saturating_mul(definition.mp_per_level))
+                .min(9999),
         }
     }
 }

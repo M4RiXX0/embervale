@@ -1,5 +1,5 @@
 use crate::{
-    game::{Session, TOOLS},
+    game::{Session, tool},
     world::{Block, Settings, World},
 };
 use bevy::{prelude::*, window::CursorOptions};
@@ -69,7 +69,7 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
                 Text::new(""),
                 TextColor(Color::srgb_u8(255, 244, 208)),
                 TextFont {
-                    font: assets.load("menu/Lato-Bold.ttf"),
+                    font: assets.load("ui/menu/Lato-Bold.ttf"),
                     font_size: 15.,
                     ..default()
                 },
@@ -150,7 +150,7 @@ pub fn update(
                 "hint.uses",
                 &[
                     ("item", &(locale.text(b.name_key()))),
-                    ("tool", &(locale.text(TOOLS[i].0))),
+                    ("tool", &(locale.text(&tool(i).key))),
                     ("n", &(n)),
                 ],
             ),
@@ -160,7 +160,7 @@ pub fn update(
                     ("item", &(locale.text(b.name_key()))),
                     (
                         "tool",
-                        &(locale.text(TOOLS[crate::game::Stats::required(b).unwrap()].0)),
+                        &(locale.text(&tool(crate::game::Stats::required(b).unwrap()).key)),
                     ),
                     ("key", &(keys.label(crate::Key::Bag, &locale))),
                 ],

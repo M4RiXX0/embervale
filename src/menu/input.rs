@@ -314,6 +314,13 @@ pub fn input(
         }
         Action::Shadows(on) => menu.pending.shadows = on,
         Action::LightFx(on) => menu.pending.light_fx = on,
+        Action::Clouds(on) => menu.pending.clouds = on,
+        Action::CloudCoverage(delta) => {
+            menu.pending.cloud_coverage = (menu.pending.cloud_coverage + delta).clamp(0, 100);
+        }
+        Action::Bloom(on) => menu.pending.bloom = on,
+        Action::Fog(on) => menu.pending.fog = on,
+        Action::ShaderStyle(style) => menu.pending.shader_style = style,
         Action::Quality(on) => menu.pending.quality = on,
         Action::Bind(a) => menu.capture = Some(a),
         Action::DefaultKeys => menu.keys = default(),
@@ -356,9 +363,9 @@ pub fn input(
                     Ok(()) => {
                         menu.picked = None;
                         let n = if basic {
-                            crate::game::BASIC
+                            crate::game::max_tool_durability(true)
                         } else {
-                            crate::game::DURABILITY
+                            crate::game::max_tool_durability(false)
                         };
                         let xp = s
                             .stats
@@ -373,7 +380,7 @@ pub fn input(
                         s.notify(locale.format(
                             "craft.tool",
                             &[
-                                ("tool", &(locale.text(crate::game::TOOLS[i].0))),
+                                ("tool", &(locale.text(&crate::game::tool(i).key))),
                                 ("n", &(n)),
                                 ("note", &(note)),
                             ],
@@ -390,7 +397,10 @@ pub fn input(
                         "craft.made",
                         &[
                             ("item", &(locale.text(b.name_key()))),
-                            ("count", &(crate::pack::RECIPES[i].3)),
+                            (
+                                "count",
+                                &(crate::pack::recipes().get(i).map_or(1, |recipe| recipe.3)),
+                            ),
                         ],
                     )),
                     Err(msg) => s.notify(msg),

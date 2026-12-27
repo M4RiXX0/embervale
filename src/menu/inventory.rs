@@ -3,7 +3,7 @@ mod training;
 use super::*;
 use crate::{
     game::Stats,
-    pack::{LIMIT, RECIPES, Row, SLOTS, Stack, WIDTH},
+    pack::{LIMIT, Row, SLOTS, Stack, WIDTH, recipes},
 };
 
 #[derive(Resource)]
@@ -525,7 +525,7 @@ pub fn hotbar(
         locale: &locale,
         portrait_image: default(),
         assets: &assets,
-        font: assets.load("menu/Lato-Bold.ttf"),
+        font: assets.load("ui/menu/Lato-Bold.ttf"),
     };
     commands
         .spawn((
@@ -579,7 +579,7 @@ pub fn hotbar(
                     if let Some((i, c)) = s.held() {
                         format!(
                             "{}  ·  {}  ·  {}/{}",
-                            locale.text(crate::game::TOOLS[i].0),
+                            locale.text(&crate::game::tool(i).key),
                             locale.text(if c.basic { "tool.crude" } else { "tool.rock" }),
                             c.left,
                             c.max()

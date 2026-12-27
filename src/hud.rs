@@ -13,7 +13,7 @@ pub struct Hud;
 pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
     commands.spawn((
         Crosshair,
-        ImageNode::new(assets.load("hud/crosshair.png")),
+        ImageNode::new(assets.load("ui/hud/crosshair.png")),
         Node {
             width: px(16),
             height: px(16),
@@ -31,7 +31,7 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
     commands.spawn((
         Text::new(""),
         TextFont {
-            font: assets.load("menu/Lato-Bold.ttf"),
+            font: assets.load("ui/menu/Lato-Bold.ttf"),
             font_size: 18.,
             ..default()
         },

@@ -8,34 +8,71 @@ pub enum Layer {
     Wood,
     Iron,
 }
+#[derive(Deserialize)]
+struct LayerDefinition {
+    layer: Layer,
+    key: String,
+    cost: [u8; 4],
+    rope: u8,
+    protection: u16,
+}
+
+fn layer_definitions() -> &'static [LayerDefinition] {
+    use std::sync::OnceLock;
+    static DEFINITIONS: OnceLock<Vec<LayerDefinition>> = OnceLock::new();
+    DEFINITIONS.get_or_init(|| {
+        let definitions: Vec<LayerDefinition> = crate::data::load_ron("gear_layers.ron")
+            .unwrap_or_else(|error| panic!("Nie można wczytać definicji pancerza: {error}"));
+        assert!(
+            definitions.len() == Layer::ALL.len()
+                && Layer::ALL.iter().all(|layer| {
+                    definitions
+                        .iter()
+                        .filter(|definition| definition.layer == *layer)
+                        .count()
+                        == 1
+                })
+                && definitions.iter().all(|definition| {
+                    !definition.key.is_empty()
+                        && definition.cost.iter().all(|&amount| amount > 0)
+                        && definition.protection > 0
+                }),
+            "Nieprawidłowe definicje warstw pancerza"
+        );
+        definitions
+    })
+}
+
 impl Layer {
     pub const ALL: [Self; 3] = [Self::Cloth, Self::Wood, Self::Iron];
+
+    fn definition(self) -> &'static LayerDefinition {
+        layer_definitions()
+            .iter()
+            .find(|definition| definition.layer == self)
+            .expect("Brak definicji warstwy pancerza")
+    }
+
     pub fn item(self, i: usize) -> Block {
         Block::ALL[Block::Cap as usize + 4 * self as usize + i]
     }
+
     pub fn slot(self, i: usize) -> usize {
         i + 4 * usize::from(self != Self::Cloth)
     }
+
     pub fn key(self) -> &'static str {
-        match self {
-            Self::Cloth => "gear.cloth",
-            Self::Wood => "gear.wood",
-            Self::Iron => "gear.iron",
-        }
+        &self.definition().key
     }
+
     pub fn cost(self, i: usize) -> (u8, u8) {
-        match self {
-            Self::Cloth => ([2, 5, 4, 2][i], 1),
-            Self::Wood => ([3, 6, 5, 2][i], 2),
-            Self::Iron => ([4, 7, 6, 3][i], 0),
-        }
+        assert!(i < 4, "Nieprawidłowy indeks części pancerza");
+        let definition = self.definition();
+        (definition.cost[i], definition.rope)
     }
+
     pub fn protection(self) -> u16 {
-        match self {
-            Self::Cloth => 3,
-            Self::Wood => 10,
-            Self::Iron => 14,
-        }
+        self.definition().protection
     }
 }
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

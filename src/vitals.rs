@@ -43,8 +43,8 @@ impl Default for Skin {
                 })
         };
         Self {
-            empty: load("hud/empty.png"),
-            full: load("hud/full.png"),
+            empty: load("ui/hud/empty.png"),
+            full: load("ui/hud/full.png"),
         }
     }
 }
@@ -163,7 +163,7 @@ pub fn update(
             cache.skin.get_or_insert_with(Skin::default),
         );
     }
-    let font = assets.load("menu/Lato-Bold.ttf");
+    let font = assets.load("ui/menu/Lato-Bold.ttf");
     commands
         .spawn((
             Panel,

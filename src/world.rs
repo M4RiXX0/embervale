@@ -104,17 +104,11 @@ impl Block {
         Self::Planks,
         Self::Bricks,
     ];
-    pub const EQUIPMENT: [Self; 5] = [
-        Self::Pickaxe,
-        Self::Axe,
-        Self::Shovel,
-        Self::Sword,
-        Self::Dagger,
-    ];
+    pub const EQUIPMENT_COUNT: usize = 5;
     pub fn tool_index(self) -> Option<usize> {
         (self as usize)
             .checked_sub(Self::Pickaxe as usize)
-            .filter(|&i| i < Self::EQUIPMENT.len())
+            .filter(|&i| i < Self::EQUIPMENT_COUNT)
     }
     pub fn garment(self) -> Option<(crate::game::Layer, usize)> {
         let n = (self as usize).checked_sub(Self::Cap as usize)?;
@@ -205,7 +199,7 @@ impl Block {
             Self::IronChest => "gear.iron_chest",
             Self::IronLegs => "gear.iron_legs",
             Self::IronBoots => "gear.iron_boots",
-            tool => crate::game::TOOLS[tool.tool_index().unwrap()].0,
+            tool => crate::game::tool(tool.tool_index().unwrap()).key.as_str(),
         }
     }
     pub(crate) fn tile(self, normal: IVec3) -> Tile {
@@ -232,8 +226,8 @@ impl Block {
             Self::SwordBlade => Tile::SwordBlade,
             Self::KnifeBlade => Tile::KnifeBlade,
             b if b.garment().is_some() => crate::textures::WEAR[b as usize - Self::Cap as usize],
-            tool => crate::game::TOOLS[tool.tool_index().unwrap()]
-                .1
+            tool => crate::game::tool(tool.tool_index().unwrap())
+                .head
                 .tile(normal),
         }
     }

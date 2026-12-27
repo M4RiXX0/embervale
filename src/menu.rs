@@ -7,7 +7,7 @@ use crate::{
     ChunkEntities,
     controls::{ACTIONS, CommandKey, Controls},
     game::Session,
-    graphics::{Graphics, Screen},
+    graphics::{Graphics, Screen, ShaderStyle},
     library::{self, Entry, PAGE},
     world::Block,
     world::{CHUNK, MAX_RADIUS},
@@ -98,6 +98,11 @@ pub(super) enum Action {
     Shadows(bool),
     Quality(bool),
     LightFx(bool),
+    Clouds(bool),
+    CloudCoverage(i32),
+    Bloom(bool),
+    Fog(bool),
+    ShaderStyle(ShaderStyle),
     Bind(CommandKey),
     DefaultKeys,
     SaveKeys,
@@ -206,7 +211,7 @@ impl Style<'_> {
     }
     fn image(&self, parent: &mut ChildSpawnerCommands, name: &str, w: f32, h: f32) {
         parent.spawn((
-            ImageNode::new(self.assets.load(format!("menu/{name}.png"))),
+            ImageNode::new(self.assets.load(format!("ui/menu/{name}.png"))),
             Node {
                 width: px(w),
                 height: px(h),

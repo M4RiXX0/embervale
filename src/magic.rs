@@ -11,38 +11,64 @@ pub enum Spell {
     Ward,
     Heal,
 }
+#[derive(Deserialize)]
+struct SpellDefinition {
+    spell: Spell,
+    key: String,
+    cost: u32,
+    level: u32,
+    color: [u8; 3],
+}
+
+fn spell_definitions() -> &'static [SpellDefinition] {
+    use std::sync::OnceLock;
+    static DEFINITIONS: OnceLock<Vec<SpellDefinition>> = OnceLock::new();
+    DEFINITIONS.get_or_init(|| {
+        let definitions: Vec<SpellDefinition> = crate::data::load_ron("spells.ron")
+            .unwrap_or_else(|error| panic!("Nie można wczytać definicji zaklęć: {error}"));
+        assert!(
+            definitions.len() == Spell::ALL.len()
+                && Spell::ALL.iter().all(|spell| {
+                    definitions
+                        .iter()
+                        .filter(|definition| definition.spell == *spell)
+                        .count()
+                        == 1
+                })
+                && definitions.iter().all(|definition| {
+                    !definition.key.is_empty() && definition.cost > 0 && definition.level > 0
+                }),
+            "Nieprawidłowe definicje zaklęć"
+        );
+        definitions
+    })
+}
+
 impl Spell {
     pub const ALL: [Self; 4] = [Self::Spark, Self::Lantern, Self::Ward, Self::Heal];
+
+    fn definition(self) -> &'static SpellDefinition {
+        spell_definitions()
+            .iter()
+            .find(|definition| definition.spell == self)
+            .expect("Brak definicji zaklęcia")
+    }
+
     pub fn key(self) -> &'static str {
-        match self {
-            Self::Spark => "magic.spark",
-            Self::Lantern => "magic.lantern",
-            Self::Ward => "magic.ward",
-            Self::Heal => "magic.heal",
-        }
+        &self.definition().key
     }
+
     pub fn cost(self) -> u32 {
-        match self {
-            Self::Spark => 3,
-            Self::Lantern => 2,
-            Self::Ward => 4,
-            Self::Heal => 5,
-        }
+        self.definition().cost
     }
+
     pub fn level(self) -> u32 {
-        match self {
-            Self::Spark | Self::Lantern => 1,
-            Self::Ward => 2,
-            Self::Heal => 3,
-        }
+        self.definition().level
     }
+
     pub fn color(self) -> Color {
-        match self {
-            Self::Spark => Color::srgb_u8(255, 157, 83),
-            Self::Lantern => Color::srgb_u8(255, 225, 129),
-            Self::Ward => Color::srgb_u8(126, 207, 255),
-            Self::Heal => Color::srgb_u8(119, 240, 179),
-        }
+        let [red, green, blue] = self.definition().color;
+        Color::srgb_u8(red, green, blue)
     }
 }
 #[derive(Default)]
@@ -162,7 +188,7 @@ pub fn setup(
         Readout,
         Text::new(""),
         TextFont {
-            font: assets.load("menu/Lato-Bold.ttf"),
+            font: assets.load("ui/menu/Lato-Bold.ttf"),
             font_size: 17.,
             ..default()
         },

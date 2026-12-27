@@ -1,3 +1,4 @@
+use crate::graphics::Graphics;
 use bevy::{
     camera::Exposure,
     core_pipeline::tonemapping::Tonemapping,
@@ -31,10 +32,15 @@ fn sun_direction(angle: f32) -> Vec3 {
 }
 
 #[derive(Asset, bevy::render::render_resource::AsBindGroup, Reflect, Debug, Clone)]
-pub struct SkyPaint {}
+pub struct SkyPaint {
+    #[uniform(100)]
+    pub visuals: Vec4,
+    #[uniform(101)]
+    pub cloud_settings: Vec4,
+}
 impl bevy::pbr::MaterialExtension for SkyPaint {
     fn fragment_shader() -> bevy::shader::ShaderRef {
-        "sky.wgsl".into()
+        "shaders/sky.wgsl".into()
     }
 }
 pub type SkyMaterial = bevy::pbr::ExtendedMaterial<StandardMaterial, SkyPaint>;
@@ -48,6 +54,7 @@ pub fn setup(
     assets: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut paints: ResMut<Assets<SkyMaterial>>,
+    settings: Res<Graphics>,
 ) {
     commands.insert_resource(Dome(
         meshes.add(Cuboid::from_length(1600.)),
@@ -55,10 +62,13 @@ pub fn setup(
             base: StandardMaterial {
                 unlit: true,
                 cull_mode: Some(bevy::render::render_resource::Face::Front),
-                base_color_texture: Some(assets.load("clouds.png")),
+                base_color_texture: Some(assets.load("textures/environment/clouds.png")),
                 ..default()
             },
-            extension: SkyPaint {},
+            extension: SkyPaint {
+                visuals: settings.shader_style.sky_params(settings.clouds),
+                cloud_settings: Vec4::new(settings.cloud_coverage as f32 / 100.0, 1.0, 0.0, 0.0),
+            },
         }),
     ));
     commands.insert_resource(SolarTime::default());

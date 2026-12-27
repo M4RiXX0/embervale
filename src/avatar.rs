@@ -16,29 +16,93 @@ pub enum Race {
     HalfDusk,
 }
 use Race::*;
+
+#[derive(Deserialize)]
+pub(crate) struct RaceDefinition {
+    pub(crate) hp: u32,
+    pub(crate) mp: u32,
+    pub(crate) hp_per_level: u32,
+    pub(crate) mp_per_level: u32,
+    name_key: String,
+    skin: [u32; 6],
+    hair: [u32; 6],
+    race: Race,
+}
+
+#[derive(Deserialize)]
+struct AppearanceCatalog {
+    skin_key: String,
+    hair_key: String,
+    beard_key: String,
+    eyes_key: String,
+    eyes: [u32; 6],
+    outfit_key: String,
+    outfit: [u32; 6],
+    races: Vec<RaceDefinition>,
+}
+
+fn appearance_catalog() -> &'static AppearanceCatalog {
+    use std::sync::OnceLock;
+    static CATALOG: OnceLock<AppearanceCatalog> = OnceLock::new();
+    CATALOG.get_or_init(|| {
+        let catalog: AppearanceCatalog = crate::data::load_ron("races.ron")
+            .unwrap_or_else(|error| panic!("Nie można wczytać definicji ras: {error}"));
+        assert!(
+            !catalog.skin_key.is_empty()
+                && !catalog.hair_key.is_empty()
+                && !catalog.beard_key.is_empty()
+                && !catalog.eyes_key.is_empty()
+                && !catalog.outfit_key.is_empty()
+                && catalog.races.len() == Race::ALL.len()
+                && Race::ALL.iter().all(|race| {
+                    catalog
+                        .races
+                        .iter()
+                        .filter(|definition| definition.race == *race)
+                        .count()
+                        == 1
+                })
+                && catalog.races.iter().all(|definition| {
+                    !definition.name_key.is_empty()
+                        && definition.hp > 0
+                        && definition.mp > 0
+                        && definition.hp_per_level > 0
+                        && definition.mp_per_level > 0
+                        && definition
+                            .skin
+                            .iter()
+                            .chain(definition.hair.iter())
+                            .all(|&color| color <= 0x00ff_ffff)
+                })
+                && catalog
+                    .eyes
+                    .iter()
+                    .chain(catalog.outfit.iter())
+                    .all(|&color| color <= 0x00ff_ffff),
+            "Nieprawidłowy katalog ras lub palet wyglądu"
+        );
+        catalog
+    })
+}
+
 impl Race {
     pub const ALL: [Self; 7] = [Human, Elf, Dusk, Dwarf, HalfElf, Halfling, HalfDusk];
-    pub fn name_key(self) -> &'static str {
-        match self {
-            Human => "race.human",
-            Elf => "race.elf",
-            Dusk => "race.dark_elf",
-            Dwarf => "race.dwarf",
-            HalfElf => "race.halfelf",
-            Halfling => "race.halfling",
-            HalfDusk => "race.halfdusk",
-        }
+
+    pub(crate) fn definition(self) -> &'static RaceDefinition {
+        appearance_catalog()
+            .races
+            .iter()
+            .find(|definition| definition.race == self)
+            .expect("Brak definicji rasy")
     }
+
+    pub fn name_key(self) -> &'static str {
+        &self.definition().name_key
+    }
+
+    #[cfg(test)]
     fn skin(self) -> [u32; 6] {
-        match self {
-            Human => [0xe6a376, 0xffdbbb, 0xce8252, 0xa96545, 0x814936, 0x57332b],
-            Elf => [0xffdfbb, 0xffebce, 0xfad3b1, 0xf4c6a3, 0xf7d6c9, 0xead6b2],
-            Dusk => [0x514774, 0x33365a, 0x694671, 0x38334e, 0x434e68, 0x26263f],
-            Dwarf => [0xd99063, 0xffcb98, 0xe3aa83, 0xbc7052, 0x935438, 0x693b32],
-            HalfElf => [0xf2bc8b, 0xffdbbb, 0xd69260, 0xb57451, 0x91583a, 0x62372b],
-            Halfling => [0xdc926b, 0xffc898, 0xd99476, 0xac654a, 0x805034, 0x673c32],
-            HalfDusk => [0xae89a2, 0xd1adbf, 0x956b86, 0x865f78, 0x714b6c, 0x533d60],
-        }
+        self.definition().skin
     }
 }
 #[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,28 +123,18 @@ pub fn color(n: u32) -> Color {
 }
 impl Look {
     pub fn palettes(self) -> [(&'static str, [u32; 6]); 4] {
-        let (surface, hair) = match self.race {
-            Dwarf if self.sex == Sex::Male => ("appearance.skin", "appearance.hair_beard"),
-            _ => ("appearance.skin", "appearance.hair"),
+        let catalog = appearance_catalog();
+        let race = self.race.definition();
+        let hair_key = if self.race == Dwarf && self.sex == Sex::Male {
+            &catalog.beard_key
+        } else {
+            &catalog.hair_key
         };
         [
-            (surface, self.race.skin()),
-            (
-                hair,
-                match self.race {
-                    Dusk | HalfDusk => [0xdce5f6, 0x262237, 0x9775bb, 0x606981, 0xefe1c0, 0x583956],
-                    Elf => [0xf5c873, 0xf7e6be, 0xb15b39, 0x734339, 0xa1beb4, 0x403146],
-                    _ => [0x56332d, 0x251e30, 0xb54b26, 0xe5ac4e, 0x88706b, 0xe0d4c7],
-                },
-            ),
-            (
-                "appearance.eyes",
-                [0x46dfce, 0xffb840, 0x79bcff, 0xa6ec70, 0xeb93ff, 0xff695a],
-            ),
-            (
-                "appearance.outfit",
-                [0x168781, 0xb73e50, 0x4666b3, 0x834aa2, 0x527439, 0xd17a26],
-            ),
+            (&catalog.skin_key, race.skin),
+            (hair_key, race.hair),
+            (&catalog.eyes_key, catalog.eyes),
+            (&catalog.outfit_key, catalog.outfit),
         ]
     }
     fn decode(text: &str) -> Option<Self> {
@@ -545,6 +599,20 @@ mod tests {
         assert!(Look::decode("(race:Elf,colors:(6,0,0,0))").is_none());
         assert!(Look::decode("invalid").is_none());
     }
+    #[test]
+    fn race_catalog_contains_stats_and_appearance_palettes() {
+        for race in Race::ALL {
+            assert!(!race.name_key().is_empty());
+            let pools = race.pools(1);
+            assert!(pools.hp > 0 && pools.mp > 0);
+
+            let look = Look { race, ..default() };
+            for (_, palette) in look.palettes() {
+                assert!(palette.iter().all(|&color| color <= 0x00ff_ffff));
+            }
+        }
+    }
+
     #[test]
     fn elves_have_separate_light_and_dark_palettes() {
         for n in Elf.skin() {

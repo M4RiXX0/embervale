@@ -3,7 +3,7 @@
 Jednoosobowy prototyp voxelowy w Rust. Menu i gra korzystają z Bevy 0.17.3
 i wgpu, bez przeglądarki. Renderer dopuszcza natywne backendy `Backends::PRIMARY`
 (m.in. Vulkan, DX12 i Metal). Testy lokalne: Linux. Menu używa kamery 2D,
-ilustracji z `assets/menu` i fontu Lato Bold (`assets/menu/Lato-license.txt`).
+ilustracji z `assets/ui/menu` i fontu Lato Bold (`assets/ui/menu/Lato-license.txt`). Menu uruchamia w pętli `audio/music/ember.mp3`; odtwarzanie zatrzymuje się po wejściu do świata.
 Podgląd postaci używa osobnej kamery 3D. Teren pojawia się dopiero po wyborze świata.
 
 Ten plik opisuje obecny stan prototypu. Docelową wizję gry (technika, magia,
@@ -123,6 +123,13 @@ Nie uruchamiaj kilku instancji na tych samych zapisach.
 pionowe pole widzenia (40–100°), cienie oraz synchronizację pionową. **Zastosuj**
 zapisuje wybór dla wszystkich światów w `graphics.ron` w katalogu danych.
 **Anuluj** i Esc odrzucają zmiany. Przywrócenie domyślnych też wymaga zatwierdzenia.
+
+**Lżejsze efekty** (domyślnie włączone) używają własnego nieba z shaderem WGSL
+i sprzętowego filtrowania cieni. Po wyłączeniu przełącznika gra używa atmosfery Bevy
+i filtrowania Gaussian. **Chmury** sterują kryciem chmur we własnym niebie, a **Bloom**
+jest osobnym przełącznikiem (domyślnie wyłączonym). **Jakość obrazu** niezależnie
+włącza MSAA 4× i mapę cieni 2048 px; tryb wydajności ustawia MSAA Off i mapę 1024 px.
+Zmiany zatwierdzasz przyciskiem **Zastosuj**.
 
 Pasek podczas wejścia do gry pokazuje liczbę przygotowanych siatek chunków
 w początkowym obszarze widoku, bez ponownego liczenia kopii w pętli.
@@ -252,8 +259,10 @@ Pasek nad widmem wskazuje jego bieżące zdrowie. Opis celu i postęp wydobycia 
 pulpitu) lub pełny ekran wyłączny (tryby monitora głównego lub wykrytego zastępczo).
 Wybierz rozdzielczość przyciskami −/+ i kliknij **Zastosuj**. **Alt+Enter** przełącza
 okno i pełny ekran bez ramek. Gdy zapisany tryb wyłączny jest niedostępny, gra
-używa trybu bez ramek. Dla słabszych komputerów wybierz Wydajność, wyłącz cienie
-i ogranicz zasięg widoku.
+używa trybu bez ramek. W sekcji **Styl shaderów** wybierz Naturalny, Vibrant lub Filmowy;
+osobno ustawisz chmury i bloom. Opcje są częścią wbudowanego renderera, nie zewnętrznym
+pakietem shaderów. Dla słabszych komputerów wybierz Wydajność, wyłącz bloom i cienie
+oraz ogranicz zasięg widoku.
 
 ## Ekwipunek
 
@@ -373,15 +382,17 @@ wracają do ekwipunku, gdy jest w nim miejsce.
 - Drewno: osobne tekstury kory i przekroju; liście: maska alfa i ukośne gałązki na brzegach bliskich koron.
 - Voxelowe ambient occlusion na narożnikach, również na granicach chunków.
 - HDR, światło nieba i odbicie od gruntu liczone w shaderze, ciepłe światło niskiego słońca.
-- **Lżejsze efekty** (domyślnie włączone także przy starszej konfiguracji): bez MSAA i bloom,
-  niebo z chmurami i poświatą (`sky.wgsl`), sprzętowe filtrowanie cieni, mapy cieni 1024.
-  Zachowany jest zasięg i liczba kaskad wybranego profilu. Po wyłączeniu tej opcji gra używa atmosfery Bevy i bloom zamiast nieba z chmurami:
+- **Lżejsze efekty** (domyślnie włączone także przy starszej konfiguracji): własne niebo
+  (`shaders/sky.wgsl`) z chmurami i poświatą oraz sprzętowe filtrowanie cieni.
+  Po wyłączeniu tej opcji gra używa atmosfery Bevy i filtrowania Gaussian.
+  **Chmury** sterują kryciem w shaderze własnego nieba, a **Bloom** jest osobnym przełącznikiem
+  (domyślnie wyłączonym). Jakość obrazu nadal niezależnie steruje MSAA i mapami cieni:
 - **Wydajność** (domyślnie): bez MSAA, 2–3 kaskady cieni 1024.
   **Jakość**: MSAA ×4, 4 kaskady 2048. Zasięg cieni jest ograniczony
   zasięgiem terenu i wynosi maksymalnie 72 jednostki w trybie wydajności lub 100 w jakości.
 - Na dalekich siatkach gra pomija naturalne kępy trawy, patyki i otoczaki.
   Zmiana dotyczy tylko rysowania, nie dotyczy upraw, drzew ani położonych bloków.
-- W obu profilach teren korzysta z `assets/terrain.wgsl`. Shader liczy rozproszone oświetlenie
+- W obu profilach teren korzysta z `assets/shaders/terrain.wgsl`. Shader liczy rozproszone oświetlenie
   jednego słońca i nieba bez przeglądania list lokalnych świateł. Zachowuje wycięcia
   roślinności, cieniowanie narożników, mgłę i cienie zgodne z ustawieniami.
   Przy ręcznej aktualizacji kopiuj razem program i cały katalog `assets`.
@@ -436,6 +447,15 @@ Zrzut wymusza stały widok i jest zlecany dopiero po pomiarze; test czeka wtedy
 jeszcze 60 aktualizacji na zapis. Dla stałego widoku dodanie `--sun-view`
 ustawia kamerę testową w stronę słońca, a `--grove-view` tworzy testowe drzewo i zbliżenie; zwykła gra nie zmienia swojej kamery.
 
+### Układ zasobów
+
+Zasoby są rozdzielone według przeznaczenia: `audio/music` zawiera muzykę,
+`textures/blocks`, `textures/items`, `textures/characters`,
+`textures/environment` i `textures/effects` przechowują tekstury,
+`ui/menu` i `ui/hud` elementy interfejsu, a `shaders` pliki WGSL.
+Katalogi `data` i `i18n` pozostają osobno. Przy dodawaniu assetu używaj
+tej samej ścieżki w kodzie i w katalogu `assets`.
+
 ## Tekstury i słońce
 
 ### Podmiana grafiki bez kompilacji
@@ -445,13 +465,13 @@ uruchamiać skryptów z `tools` – mogą nadpisać Twoje zmiany.
 
 | Pliki względem `assets` | Co zmieniają |
 | --- | --- |
-| `hud/crosshair.png` | Celownik wyświetlany na środku ekranu w rozmiarze 16 × 16 |
-| `hud/empty.png`, `hud/full.png` | Panel HP, MP i XP. Oba obrazy muszą mieć 860 × 184 px. Edytuj je jako dwie warstwy: ten sam układ, różne wypełnienie. Zachowaj położenie pasków i pierścienia. Napisy i liczby dodaje gra. |
-| `avatar/weave.png` | Faktura postaci (64 × 64). Jasny wzór jest mnożony przez kolory z kreatora. |
-| `menu/dusk.png`, `menu/logo.png`, pozostałe PNG w `menu` | Tło, logo i ikony przycisków |
-| `items/basic0.png`–`basic4.png`, `items/stone0.png`–`stone4.png` | Ikony narzędzi prostych i kamiennych |
-| `items/wear0.png`–`wear11.png` | Ubrania i pancerze w atlasie |
-| `clouds.png`, `crack0.png`–`crack5.png` | Chmury i kolejne etapy pękania bloku |
+| `ui/hud/crosshair.png` | Celownik wyświetlany na środku ekranu w rozmiarze 16 × 16 |
+| `ui/hud/empty.png`, `ui/hud/full.png` | Panel HP, MP i XP. Oba obrazy muszą mieć 860 × 184 px. Edytuj je jako dwie warstwy: ten sam układ, różne wypełnienie. Zachowaj położenie pasków i pierścienia. Napisy i liczby dodaje gra. |
+| `textures/characters/weave.png` | Faktura postaci (64 × 64). Jasny wzór jest mnożony przez kolory z kreatora. |
+| `ui/menu/dusk.png`, `ui/menu/logo.png` i pozostałe PNG w `ui/menu` | Tło, logo i ikony przycisków |
+| `textures/items/basic0.png`–`basic4.png`, `textures/items/stone0.png`–`stone4.png` | Ikony narzędzi prostych i kamiennych |
+| `textures/items/wear0.png`–`wear11.png` | Ubrania i pancerze w atlasie |
+| `textures/environment/clouds.png`, `textures/effects/cracks/crack0.png`–`crack5.png` | Chmury i kolejne etapy pękania bloku |
 
 ### Jak narysować i podmienić teksturę atlasu
 
@@ -463,15 +483,15 @@ uruchamiać skryptów z `tools` – mogą nadpisać Twoje zmiany.
 
 | PNG | Zastosowanie |
 | --- | --- |
-| `stone.png`, `dirt.png`, `planks.png`, `bricks.png` | Pełny kolor na wszystkich ścianach kamienia, ziemi, desek i cegieł |
-| `grass_block_top.png` | Kolorowa góra trawy |
-| `grass_block_side.png` | Kolorowa baza boku; spód bloku korzysta z ziemi |
-| `grass_block_side_overlay.png` | Kolorowe źdźbła na przezroczystym tle |
-| `oak_log.png`, `oak_log_top.png` | Kora oraz przekrój góra/dół |
-| `oak_sprigs.png` | Ażurowe gałązki; nasada na dole tekstury |
-| `oak_leaves.png` | Kolorowe liście, alfa poniżej 128 tworzy otwory |
-| `chest.png`, `rope.png`, `stick.png`, `pebble.png`, `tuft.png` | Skrzynia, lina, patyk, kamyk i kępka trawy |
-| `pick_head.png`, `axe_head.png`, `spade_head.png`, `sword_blade.png`, `knife_blade.png` | Części narzędzi i broni |
+| `textures/blocks/stone.png`, `textures/blocks/dirt.png`, `textures/blocks/planks.png`, `textures/blocks/bricks.png` | Pełny kolor na wszystkich ścianach kamienia, ziemi, desek i cegieł |
+| `textures/blocks/grass_block_top.png` | Kolorowa góra trawy |
+| `textures/blocks/grass_block_side.png` | Kolorowa baza boku; spód bloku korzysta z ziemi |
+| `textures/blocks/grass_block_side_overlay.png` | Kolorowe źdźbła na przezroczystym tle |
+| `textures/blocks/oak_log.png`, `textures/blocks/oak_log_top.png` | Kora oraz przekrój góra/dół |
+| `textures/blocks/oak_sprigs.png` | Ażurowe gałązki; nasada na dole tekstury |
+| `textures/blocks/oak_leaves.png` | Kolorowe liście, alfa poniżej 128 tworzy otwory |
+| `textures/blocks/chest.png`, `textures/items/rope.png`, `textures/blocks/stick.png`, `textures/blocks/pebble.png`, `textures/blocks/tuft.png` | Skrzynia, lina, patyk, kamyk i kępka trawy |
+| `textures/items/pick_head.png`, `textures/items/axe_head.png`, `textures/items/spade_head.png`, `textures/items/sword_blade.png`, `textures/items/knife_blade.png` | Części narzędzi i broni |
 
 4. Uruchom ponownie grę. Nie trzeba kompilować po zmianie PNG. Przy pierwszym
    starcie i po zmianie zawartości gra buduje `.cache/atlas.png` z obramowaniem

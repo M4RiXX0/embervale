@@ -2,6 +2,7 @@
 
 mod avatar;
 mod controls;
+mod data;
 mod game;
 mod graphics;
 mod hand;
@@ -15,6 +16,7 @@ mod lighting;
 mod loot;
 mod magic;
 mod menu;
+mod music;
 mod nameplates;
 mod pack;
 mod paths;
@@ -45,19 +47,30 @@ struct TerrainMaterial(Handle<StandardMaterial>, Handle<ChunkMaterial>);
 
 type ChunkMaterial = bevy::pbr::ExtendedMaterial<StandardMaterial, TerrainLighting>;
 
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum FramePhase {
+    Input,
+    Gameplay,
+    State,
+    Presentation,
+    Diagnostics,
+}
+
 #[derive(Asset, bevy::render::render_resource::AsBindGroup, Reflect, Debug, Clone)]
 struct TerrainLighting {
     #[uniform(100)]
     lantern: f32,
+    #[uniform(101)]
+    visuals: Vec4,
 }
 
 impl bevy::pbr::MaterialExtension for TerrainLighting {
     fn fragment_shader() -> bevy::shader::ShaderRef {
-        "terrain.wgsl".into()
+        "shaders/terrain.wgsl".into()
     }
 
     fn prepass_fragment_shader() -> bevy::shader::ShaderRef {
-        "terrain_depth.wgsl".into()
+        "shaders/terrain_depth.wgsl".into()
     }
 }
 
@@ -149,37 +162,98 @@ fn main() {
                 magic::setup,
             ),
         )
+        .configure_sets(
+            Update,
+            (
+                FramePhase::Input,
+                FramePhase::Gameplay,
+                FramePhase::State,
+                FramePhase::Presentation,
+                FramePhase::Diagnostics,
+            )
+                .chain(),
+        )
+        .add_systems(Update, menu::input.in_set(FramePhase::Input))
+        .add_systems(Update, music::sync.in_set(FramePhase::Presentation))
         .add_systems(
             Update,
             (
-                menu::input,
-                (
-                    player::look,
-                    life::tick,
-                    player::movement,
-                    lighting::update,
-                    interaction::edit_blocks,
-                    loot::simulate,
-                )
-                    .chain()
-                    .run_if(game::playing),
-                game::manage,
-                (loot::display, life::display, magic::display, magic::hud),
+                player::look,
+                life::tick,
+                player::movement,
+                interaction::edit_blocks,
+                loot::simulate,
+            )
+                .chain()
+                .run_if(game::playing)
+                .in_set(FramePhase::Gameplay),
+        )
+        .add_systems(
+            Update,
+            lighting::update
+                .run_if(game::playing)
+                .in_set(FramePhase::Gameplay),
+        )
+        .add_systems(Update, game::manage.in_set(FramePhase::State))
+        .add_systems(
+            Update,
+            (loot::display, life::display, magic::display, magic::hud)
+                .in_set(FramePhase::Presentation),
+        )
+        .add_systems(
+            Update,
+            (
                 graphics::display,
                 graphics::apply,
-                rebuild_chunks,
-                menu::render,
-                menu::drag_icon,
-                menu::progress,
-                menu::hotbar,
-                hand::animate,
-                target::update.after(interaction::edit_blocks),
-                impact::update.after(interaction::edit_blocks),
-                (vitals::update, vitals::stamina),
-                hud::update_hud,
-                smoke::smoke_test.run_if(move || smoke),
+                graphics::update_shader_materials,
             )
-                .chain(),
+                .chain()
+                .in_set(FramePhase::Presentation),
+        )
+        .add_systems(Update, rebuild_chunks.in_set(FramePhase::Presentation))
+        .add_systems(Update, menu::render.in_set(FramePhase::Presentation))
+        .add_systems(
+            Update,
+            menu::drag_icon
+                .after(menu::render)
+                .in_set(FramePhase::Presentation),
+        )
+        .add_systems(
+            Update,
+            menu::progress
+                .after(menu::render)
+                .after(rebuild_chunks)
+                .in_set(FramePhase::Presentation),
+        )
+        .add_systems(Update, menu::hotbar.in_set(FramePhase::Presentation))
+        .add_systems(Update, hand::animate.in_set(FramePhase::Presentation))
+        .add_systems(
+            Update,
+            target::update
+                .after(interaction::edit_blocks)
+                .in_set(FramePhase::Presentation),
+        )
+        .add_systems(
+            Update,
+            impact::update
+                .after(interaction::edit_blocks)
+                .in_set(FramePhase::Presentation),
+        )
+        .add_systems(
+            Update,
+            (vitals::update, vitals::stamina).in_set(FramePhase::Presentation),
+        )
+        .add_systems(
+            Update,
+            hud::update_hud
+                .after(rebuild_chunks)
+                .in_set(FramePhase::Presentation),
+        )
+        .add_systems(
+            Update,
+            smoke::smoke_test
+                .run_if(move || smoke)
+                .in_set(FramePhase::Diagnostics),
         )
         .run();
 }
@@ -191,10 +265,10 @@ fn setup(
         ResMut<Assets<StandardMaterial>>,
         ResMut<Assets<ChunkMaterial>>,
     ),
-    mut images: ResMut<Assets<Image>>,
+    (mut images, mut meshes): (ResMut<Assets<Image>>, ResMut<Assets<Mesh>>),
     world: Res<World>,
     mut session: ResMut<game::Session>,
-    mut meshes: ResMut<Assets<Mesh>>,
+    graphics: Res<graphics::Graphics>,
 ) {
     if session.slot == 0 {
         session.stats.migrate();
@@ -207,12 +281,12 @@ fn setup(
     commands.insert_resource(menu::Icons(
         Block::ALL.map(|b| {
             if let Some(i) = b.tool_index() {
-                assets.load(format!("items/stone{i}.png"))
+                assets.load(format!("textures/items/stone{i}.png"))
             } else {
                 images.add(textures::icon(&atlas, b))
             }
         }),
-        std::array::from_fn(|i| assets.load(format!("items/basic{i}.png"))),
+        std::array::from_fn(|i| assets.load(format!("textures/items/basic{i}.png"))),
     ));
     let base = StandardMaterial {
         base_color: Color::WHITE,
@@ -226,7 +300,10 @@ fn setup(
         materials.add(base.clone()),
         terrain.add(ChunkMaterial {
             base,
-            extension: TerrainLighting { lantern: 0. },
+            extension: TerrainLighting {
+                lantern: 0.,
+                visuals: graphics.shader_style.terrain_params(),
+            },
         }),
     ));
     if session.menu {

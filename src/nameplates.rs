@@ -96,7 +96,7 @@ pub fn update(
                         Label,
                         caption(),
                         TextFont {
-                            font: assets.load("menu/Lato-Bold.ttf"),
+                            font: assets.load("ui/menu/Lato-Bold.ttf"),
                             font_size: 14.,
                             ..default()
                         },

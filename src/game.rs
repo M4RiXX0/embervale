@@ -80,18 +80,68 @@ impl Default for Gaps {
         Self([7, 8])
     }
 }
-pub const TOOLS: [(&str, Block); 5] = [
-    ("tool.pickaxe", Block::PickHead),
-    ("tool.axe", Block::AxeHead),
-    ("tool.shovel", Block::SpadeHead),
-    ("tool.sword", Block::SwordBlade),
-    ("tool.dagger", Block::KnifeBlade),
-];
-pub const DURABILITY: u8 = 96;
+#[derive(Deserialize)]
+pub struct ToolDefinition {
+    pub item: Block,
+    pub key: String,
+    pub head: Block,
+}
+
+#[derive(Deserialize)]
+struct ToolCatalog {
+    basic_durability: u8,
+    durability: u8,
+    tools: Vec<ToolDefinition>,
+}
+
+fn tool_catalog() -> &'static ToolCatalog {
+    use std::sync::OnceLock;
+    static CATALOG: OnceLock<ToolCatalog> = OnceLock::new();
+    CATALOG.get_or_init(|| {
+        let catalog: ToolCatalog = crate::data::load_ron("tools.ron")
+            .unwrap_or_else(|error| panic!("Nie można wczytać definicji narzędzi: {error}"));
+        assert!(
+            catalog.tools.len() == Block::EQUIPMENT_COUNT
+                && catalog.basic_durability > 0
+                && catalog.durability >= catalog.basic_durability
+                && catalog
+                    .tools
+                    .iter()
+                    .all(|tool| !tool.key.is_empty() && tool.head.stackable())
+                && catalog.tools.iter().enumerate().all(|(index, tool)| {
+                    tool.item.tool_index() == Some(index)
+                        && catalog.tools[..index]
+                            .iter()
+                            .all(|previous| previous.head != tool.head)
+                }),
+            "Nieprawidłowy katalog narzędzi"
+        );
+        catalog
+    })
+}
+
+pub fn tools() -> &'static [ToolDefinition] {
+    &tool_catalog().tools
+}
+
+pub fn tool(index: usize) -> &'static ToolDefinition {
+    tools().get(index).expect("Nieprawidłowy indeks narzędzia")
+}
+
+pub fn tool_count() -> usize {
+    tools().len()
+}
+
+pub fn max_tool_durability(basic: bool) -> u8 {
+    if basic {
+        tool_catalog().basic_durability
+    } else {
+        tool_catalog().durability
+    }
+}
 fn empty_armor(v: &[bool; 4]) -> bool {
     !v.contains(&true)
 }
-pub const BASIC: u8 = 12;
 fn legacy_mana() -> Mana {
     Mana(100.)
 }
@@ -122,7 +172,7 @@ impl Stats {
     // Older saves stored up to five global charges. Keep overflow in those
     // fields only until there is room; it never grants an equipped bonus.
     fn refill_tools(&mut self) {
-        for i in 0..TOOLS.len() {
+        for i in 0..tool_count() {
             let n = self.legacy_uses(i);
             if n > 0 && self.pack.store_item(Stack::tool(i, self.crude[i], n)) == 0 {
                 self.set_uses(i, 0);
@@ -154,6 +204,9 @@ impl Stats {
     }
     /// Preview and commit use the same material checks without cloning drops or crops.
     pub fn forge_pack(&self, i: usize, basic: bool) -> Result<Pack, &'static str> {
+        let Some(definition) = tools().get(i) else {
+            return Err("error.head");
+        };
         let mut next = self.pack;
         if !next.consume(Block::Stick, 1) || !next.consume(Block::Rope, 1) {
             return Err("error.stick_rope");
@@ -162,15 +215,10 @@ impl Stats {
             if !next.consume(Block::Pebble, 2) {
                 return Err("error.pebbles");
             }
-        } else if !next.consume(TOOLS[i].1, 1) {
+        } else if !next.consume(definition.head, 1) {
             return Err("error.head");
         }
-        if next.store_item(Stack::tool(
-            i,
-            basic,
-            if basic { BASIC } else { DURABILITY },
-        )) != 0
-        {
+        if next.store_item(Stack::tool(i, basic, max_tool_durability(basic))) != 0 {
             return Err("error.result_space");
         }
         Ok(next)

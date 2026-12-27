@@ -1,0 +1,6 @@
+[
+    (spell: Spark, key: "magic.spark", cost: 3, level: 1, color: (255, 157, 83)),
+    (spell: Lantern, key: "magic.lantern", cost: 2, level: 1, color: (255, 225, 129)),
+    (spell: Ward, key: "magic.ward", cost: 4, level: 2, color: (126, 207, 255)),
+    (spell: Heal, key: "magic.heal", cost: 5, level: 3, color: (119, 240, 179)),
+]

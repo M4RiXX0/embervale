@@ -14,39 +14,39 @@ const STRIDE: usize = SIZE * REPEAT + 2 * PAD;
 const MIPS: u32 = 5;
 const COUNT: usize = Tile::Sprigs as usize + 1;
 const FILES: [&str; COUNT + 1] = [
-    "dirt",
-    "grass_block_top",
-    "grass_block_side",
-    "stone",
-    "oak_log",
-    "oak_log_top",
-    "oak_leaves",
-    "planks",
-    "bricks",
-    "chest",
-    "stick",
-    "pebble",
-    "tuft",
-    "rope",
-    "pick_head",
-    "axe_head",
-    "spade_head",
-    "sword_blade",
-    "knife_blade",
-    "items/wear0",
-    "items/wear1",
-    "items/wear2",
-    "items/wear3",
-    "items/wear4",
-    "items/wear5",
-    "items/wear6",
-    "items/wear7",
-    "items/wear8",
-    "items/wear9",
-    "items/wear10",
-    "items/wear11",
-    "oak_sprigs",
-    "grass_block_side_overlay",
+    "textures/blocks/dirt",
+    "textures/blocks/grass_block_top",
+    "textures/blocks/grass_block_side",
+    "textures/blocks/stone",
+    "textures/blocks/oak_log",
+    "textures/blocks/oak_log_top",
+    "textures/blocks/oak_leaves",
+    "textures/blocks/planks",
+    "textures/blocks/bricks",
+    "textures/blocks/chest",
+    "textures/blocks/stick",
+    "textures/blocks/pebble",
+    "textures/blocks/tuft",
+    "textures/items/rope",
+    "textures/items/pick_head",
+    "textures/items/axe_head",
+    "textures/items/spade_head",
+    "textures/items/sword_blade",
+    "textures/items/knife_blade",
+    "textures/items/wear0",
+    "textures/items/wear1",
+    "textures/items/wear2",
+    "textures/items/wear3",
+    "textures/items/wear4",
+    "textures/items/wear5",
+    "textures/items/wear6",
+    "textures/items/wear7",
+    "textures/items/wear8",
+    "textures/items/wear9",
+    "textures/items/wear10",
+    "textures/items/wear11",
+    "textures/blocks/oak_sprigs",
+    "textures/blocks/grass_block_side_overlay",
 ];
 const GRASS: [u8; 3] = [244, 237, 248];
 const FOLIAGE: [u8; 3] = [255, 249, 242];
@@ -504,7 +504,7 @@ mod tests {
 
 #[test]
 fn png_dimensions_are_bounded() {
-    let bytes = include_bytes!("../assets/stone.png");
+    let bytes = include_bytes!("../assets/textures/blocks/stone.png");
     assert!(png(bytes, 32, 32).is_ok());
     assert!(png(bytes, 31, 32).is_err());
     assert!(png(bytes, 32, 31).is_err());

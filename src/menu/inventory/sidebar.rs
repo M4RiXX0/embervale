@@ -1,6 +1,6 @@
 //! The backpack and hotbar stay put when the left pane changes.
 use super::*;
-use crate::game::{Layer, TOOLS};
+use crate::game::{Layer, tool, tool_count};
 
 const PAGES: [std::ops::Range<usize>; 7] = [0..4, 4..9, 9..14, 14..19, 0..4, 0..4, 0..4];
 impl Style<'_> {
@@ -288,7 +288,7 @@ impl Style<'_> {
                             }
                         },
                     );
-                } else if let Some(&(input, n, out, qty)) = RECIPES.get(id) {
+                } else if let Some(&(input, n, out, qty)) = recipes().get(id) {
                     let mut trial = s.pack;
                     self.list_entry(list, Action::Craft(id), trial.craft(id).is_ok(), |q| {
                         q.spawn(row()).with_children(|t| {
@@ -312,18 +312,22 @@ impl Style<'_> {
                         );
                     });
                 } else {
-                    let i = (id - RECIPES.len()) % TOOLS.len();
+                    let i = (id - recipes().len()) % tool_count();
                     let basic = page == 2;
-                    let (key, head) = TOOLS[i];
-                    let (part, n) = if basic { (Block::Pebble, 2) } else { (head, 1) };
+                    let definition = tool(i);
+                    let (part, n) = if basic {
+                        (Block::Pebble, 2)
+                    } else {
+                        (definition.head, 1)
+                    };
                     self.list_entry(
                         list,
                         Action::Forge(i, basic),
                         s.forge_pack(i, basic).is_ok(),
                         |q| {
                             q.spawn(row()).with_children(|t| {
-                                self.item_sprite(t, icons, Block::EQUIPMENT[i], basic, 38.);
-                                self.text(t, self.locale.text(key), 17., CREAM);
+                                self.item_sprite(t, icons, definition.item, basic, 38.);
+                                self.text(t, self.locale.text(&definition.key), 17., CREAM);
                             });
                             q.spawn(row()).with_children(|t| {
                                 for (b, need) in [(Block::Stick, 1), (Block::Rope, 1), (part, n)] {

@@ -1,0 +1,11 @@
+[
+    (Wood, 1, Planks, 4),
+    (Stone, 4, Bricks, 4),
+    (Planks, 8, Chest, 1),
+    (Tuft, 3, Rope, 1),
+    (Stone, 1, PickHead, 1),
+    (Stone, 1, AxeHead, 1),
+    (Stone, 1, SpadeHead, 1),
+    (Stone, 1, SwordBlade, 1),
+    (Stone, 1, KnifeBlade, 1),
+]

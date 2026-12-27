@@ -138,6 +138,25 @@ impl Style<'_> {
                 });
             });
         }
+        self.text(p, self.locale.text("graphics.style"), 18., GOLD);
+        p.spawn(row()).with_children(|q| {
+            for (label, style) in [
+                ("graphics.natural", crate::graphics::ShaderStyle::Natural),
+                ("graphics.vibrant", crate::graphics::ShaderStyle::Vibrant),
+                (
+                    "graphics.cinematic",
+                    crate::graphics::ShaderStyle::Cinematic,
+                ),
+            ] {
+                self.button(
+                    q,
+                    self.locale.text(label),
+                    ShaderStyle(style),
+                    g.shader_style == style,
+                    185.,
+                );
+            }
+        });
         for (title, on, action, off_label, on_label) in [
             (
                 self.locale.text("graphics.shadows"),
@@ -157,8 +176,8 @@ impl Style<'_> {
                 self.locale.text("graphics.light_fx"),
                 g.light_fx,
                 LightFx,
-                self.locale.text("graphics.off"),
-                self.locale.text("graphics.on"),
+                self.locale.text("graphics.gaussian"),
+                self.locale.text("graphics.hardware"),
             ),
             (
                 self.locale.text("graphics.image"),
@@ -166,6 +185,27 @@ impl Style<'_> {
                 Quality,
                 self.locale.text("graphics.performance"),
                 self.locale.text("graphics.quality"),
+            ),
+            (
+                self.locale.text("graphics.clouds"),
+                g.clouds,
+                Clouds,
+                self.locale.text("graphics.off"),
+                self.locale.text("graphics.on"),
+            ),
+            (
+                self.locale.text("graphics.bloom"),
+                g.bloom,
+                Bloom,
+                self.locale.text("graphics.off"),
+                self.locale.text("graphics.on"),
+            ),
+            (
+                self.locale.text("graphics.fog"),
+                g.fog,
+                Fog,
+                self.locale.text("graphics.off"),
+                self.locale.text("graphics.on"),
             ),
         ] {
             p.spawn(Node {
@@ -181,6 +221,19 @@ impl Style<'_> {
                 });
             });
         }
+        p.spawn(Node {
+            width: px(605),
+            justify_content: JustifyContent::SpaceBetween,
+            ..row()
+        })
+        .with_children(|q| {
+            self.text(q, self.locale.text("graphics.cloud_coverage"), 19., CREAM);
+            q.spawn(row()).with_children(|r| {
+                self.button(r, "−", CloudCoverage(-10), false, 64.);
+                self.text(r, format!("{}%", g.cloud_coverage), 19., GOLD);
+                self.button(r, "+", CloudCoverage(10), false, 64.);
+            });
+        });
         p.spawn(row()).with_children(|q| {
             self.button(q, self.locale.text("graphics.defaults"), Reset, false, 170.);
             self.button(

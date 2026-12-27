@@ -4,17 +4,25 @@ use serde::{Deserialize, Serialize};
 pub const LIMIT: u8 = 64;
 pub const WIDTH: usize = 9;
 pub const SLOTS: usize = WIDTH * 4;
-pub const RECIPES: [(Block, u8, Block, u8); 9] = [
-    (Block::Wood, 1, Block::Planks, 4),
-    (Block::Stone, 4, Block::Bricks, 4),
-    (Block::Planks, 8, Block::Chest, 1),
-    (Block::Tuft, 3, Block::Rope, 1),
-    (Block::Stone, 1, Block::PickHead, 1),
-    (Block::Stone, 1, Block::AxeHead, 1),
-    (Block::Stone, 1, Block::SpadeHead, 1),
-    (Block::Stone, 1, Block::SwordBlade, 1),
-    (Block::Stone, 1, Block::KnifeBlade, 1),
-];
+pub type Recipe = (Block, u8, Block, u8);
+
+/// Recipes are loaded once from the shared RON data directory.
+pub fn recipes() -> &'static [Recipe] {
+    use std::sync::OnceLock;
+    static RECIPES: OnceLock<Vec<Recipe>> = OnceLock::new();
+    RECIPES.get_or_init(|| {
+        let recipes: Vec<Recipe> = crate::data::load_ron("recipes.ron")
+            .unwrap_or_else(|error| panic!("Nie można wczytać receptur: {error}"));
+        assert!(
+            !recipes.is_empty()
+                && recipes.iter().all(|(input, count, output, quantity)| {
+                    *count > 0 && *quantity > 0 && input.stackable() && output.stackable()
+                }),
+            "Nieprawidłowe dane receptur"
+        );
+        recipes
+    })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stack {
@@ -30,17 +38,13 @@ pub struct Condition {
 }
 impl Condition {
     pub fn max(self) -> u8 {
-        if self.basic {
-            crate::game::BASIC
-        } else {
-            crate::game::DURABILITY
-        }
+        crate::game::max_tool_durability(self.basic)
     }
 }
 impl Stack {
     pub fn tool(i: usize, basic: bool, left: u8) -> Self {
         Self {
-            block: Block::EQUIPMENT[i],
+            block: crate::game::tool(i).item,
             count: 1,
             condition: Some(Condition { basic, left }),
         }
@@ -263,7 +267,7 @@ impl Pack {
         true
     }
     pub fn craft(&mut self, recipe: usize) -> Result<Block, &'static str> {
-        let (input, n, output, qty) = RECIPES[recipe];
+        let (input, n, output, qty) = *recipes().get(recipe).ok_or("error.recipe")?;
         let mut next = *self;
         if !next.consume(input, n) {
             return Err("error.materials");
@@ -296,6 +300,20 @@ impl Pack {
 mod tests {
     use super::*;
     use Block::*;
+    #[test]
+    fn recipes_load_from_ron_and_invalid_indices_are_safe() {
+        let loaded = recipes();
+        assert_eq!(loaded.len(), 9);
+        assert!(loaded.iter().all(|(input, count, output, quantity)| {
+            *count > 0 && *quantity > 0 && input.stackable() && output.stackable()
+        }));
+
+        let mut pack = Pack::default();
+        let before = pack;
+        assert_eq!(pack.craft(usize::MAX), Err("error.recipe"));
+        assert_eq!(pack, before);
+    }
+
     #[test]
     fn chest_recipe_and_bulk_transfer() {
         let mut p = Pack::default();

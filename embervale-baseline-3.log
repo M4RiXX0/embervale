@@ -1,0 +1,66 @@
+    Finished `release` profile [optimized] target(s) in 0.12s
+     Running `target/release/embervale --smoke-test --fixed-view --profile-render`
+[2m2026-12-26T03:04:11.850777Z[0m [32m INFO[0m [2mbevy_render::renderer[0m[2m:[0m AdapterInfo { name: "Intel(R) Graphics (RPL-S)", vendor: 32902, device: 42882, device_type: IntegratedGpu, driver: "Intel open-source Mesa driver", driver_info: "Mesa 26.2.4-1ubuntu1~26.04.1", backend: Vulkan }
+[2m2026-12-26T03:04:11.907718Z[0m [32m INFO[0m [2mbevy_render::batching::gpu_preprocessing[0m[2m:[0m GPU preprocessing is fully supported on this device.
+[2m2026-12-26T03:04:11.909979Z[0m [32m INFO[0m [2mbevy_winit::system[0m[2m:[0m Creating new window Embervale (0v0)
+[2m2026-12-26T03:04:12.749474Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m meshes (257, 257), extra warmup 5
+[2m2026-12-26T03:04:12.749491Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m Mesh buffers: 22.59 MiB
+[2m2026-12-26T03:04:14.092424Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m camera chunks (110, 257)
+[2m2026-12-26T03:04:14.092445Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/upscaling/clipper_invocations 1.000
+[2m2026-12-26T03:04:14.092453Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/early_prepass_indirect_parameters_building/elapsed_cpu 0.003
+[2m2026-12-26T03:04:14.092456Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/ui/vertex_shader_invocations 204.000
+[2m2026-12-26T03:04:14.092458Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/tonemapping/elapsed_cpu 0.002
+[2m2026-12-26T03:04:14.092460Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/tonemapping/clipper_primitives_out 1.000
+[2m2026-12-26T03:04:14.092462Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/shadow_directional_light_0_cascade_1/fragment_shader_invocations 2009215.233
+[2m2026-12-26T03:04:14.092464Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/shadow_directional_light_0_cascade_0/elapsed_gpu 0.182
+[2m2026-12-26T03:04:14.092466Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/ui/clipper_primitives_out 102.000
+[2m2026-12-26T03:04:14.092468Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/shadow_directional_light_0_cascade_2/elapsed_cpu 0.021
+[2m2026-12-26T03:04:14.092470Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/shadow_directional_light_0_cascade_0/vertex_shader_invocations 35705.733
+[2m2026-12-26T03:04:14.092471Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/early_prepass_indirect_parameters_building/elapsed_gpu 0.016
+[2m2026-12-26T03:04:14.092473Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/ui/elapsed_cpu 0.013
+[2m2026-12-26T03:04:14.092475Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/shadow_directional_light_0_cascade_1/clipper_invocations 132266.967
+[2m2026-12-26T03:04:14.092477Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/early_mesh_preprocessing/compute_shader_invocations 352.000
+[2m2026-12-26T03:04:14.092480Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/shadow_directional_light_0_cascade_1/vertex_shader_invocations 201200.900
+[2m2026-12-26T03:04:14.092482Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/main_opaque_pass_3d/elapsed_gpu 2.115
+[2m2026-12-26T03:04:14.092483Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/shadow_directional_light_0_cascade_2/clipper_invocations 272309.917
+[2m2026-12-26T03:04:14.092485Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/shadow_directional_light_0_cascade_0/fragment_shader_invocations 1050952.367
+[2m2026-12-26T03:04:14.092487Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/shadow_directional_light_0_cascade_0/elapsed_cpu 0.023
+[2m2026-12-26T03:04:14.092488Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/main_opaque_pass_3d/fragment_shader_invocations 2334850.200
+[2m2026-12-26T03:04:14.092490Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/shadow_directional_light_0_cascade_2/elapsed_gpu 0.796
+[2m2026-12-26T03:04:14.092492Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/upscaling/elapsed_gpu 0.327
+[2m2026-12-26T03:04:14.092494Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/late_mesh_preprocessing/elapsed_gpu 0.002
+[2m2026-12-26T03:04:14.092495Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/ui/elapsed_gpu 0.250
+[2m2026-12-26T03:04:14.092497Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/shadow_directional_light_0_cascade_1/clipper_primitives_out 113017.533
+[2m2026-12-26T03:04:14.092499Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/upscaling/elapsed_cpu 0.002
+[2m2026-12-26T03:04:14.092504Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/upscaling/vertex_shader_invocations 3.000
+[2m2026-12-26T03:04:14.092506Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/shadow_directional_light_0_cascade_1/elapsed_cpu 0.020
+[2m2026-12-26T03:04:14.092507Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/tonemapping/elapsed_gpu 1.187
+[2m2026-12-26T03:04:14.092509Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/main_opaque_pass_3d/vertex_shader_invocations 117998.000
+[2m2026-12-26T03:04:14.092511Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/main_opaque_pass_3d/elapsed_cpu 0.027
+[2m2026-12-26T03:04:14.092513Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/late_mesh_preprocessing/elapsed_cpu 0.000
+[2m2026-12-26T03:04:14.092515Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/upscaling/clipper_primitives_out 1.000
+[2m2026-12-26T03:04:14.092516Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/tonemapping/fragment_shader_invocations 2073600.000
+[2m2026-12-26T03:04:14.092518Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/shadow_directional_light_0_cascade_2/vertex_shader_invocations 404343.333
+[2m2026-12-26T03:04:14.092520Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/shadow_directional_light_0_cascade_2/fragment_shader_invocations 1101745.467
+[2m2026-12-26T03:04:14.092522Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/shadow_directional_light_0_cascade_1/elapsed_gpu 0.590
+[2m2026-12-26T03:04:14.092524Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/tonemapping/clipper_invocations 1.000
+[2m2026-12-26T03:04:14.092525Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/main_indirect_parameters_building/elapsed_gpu 0.969
+[2m2026-12-26T03:04:14.092527Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/early_mesh_preprocessing/elapsed_cpu 0.005
+[2m2026-12-26T03:04:14.092529Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/shadow_directional_light_0_cascade_0/clipper_invocations 21957.500
+[2m2026-12-26T03:04:14.092531Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/main_opaque_pass_3d/clipper_primitives_out 64507.500
+[2m2026-12-26T03:04:14.092533Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/shadow_directional_light_0_cascade_0/clipper_primitives_out 11852.508
+[2m2026-12-26T03:04:14.092535Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/upscaling/fragment_shader_invocations 1147392.000
+[2m2026-12-26T03:04:14.092537Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/tonemapping/vertex_shader_invocations 3.000
+[2m2026-12-26T03:04:14.092539Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/main_indirect_parameters_building/compute_shader_invocations 704.000
+[2m2026-12-26T03:04:14.092541Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/ui/fragment_shader_invocations 774224.000
+[2m2026-12-26T03:04:14.092542Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/shadow_directional_light_0_cascade_2/clipper_primitives_out 272309.917
+[2m2026-12-26T03:04:14.092544Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/main_indirect_parameters_building/elapsed_cpu 0.002
+[2m2026-12-26T03:04:14.092546Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/early_prepass_indirect_parameters_building/compute_shader_invocations 704.000
+[2m2026-12-26T03:04:14.092548Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/early_mesh_preprocessing/elapsed_gpu 0.020
+[2m2026-12-26T03:04:14.092550Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/ui/clipper_invocations 102.000
+[2m2026-12-26T03:04:14.092551Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/main_opaque_pass_3d/clipper_invocations 77758.000
+[2m2026-12-26T03:04:14.092553Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m render/late_mesh_preprocessing/compute_shader_invocations 0.000
+[2m2026-12-26T03:04:14.092563Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m Frame ms: median 10.76, p95 14.17, max 18.03
+[2m2026-12-26T03:04:14.092566Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m 120 frames: 89.36 FPS, 11.19 ms/frame
+[2m2026-12-26T03:04:14.092569Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m Over 60 FPS budget: 4/120
+[2m2026-12-26T03:04:14.092571Z[0m [32m INFO[0m [2membervale::smoke[0m[2m:[0m Smoke test: zakonczono 185 aktualizacji aplikacji.

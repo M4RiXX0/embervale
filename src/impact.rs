@@ -20,7 +20,7 @@ pub fn setup(
 ) {
     let cracks = Cracks(std::array::from_fn(|i| {
         mats.add(StandardMaterial {
-            base_color_texture: Some(assets.load(format!("crack{i}.png"))),
+            base_color_texture: Some(assets.load(format!("textures/effects/cracks/crack{i}.png"))),
             alpha_mode: AlphaMode::Mask(0.5),
             unlit: true,
             ..default()
