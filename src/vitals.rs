@@ -115,6 +115,7 @@ pub fn update(
     mut commands: Commands,
     session: Res<Session>,
     cursor: Single<&CursorOptions>,
+    stage: Res<crate::hand::Stage>,
     mut images: ResMut<Assets<Image>>,
     roots: Query<Entity, With<Panel>>,
     mut cache: Local<DisplayCache>,
@@ -170,7 +171,7 @@ pub fn update(
             ImageNode::new(handle.clone()),
             Node {
                 position_type: PositionType::Absolute,
-                left: px(14),
+                left: px(88),
                 top: px(12),
                 width: px(WIDTH as f32),
                 height: px(HEIGHT as f32),
@@ -178,6 +179,22 @@ pub fn update(
             },
         ))
         .with_children(|p| {
+            // Live character portrait, rendered by the existing lightweight portrait camera.
+            p.spawn((
+                ImageNode::new(stage.image.clone()),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(-76),
+                    top: px(5),
+                    width: px(64),
+                    height: px(80),
+                    border: UiRect::all(px(2)),
+                    ..default()
+                },
+                BorderRadius::all(px(32)),
+                BorderColor::all(Color::srgba(0.55, 0.72, 0.91, 0.95)),
+                BackgroundColor(Color::srgba(0.02, 0.04, 0.08, 0.9)),
+            ));
             let silver = Color::srgb_u8(201, 218, 237);
             let mut label = |x: f32, y: f32, w: f32, size: f32, color: Color, value: String| {
                 p.spawn(Node {
@@ -363,8 +380,8 @@ pub fn stamina(
             ImageNode::new(assets.load("ui/hud/reserve.png")),
             Node {
                 position_type: PositionType::Absolute,
-                left: px(84),
-                top: px(76),
+                left: px(88),
+                top: px(104),
                 width: px(246),
                 height: px(26),
                 ..default()
