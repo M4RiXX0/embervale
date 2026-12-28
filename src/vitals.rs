@@ -125,6 +125,7 @@ fn head_image(look: Look) -> Image {
         RenderAssetUsages::default(),
     );
     image.data = Some(data);
+    image.sampler = bevy::image::ImageSampler::nearest();
     image
 }
 
