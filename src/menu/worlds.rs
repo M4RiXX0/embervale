@@ -194,7 +194,7 @@ impl Style<'_> {
                     self.button(
                         r,
                         self.locale.text("home.graphics"),
-                        Open(Page::Graphics),
+                        Open(Page::Settings),
                         false,
                         209.,
                     );
