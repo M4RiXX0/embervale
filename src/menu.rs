@@ -375,7 +375,7 @@ impl Style<'_> {
                 self.button(p, self.locale.text("pause.leave"), Leave, false, 340.);
             }
             Page::Settings => self.settings(p, if s.menu { Page::Home } else { Page::Pause }),
-            Page::Graphics => self.graphics(p, m, back),
+            Page::Graphics => self.graphics(p, m, Page::Settings),
             Page::Editor => self.editor(p, m),
             Page::Home => self.home(p, m),
             Page::Help => self.bindings(p, m, back),
