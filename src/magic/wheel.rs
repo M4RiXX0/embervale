@@ -7,6 +7,7 @@ pub struct Wheel {
     open: bool,
     released: bool,
     offset: Vec2,
+    selection: Option<Spell>,
 }
 impl Wheel {
     pub fn new(preview: bool) -> Self {
@@ -16,32 +17,55 @@ impl Wheel {
         }
     }
     fn hovered(&self) -> Option<Spell> {
+        self.selection
+    }
+
+    fn update_selection(&mut self) {
         let p = self.offset;
         if p.length_squared() < 72. * 72. {
-            return None;
+            self.selection = None;
+            return;
         }
-        Some(if p.x.abs() > p.y.abs() {
-            if p.x > 0. {
-                Spell::Lantern
+        let horizontal = p.x.abs() > p.y.abs();
+        let current_horizontal = self.selection.is_some_and(|spell| {
+            matches!(spell, Spell::Lantern | Spell::Heal)
+        });
+        let switch_axis = self.selection.is_some()
+            && horizontal != current_horizontal
+            && if horizontal {
+                p.x.abs() > p.y.abs() * 1.12
             } else {
-                Spell::Heal
-            }
+                p.y.abs() > p.x.abs() * 1.12
+            };
+        if self.selection.is_none() || switch_axis {
+            self.selection = Some(if horizontal {
+                if p.x > 0. { Spell::Lantern } else { Spell::Heal }
+            } else if p.y > 0. {
+                Spell::Ward
+            } else {
+                Spell::Spark
+            });
+        } else if current_horizontal {
+            if p.x > 0. { self.selection = Some(Spell::Lantern); }
+            else if p.x < 0. { self.selection = Some(Spell::Heal); }
         } else if p.y > 0. {
-            Spell::Ward
-        } else {
-            Spell::Spark
-        })
+            self.selection = Some(Spell::Ward);
+        } else if p.y < 0. {
+            self.selection = Some(Spell::Spark);
+        }
     }
     fn update(&mut self, pressed: bool, held: bool, delta: Vec2, level: u32) -> Option<Spell> {
         self.released = false;
         if pressed {
             self.open = true;
             self.offset = Vec2::ZERO;
+            self.selection = None;
         }
         if !self.open {
             return None;
         }
         self.offset = (self.offset + delta).clamp_length_max(169.);
+        self.update_selection();
         if held {
             return None;
         }
@@ -70,10 +94,12 @@ pub fn select(
                 Vec2::new(115., -34.)
             };
             w.open = true;
+            w.update_selection();
             return;
         }
         w.open = true;
         w.offset = Vec2::new(115., -34.);
+        w.update_selection();
         return;
     }
     if session.menu || session.stats.creative || cursor.visible || !window.focused {
