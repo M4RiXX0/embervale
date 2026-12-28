@@ -5,8 +5,20 @@ impl Style<'_> {
         self.text(p, self.locale.text("settings.title"), 30., GOLD);
         self.language(p);
         p.spawn(row()).with_children(|q| {
-            self.button(q, self.locale.text("home.graphics"), Open(Page::Graphics), false, 220.);
-            self.button(q, self.locale.text("home.controls"), Open(Page::Help), false, 220.);
+            self.button(
+                q,
+                self.locale.text("home.graphics"),
+                Open(Page::Graphics),
+                false,
+                220.,
+            );
+            self.button(
+                q,
+                self.locale.text("home.controls"),
+                Open(Page::Help),
+                false,
+                220.,
+            );
         });
         self.button(p, self.locale.text("common.cancel"), Open(back), true, 220.);
     }
