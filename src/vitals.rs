@@ -165,12 +165,12 @@ fn bar(
                 flex_grow: 1.,
                 height: px(22),
                 border: UiRect::all(px(1)),
+                overflow: Overflow::clip(),
                 ..default()
             },
             BackgroundColor(Color::srgba(0.025, 0.045, 0.075, 0.94)),
             BorderColor::all(Color::srgba(0.16, 0.23, 0.34, 0.95)),
             BorderRadius::all(px(11)),
-            Overflow::clip(),
         ))
         .with_children(|track| {
             track.spawn((
@@ -272,12 +272,12 @@ pub fn update(
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
                 border: UiRect::all(px(3)),
+                overflow: Overflow::clip(),
                 ..default()
             },
             BackgroundColor(Color::srgba(0.025, 0.045, 0.075, 0.98)),
             BorderColor::all(Color::srgba(0.40, 0.58, 0.76, 0.98)),
             BorderRadius::all(percent(50)),
-            Overflow::clip(),
         ))
         .with_children(|frame| {
             frame.spawn((
