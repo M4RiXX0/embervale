@@ -9,13 +9,13 @@ use bevy::{
 
 const SIZE: usize = 64;
 #[derive(Resource)]
-struct MapTexture(Handle<Image>);
+pub(super) struct MapTexture(Handle<Image>);
 
 #[derive(Component)]
-struct Minimap;
+pub(super) struct Minimap;
 
 #[derive(Default)]
-struct LastMap {
+pub(super) struct LastMap {
     center: Option<IVec2>,
     yaw: f32,
 }
