@@ -8,8 +8,6 @@ use bevy::{
 };
 
 const SIZE: usize = 64;
-const RANGE: i32 = 32;
-
 #[derive(Resource)]
 struct MapTexture(Handle<Image>);
 
