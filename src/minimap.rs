@@ -1,5 +1,5 @@
 //! Lightweight, north-up terrain minimap. The map is refreshed only after meaningful movement or rotation.
-use crate::{game::Session, player::{Player, self}, world::{Block, World}};
+use crate::{game::Session, player::Player, world::{Block, World}};
 use bevy::{
     asset::RenderAssetUsages,
     prelude::*,
@@ -53,7 +53,7 @@ fn tint(block: Option<Block>) -> [u8; 4] {
     let rgb = match block {
         Some(Block::Grass | Block::Tuft | Block::OakSapling | Block::BirchSapling | Block::SpruceSapling) => [78, 126, 75],
         Some(Block::Dirt) => [126, 91, 62],
-        Some(Block::Stone | Block::Pebble | Block::IronHelm) => [112, 119, 128],
+        Some(Block::Stone | Block::Pebble) => [112, 119, 128],
         Some(Block::Wood | Block::Birch | Block::Spruce | Block::FallenX | Block::FallenZ) => [105, 78, 54],
         Some(Block::Leaves | Block::BirchLeaves | Block::SpruceLeaves) => [48, 101, 63],
         Some(Block::Planks | Block::Bricks | Block::Chest) => [151, 111, 73],
