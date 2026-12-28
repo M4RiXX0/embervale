@@ -16,6 +16,7 @@ mod lighting;
 mod loot;
 mod magic;
 mod menu;
+mod minimap;
 mod music;
 mod nameplates;
 mod pack;
@@ -161,6 +162,7 @@ fn main() {
                 hand::setup.after(setup),
                 target::setup,
                 hud::setup,
+                minimap::setup,
                 impact::setup,
                 life::setup,
                 magic::setup,
@@ -213,6 +215,7 @@ fn main() {
                 life::display,
                 magic::display,
                 magic::hud,
+                minimap::update,
                 magic::move_pointer,
             )
                 .in_set(FramePhase::Presentation),
