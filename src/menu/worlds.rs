@@ -194,19 +194,18 @@ impl Style<'_> {
                     self.button(
                         r,
                         self.locale.text("home.graphics"),
-                        Open(Page::Settings),
+                        Open(Page::Graphics),
                         false,
                         209.,
                     );
                     self.button(
                         r,
-                        self.locale.text("home.controls"),
-                        Open(Page::Help),
+                        self.locale.text("pause.settings"),
+                        Open(Page::Settings),
                         false,
                         209.,
                     );
                 });
-                self.button(q, self.locale.text("pause.settings"), Open(Page::Settings), false, 428.);
                 self.button(q, self.locale.text("home.quit"), Exit, false, 428.);
             });
             row_parent.spawn(panel(268)).with_children(|q| {
