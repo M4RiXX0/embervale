@@ -300,7 +300,7 @@ impl Style<'_> {
     }
     fn page(&self, p: &mut ChildSpawnerCommands, s: &Session, m: &Menu) {
         use Action::*;
-        let back = Page::Settings;
+        let back = if s.menu { Page::Home } else { Page::Pause };
         match m.page {
             Page::Play | Page::Inventory => return,
             Page::Loading => {
@@ -374,7 +374,7 @@ impl Style<'_> {
                 );
                 self.button(p, self.locale.text("pause.leave"), Leave, false, 340.);
             }
-            Page::Settings => self.settings(p, back),
+            Page::Settings => self.settings(p, if s.menu { Page::Home } else { Page::Pause }),
             Page::Graphics => self.graphics(p, m, back),
             Page::Editor => self.editor(p, m),
             Page::Home => self.home(p, m),
