@@ -34,6 +34,7 @@ pub(super) enum Page {
     Help,
     Inventory,
     Graphics,
+    Settings,
     Pause,
     Loading,
     Play,
@@ -299,7 +300,7 @@ impl Style<'_> {
     }
     fn page(&self, p: &mut ChildSpawnerCommands, s: &Session, m: &Menu) {
         use Action::*;
-        let back = if s.menu { Page::Home } else { Page::Pause };
+        let back = Page::Settings;
         match m.page {
             Page::Play | Page::Inventory => return,
             Page::Loading => {
@@ -360,7 +361,7 @@ impl Style<'_> {
                 self.button(
                     p,
                     self.locale.text("pause.settings"),
-                    Open(Page::Graphics),
+                    Open(Page::Settings),
                     false,
                     340.,
                 );
@@ -371,9 +372,9 @@ impl Style<'_> {
                     false,
                     340.,
                 );
-                self.language(p);
                 self.button(p, self.locale.text("pause.leave"), Leave, false, 340.);
             }
+            Page::Settings => self.settings(p, back),
             Page::Graphics => self.graphics(p, m, back),
             Page::Editor => self.editor(p, m),
             Page::Home => self.home(p, m),
