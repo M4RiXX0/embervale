@@ -116,7 +116,7 @@ fn draw(world: &World, position: Vec3, yaw: f32, data: &mut [u8]) {
     }
 }
 
-pub fn update(
+pub(super) fn update(
     session: Res<Session>,
     cursor: Single<&CursorOptions>,
     world: Res<World>,
