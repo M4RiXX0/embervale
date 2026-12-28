@@ -94,6 +94,9 @@ pub fn select(
 
 #[derive(Component)]
 pub struct Dial;
+
+// Kept as a system hook; spell highlighting is now driven directly by motion sectors.
+pub fn move_pointer() {}
 #[derive(Component)]
 pub struct Frames([Handle<Image>; 5]);
 #[derive(Component, Clone, Copy)]
