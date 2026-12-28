@@ -42,13 +42,13 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, assets: 
                 width: px(176),
                 height: px(176),
                 border: UiRect::all(px(3)),
+                overflow: Overflow::clip(),
                 ..default()
             },
             BorderColor::all(Color::srgba(0.10, 0.16, 0.23, 0.98)),
             BorderRadius::all(percent(50)),
             BackgroundColor(Color::srgba(0.015, 0.025, 0.045, 0.96)),
-            Overflow::clip(),
-            ZIndex(5),
+            GlobalZIndex(5),
         ))
         .with_children(|parent| {
             parent.spawn((
