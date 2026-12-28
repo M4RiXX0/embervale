@@ -268,7 +268,7 @@ fn main() {
         )
         .add_systems(
             Update,
-            (vitals::update, vitals::stamina).in_set(FramePhase::Presentation),
+            vitals::update.in_set(FramePhase::Presentation),
         )
         .add_systems(
             Update,
