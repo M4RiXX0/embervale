@@ -206,6 +206,7 @@ impl Style<'_> {
                         209.,
                     );
                 });
+                self.button(q, self.locale.text("pause.settings"), Open(Page::Settings), false, 428.);
                 self.button(q, self.locale.text("home.quit"), Exit, false, 428.);
             });
             row_parent.spawn(panel(268)).with_children(|q| {
