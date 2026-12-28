@@ -134,7 +134,8 @@ pub fn portrait(
     mut studio: Single<&mut Camera, With<Studio>>,
     mut model: Local<Option<(Look, crate::game::Gear)>>,
 ) {
-    let active = matches!(menu.page, Page::Editor | Page::Home)
+    let active = !session.menu
+        || matches!(menu.page, Page::Editor | Page::Home)
         || (menu.page == Page::Inventory
             && menu.chest.is_none()
             && menu.workshop.is_none()
