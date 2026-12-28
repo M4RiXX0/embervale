@@ -1,5 +1,15 @@
 use super::*;
 impl Style<'_> {
+    pub(super) fn settings(&self, p: &mut ChildSpawnerCommands, back: Page) {
+        use Action::*;
+        self.text(p, self.locale.text("settings.title"), 30., GOLD);
+        self.language(p);
+        p.spawn(row()).with_children(|q| {
+            self.button(q, self.locale.text("home.graphics"), Open(Page::Graphics), false, 220.);
+            self.button(q, self.locale.text("home.controls"), Open(Page::Help), false, 220.);
+        });
+        self.button(p, self.locale.text("common.cancel"), Open(back), true, 220.);
+    }
     pub(super) fn create(&self, p: &mut ChildSpawnerCommands, s: &Session, m: &Menu) {
         use Action::*;
         self.text(p, self.locale.text("home.new"), 30., GOLD);
