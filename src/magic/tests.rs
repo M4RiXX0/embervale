@@ -12,6 +12,24 @@ fn spell_catalog_contains_every_spell_with_valid_ui_data() {
 }
 
 #[test]
+fn switching_spells_keeps_independent_cooldowns() {
+    let mut s = Session::default();
+    let camera = Transform::default();
+    s.stats.xp = 200;
+    s.stats.spell = Spell::Ward;
+    s.cast(&camera).unwrap();
+    s.stats.spell = Spell::Lantern;
+    s.cast(&camera).unwrap();
+    let world = World::generate(42, default());
+    s.tick_magic(&world, 1.);
+    assert_eq!(s.cast(&camera), Err("magic.active"));
+    s.stats.spell = Spell::Ward;
+    assert_eq!(s.cast(&camera), Err("magic.wait"));
+    s.tick_magic(&world, 3.);
+    assert_eq!(s.cast(&camera), Err("magic.active"));
+    assert_eq!(s.stats.mana.0, 4.);
+}
+#[test]
 fn bolt_hits_once_and_cannot_cross_wall() {
     let mut s = Session::default();
     let mut w = World::generate(42, default());
@@ -54,7 +72,7 @@ fn locks_mana_and_effect_expiry() {
     s.stats.xp = 200;
     s.cast(&cam).unwrap();
     s.tick_magic(&w, 1.);
-    assert_eq!(s.cast(&cam), Err("magic.active"));
+    assert_eq!(s.cast(&cam), Err("magic.wait"));
     s.stats.spell = Spell::Lantern;
     s.cast(&cam).unwrap();
     s.tick_magic(&w, 12.);

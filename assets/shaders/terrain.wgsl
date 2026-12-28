@@ -23,8 +23,8 @@ fn fragment(v: VertexOutput) -> @location(0) vec4<f32> {
     let l = (*sun).direction_to_light.xyz;
     let noon = smoothstep(0.04, 0.85, l.y);
     // Irradiance is evaluated only along the six block normals. No live IBL bake.
-    let bounce = vec3(0.036, 0.031, 0.024);
-    let sky = vec3(0.052, 0.082, 0.125);
+    let bounce = vec3(0.064, 0.052, 0.040);
+    let sky = vec3(0.070, 0.099, 0.145);
     var light = mix(bounce, sky, n.y * 0.5 + 0.5) * (0.50 + 0.58 * noon) * visuals.w;
     let incidence = dot(n,l);
     if incidence > 0.0 && scene::lights.n_directional_lights > 0u {
@@ -47,10 +47,14 @@ fn fragment(v: VertexOutput) -> @location(0) vec4<f32> {
         light += vec3(0.46,0.29,0.10) * falloff * (0.32 + 0.68 * facing);
     }
     let tint = mix(vec3(1.0), vec3(1.05, 0.96, 0.84), clamp(visuals.z, 0.0, 1.0));
-    let lit = texel.rgb * light * (*sun).color.rgb * scene::view.exposure * tint;
+    // Olive highlights and cooler foliage in shade, using the existing green mask.
+    let pigment = mix(texel.rgb, texel.rgb * vec3(0.92,0.70,0.92)
+        + texel.g * vec3(0.10,0.0,0.085), green);
+    let lit = pigment * light * (*sun).color.rgb * scene::view.exposure * tint;
     let luminance = dot(lit, vec3(0.2126, 0.7152, 0.0722));
-    let graded = (mix(vec3(luminance), lit, visuals.x) - vec3(0.5)) * visuals.y + vec3(0.5);
-    let haze = smoothstep(5.0,scene::fog.be.y,distance);
+    // Pivot contrast at middle gray in linear space rather than clipping dark slopes.
+    let graded = (mix(vec3(luminance), lit, visuals.x) - vec3(0.18)) * visuals.y + vec3(0.18);
+    let haze = smoothstep(scene::fog.be.x, max(scene::fog.be.x + 0.01, scene::fog.be.y), distance) * scene::fog.base_color.a;
     let air = mix(vec3(0.33,0.52,0.76),vec3(1.12,0.75,0.42),forward*forward*forward);
     let color = vec4(mix(graded,air,0.24*haze),1.0);
     return fog::linear_fog(scene::fog, color, distance, vec3(0.0));

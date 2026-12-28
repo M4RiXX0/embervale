@@ -28,12 +28,14 @@ W menu głównym wybierz **Edytuj postać**. Dostępne rasy to człowiek, elf,
 mroczny elf, krasnolud, półelf, niziołek (półkrasnolud) i półmroczny elf. Wybierz płeć, próbki kolorów
 i obracaj model przyciskami `<` i `>`. **Zapisz postać** ustawia wygląd we
 wszystkich światach (`character.ron` w katalogu danych). Esc lub **Anuluj**
-porzuca zmiany. Rasa zmienia wygląd i limity HP/MP, ale nie kolizje.
+porzuca zmiany. Rasa zmienia wygląd, wysokość oczu i postaci oraz limity HP/MP.
 Stare profile wilkoczłeka, orka i smoczego ludu (także gnoma) są odczytywane odpowiednio jako
 półelf, niziołek (półkrasnolud) i półmroczny elf z zachowaniem wyboru kolorów.
 W ekwipunku model pokazuje założoną zbroję. Ręce postaci mają prosty, kanciasty
-kształt bez osobnych palców. W widoku pierwszoosobowym pusta ręka jest ustawiona
-pod innym kątem niż ręka trzymająca blok lub narzędzie z aktywnego pola paska.
+kształt bez osobnych palców. W widoku pierwszoosobowym przedmiot jest przypięty do prawej dłoni postaci.
+Oba ramiona obracają się w barkach. Lewa ręka lekko kołysze się w spoczynku, a w marszu porusza się przeciwnie do lewej nogi. Spójrz w dół, żeby zobaczyć tułów,
+nogi i założone ubrania. Bloki są trzymane z boku, narzędzia mają grubość nadaną
+według obrysu ikony, a inne przedmioty pokazują tę samą grafikę co w plecaku.
 
 ## Uruchamianie
 
@@ -56,9 +58,9 @@ projektu, dzięki czemu zachowuje dotychczasowe zapisy Blockcrafta.
 | macOS | Metal, Rust i Xcode Command Line Tools | `~/Library/Application Support/Embervale` |
 | Linux | Vulkan, X11 lub Wayland, pkg-config i biblioteki deweloperskie okien | `$XDG_DATA_HOME/Embervale` lub `~/.local/share/Embervale` |
 
-Jeżeli obok `assets` jest `portable.txt`, katalog `saves-v12`, `saves` lub `Cargo.toml`, dane są
-zapisywane lokalnie obok zasobów. Możesz wymusić inny katalog zmienną `EMBERVALE_DATA`. Starsza nazwa `KRESOWIR_DATA` też działa. Jeśli nie ma jeszcze katalogu Embervale, gra korzysta z istniejącego katalogu Kresowir.
-Przenieś do niego `saves-v12`, `graphics.ron` i `controls.ron`, aby zachować postęp i ustawienia.
+Jeżeli obok `assets` jest `portable.txt`, katalog `saves-v18` lub `Cargo.toml`, dane są
+zapisywane lokalnie obok zasobów. Możesz wymusić inny katalog zmienną `EMBERVALE_DATA`.
+Przenieś do niego `saves-v18`, `graphics.ron` i `controls.ron`, aby zachować postęp i ustawienia.
 
 ## Instalatory i archiwa przenośne
 
@@ -101,10 +103,12 @@ wersji pochodzi z `Cargo.toml`. Przed kolejnym wydaniem zwiększ wersję i zaktu
 
 **Nowy świat** otwiera formularz nazwy i parametrów. Nazwa może mieć do 24 znaków,
 w tym polskie litery, cyfry i spacje. Enter tworzy świat przy aktywnym polu nazwy.
+Puste pole nadaje nazwę „Nowy świat” lub „New World” zgodnie z językiem gry.
+Jeśli nazwa jest zajęta, gra wybiera pierwszy wolny numer, np. „Las (1)”, „Las (2)”.
 **Kontynuuj** wczytuje ostatnio zapisany świat. **Moje światy** pokazuje wszystkie zapisy
 od najnowszego, po pięć na stronę. Nie ma stałego limitu miejsc. **Nazwa** zmienia tytuł.
 **Usuń** po potwierdzeniu przenosi zapis do kosza. Z kosza można go przywrócić lub
-po kolejnym potwierdzeniu usunąć trwale. Kopie migracyjne `.bak` pozostają na dysku.
+po kolejnym potwierdzeniu usunąć trwale. Kopie `.bak` pozostają na dysku.
 W **Sterowanie** kliknij skrót, naciśnij nowy klawisz i wybierz **Zastosuj**.
 Zajęte klawisze zamieniają się miejscami. Esc anuluje przypisywanie. Zmiany trafiają do `controls.ron`.
 Mysz, Esc, cyfry 1–9 i skrót M w pauzie pozostają stałe. Jeżeli starsza konfiguracja
@@ -112,7 +116,7 @@ używa 8 lub 9 do innej akcji, zachowuje ona pierwszeństwo do zmiany przypisani
 Każdy świat ma własny losowy seed, teren, stan gracza, tryb, ekwipunek i słońce.
 **Esc**, potem **M** zapisuje i wraca do wyboru. F5 zapisuje ręcznie.
 Gra zapisuje również przy tworzeniu, co 30 s gry, przy Esc i na żądanie zamknięcia okna.
-Nie zamykaj procesu siłą. Nowy generator używa osobnego katalogu `saves-v12`.
+Nie zamykaj procesu siłą. Nowy generator używa osobnego katalogu `saves-v18`.
 Nowe pliki mają format `world-N-HEX.ron`, gdzie HEX to bajty UTF-8 nazwy zapisane
 szesnastkowo. Nie zmieniaj nazw ręcznie. Kosz używa rozszerzenia `.trash`.
 Nie uruchamiaj kilku instancji na tych samych zapisach.
@@ -150,14 +154,12 @@ Domyślny promień to 65 536 kratek (4096 chunków) z pętlą. Pełny świat ma 
   krawędzie na obu osiach. Teren po drugiej stronie widać przed przejściem;
   można przez granicę budować i kopać. Przejście nie wyświetla komunikatu.
   Pozycja jest widoczna tylko w diagnostyce F3. Ostrzeżenie dotyczy wyłącznie bariery.
-- Wersja deweloperska v12 zaczyna z pustą listą światów. Stare światy pozostają
-  w `saves` do użycia w poprzedniej wersji. Nie kopiuj ich do `saves-v12`:
-  zapis zawiera zmiany względem terenu generowanego z ziarna, a ten teren się zmienił.
+- Gra obsługuje wyłącznie format v18. Zapis zawiera zmiany względem terenu i lasu generowanych z ziarna.
 - Co 30 sekund aktywnej gry powstaje migawka świata. Serializacja, kopie i zapis
   działają w tle. Zapis ręczny i wyjście czekają na wcześniejszy autozapis, a potem
   zapisują najnowszy stan. Duże światy nadal wymagają czasu na utworzenie migawki.
 - Obok pliku świata gra zachowuje do trzech poprzednich stanów: `*.prev1.bak`
-  (najnowszy), `*.prev2.bak`, `*.prev3.bak`. Kopie migracyjne są niezależne.
+  (najnowszy), `*.prev2.bak`, `*.prev3.bak`.
   **Odzyskiwanie:** zamknij grę, skopiuj bieżący plik `.ron` w bezpieczne miejsce,
   a potem skopiuj wybraną kopię pod dokładną nazwę oryginalnego `.ron`.
   Kopie pozostają pod dawną nazwą po zmianie nazwy lub usunięciu świata.
@@ -173,37 +175,40 @@ Domyślny promień to 65 536 kratek (4096 chunków) z pętlą. Pełny świat ma 
   (także w pionie). Kolizje nadal działają.
 - **Przetrwanie**: zacznij z pustym plecakiem. Przytrzymaj LPM na bloku,
   aż pasek pokaże zakończenie kopania. Zebrany blok trafia na odpowiednią pozycję.
+  Po zebraniu znaleziska kopanie jest wstrzymane na 0,35 s, także przy trzymaniu LPM.
   PPM zużywa jeden blok. C zamienia 1 drewno w 4 deski, V zamienia 4 kamienie
   w 4 kamienne cegły. Wysoki upadek zadaje obrażenia. Po utracie całego zdrowia lub
   wypadnięciu z mapy odradzasz się na środku, zachowując zasoby.
 
 ## Rozwój w przetrwaniu — E → Rozwój
 
-Za każde 100 XP dostajesz poziom. Pierwsze 60 awansów daje po 2 punkty, również
-za poziomy zdobyte w starszych światach. Kliknięcie wiersza z plusem wydaje punkt
+Za każde 100 XP dostajesz poziom. Pierwsze 60 awansów daje po 2 punkty.
+Kliknięcie wiersza z plusem wydaje punkt
 na stałe (maks. 20 na atrybut). Siła zwiększa obrażenia wręcz o 1, Zręczność tempo
-ataków o 2%, Witalność daje 3 HP, Wytrwałość 5 wytrzymałości, Intelekt 3 MP
+ataków o 2%, Witalność daje 3 HP, Wytrwałość 0,5 energii, Intelekt 3 MP
 i 1 leczenia za każde 2 punkty, a Duch 10% bazowej regeneracji many.
 
 Od poziomu 3 można swobodnie zmieniać jeden aktywny talent: Biegacz zmniejsza koszt
-sprintu z 18 do 12/s, Uzdrowiciel dodaje 3 do leczenia, Szermierz 1 do obrażeń wręcz.
-Zielony pasek znika po odzyskaniu wytrzymałości (14/s). Po wyczerpaniu trzeba
-odzyskać 20 punktów przed kolejnym sprintem. Tryb kreatywny nie ma tego limitu.
+sprintu z 1 do 0,7 pkt/s, Uzdrowiciel dodaje 3 do leczenia, Szermierz 1 do obrażeń wręcz.
+Żółty pasek pod maną pokazuje energię także przy pełnym zapasie. Po wyczerpaniu
+staje się czerwony na 3 s. Bazowo masz 10 pkt. Energia wraca w tempie 1,2 pkt/s, przy
+kucaniu 1,32 (×1,1), siedzeniu **X** 1,5 (×1,25), leżeniu **Z** 1,8 (×1,5).
+Ponowny nacisk, ruch lub skok kończy odpoczynek, jeśli można wstać. Trzeba
+odzyskać 2 punkty przed kolejnym sprintem. Tryb kreatywny nie ma tego limitu.
 
 Co 5 wykonanych narzędzi, dojrzałych zbiorów lub pokonanych widm rośnie ranga
 odpowiedniej umiejętności (maks. 10). Każda ranga Rzemiosła zwiększa tempo pracy
 pasującym narzędziem o 2,5%, Uprawy przyspiesza wzrost o 3%, a Walki atak o 1%.
 Nagrody XP za zbiory i wytwarzanie maleją wraz z odpowiednią rangą.
 
-Format zapisu v15 używa nadal generatora i katalogu `saves-v12`. Przy pierwszym
-zapisie po migracji gra tworzy kopię starego pliku. Starszy program nie odczyta v15.
 Podgląd bez użycia własnego świata: `cargo run --locked -- --smoke-test --training-view`.
 
-## Magia w przetrwaniu — E → Magia
+## Magia w przetrwaniu — koło zaklęć
 
-Kliknij zaklęcie, zamknij plecak i naciśnij **R** (lub przypisany wcześniej klawisz
-leczenia). Prawy górny róg pokazuje przygotowany czar, koszt i czas aktywnych efektów.
-Po udanym rzuceniu odczekaj 0,6 s. Nieudana próba nie zużywa many.
+Przytrzymaj środkowy przycisk myszy, przesuń wskaźnik na sektor i puść przycisk.
+Środek i zablokowane sektory pozostawiają poprzedni wybór. **R** rzuca czar.
+Medalion pokazuje ikonę, skrót i odliczanie. Czary odnawiają się niezależnie:
+Iskra 0,6 s, Świetlik 1 s, Osłona 4 s, Leczenie 5 s. Nieudana próba nie zużywa many.
 
 | Zaklęcie | Poziom | Koszt | Działanie |
 |---|---:|---:|---|
@@ -212,8 +217,7 @@ Po udanym rzuceniu odczekaj 0,6 s. Nieudana próba nie zużywa many.
 | Osłona | 2 | 4 MP | Blokuje jeden atak widma w ciągu 12 s. Nie chroni przed upadkiem. |
 | Leczenie | 3 | 5 MP | Przywraca do 5 HP plus premie Intelektu i Uzdrowiciela. |
 
-Nowa postać zaczyna z Iskrą. Po migracji postacie od poziomu 3 zachowują Leczenie
-pod dotychczasowym skrótem. Świat zapamiętuje wybór czaru, nie trwające efekty.
+Nowa postać zaczyna z Iskrą. Świat zapamiętuje wybór czaru, nie trwające efekty.
 Podgląd: `cargo run --locked -- --smoke-test --spellbook-view`.
 
 ## Życie, mana i doświadczenie
@@ -229,7 +233,7 @@ Podgląd: `cargo run --locked -- --smoke-test --spellbook-view`.
 | Półmroczny elf | 18 / 16 | +2 / +3 |
 
 Awans dodaje przyrost do obecnych wartości, nie leczy do pełna. Limit każdej
-puli wynosi 9999. Odrodzenie odnawia obie pule. Zmiana rasy lub migracja z v1–7
+puli wynosi 9999. Odrodzenie odnawia obie pule. Zmiana rasy
 przelicza zasoby proporcjonalnie (HP w dół, minimum 1 dla żywej postaci).
 
 
@@ -266,7 +270,7 @@ oraz ogranicz zasięg widoku.
 
 ## Ekwipunek
 
-**E** otwiera plecak (27 pól) i pasek (9 pól). Po lewej są zakładki **Postać**, **Rozwój** i **Magia** (przetrwanie)
+**E** otwiera plecak (27 pól) i pasek (9 pól). Po lewej są zakładki **Postać**, **Rozwój** (przetrwanie)
 i **Warsztat**. Strzałki zmieniają strony: materiały, części, narzędzia proste,
 narzędzia kamienne, ubrania, drewno i żelazo. W trybie kreatywnym dostępne są
 trzy ostatnie strony bez kosztów. E lub Esc zamyka okno.
@@ -279,6 +283,8 @@ Materiały łączą się w stosy do 64 sztuk. Sprzęt zajmuje osobne pola. Pust�
   Kliknij źródło ponownie, by anulować. Zaznaczenie nie wyjmuje przedmiotów z zapisu.
 - Shift + LPM zakłada odzież lub zbroję, a pozostałe przedmioty przenosi między plecakiem i paskiem. Sortuj scala i układa tylko plecak.
 - Katalog kreatywny pozwala zastąpić zawartość pola pełnym stosem (PPM: 1 sztuka).
+  Obejmuje również patyki, otoczaki, kępy trawy, sadzonki i oba kierunki leżących pni.
+  Wybierz ikonę, a następnie pole plecaka lub paska. Środkowy przycisk kopiuje wskazany blok.
 - W przetrwaniu kliknij przepis lub użyj C/V. Przy braku miejsca surowce nie znikają.
 - **Pierwszy kilof:** zbierz LPM patyk, 2 otoczaki i 3 kępy trawy. Na nowej mapie po obu
   stronach punktu startowego leży po komplecie. Poza nimi losowe otoczaki pojawiają się na ok. 1/64 dostępnych pól trawiastych, częściej na skałach. Znaleziska nie blokują ruchu i nie odrastają.
@@ -286,12 +292,32 @@ Materiały łączą się w stosy do 64 sztuk. Sprzęt zajmuje osobne pola. Pust�
 - Kamień i cegły wymagają kilofa, drewno, deski i rozbijanie skrzyni — siekiery.
   Łopata przyspiesza kopanie ziemi i darni, miecz ścina liście, sztylet trawę i liście
   zależnie od wybranego narzędzia. Tryb kreatywny omija wymagania.
+- **Lasy:** dęby mają szerokie korony, brzozy jasną korę, a świerki piętra igliwia.
+  Na płaskich odcinkach można znaleźć poziome pnie. Kłody każdego gatunku nadają się
+  na deski, a różne liście można łączyć w przepisach na odzież.
+- **Korony:** nowe drzewa tworzą piętra gałęzi z bocznymi odnogami. Liście wyrastają przy ścianach drewna. Po usunięciu ostatniego podparcia znikają sąsiednie naturalne liście, ale nie te postawione ręcznie.
+- **Sadzenie:** przy rąbaniu powalonego drzewa z co najmniej trzema kłodami wypada jedna sadzonka danego gatunku.
+  Użyj PPM na ziemi lub darni. Co 20 sekund aktywnej gry pojawia się kolejny etap:
+  mały pień, wyższy pień i dorosłe drzewo. Zostaw wokół pnia po trzy pola i do 13 pól
+  wysokości. Przeszkody lub gracz w miejscu wzrostu wstrzymują etap, a po odsłonięciu
+  miejsca gra ponawia próbę. Postęp jest zapisywany. Limit: 256 rosnących sadzonek.
+- **Ścinanie drzew:** w przetrwaniu przytrzymaj LPM z siekierą na naturalnym lub wyhodowanym pniu.
+  Od miejsca cięcia przewraca się połączona część pnia z gałęziami i koroną.
+  Cięcie kosztuje jedno użycie siekiery. Puść LPM. Drzewo pozostaje na ziemi,
+  nie niszczy budowli i nie zadaje obrażeń. Shift + LPM (kucanie) nadal wycina
+  pojedynczy blok w obu trybach.
+- **Kreatywny:** kliknij LPM w pień nawet pustą ręką, aby przewrócić drzewo.
+  Po upadku kliknij leżące drzewo, aby je usunąć bez łupów. Ręcznie postawione
+  kłody nadal usuwa się pojedynczo.
+- **Rąbanie:** wyceluj w leżące drzewo i przytrzymaj LPM z siekierą. Każde
+  ukończone uderzenie kosztuje jedno użycie i odcina fragment od bliższego końca.
+  Kłody, kora, patyki oraz liście z korony wypadają na ziemię. Podejdź, aby je zebrać.
+  Możesz wrócić po resztę później, także po wczytaniu świata. Leżące pnie
+  wygenerowane na mapie dają drewno, korę i patyki, ale nie mają korony.
 - Gotowe narzędzie trafia do pierwszego wolnego pola. Przełóż je na pasek
   (Shift + klik lub przeciągnięcie), wybierz klawiszem 1–9 lub rolką myszy.
   Kolorowy pasek pokazuje zużycie; nad paskiem widnieje liczba pozostałych użyć.
   Narzędzia nie łączą się w stosy. Możesz je wyrzucić, podnieść i schować w skrzyni.
-  Po migracji starego świata narzędzia zachowują trwałość. Gdy brak miejsca,
-  pojawią się po zwolnieniu pola i powrocie do gry.
 - **Ulepszenie:** na stronie „Części narzędzi” wykonaj odpowiednią część (1 blok kamienia), potem
   wybierz narzędzie na stronie „Kamienne narzędzia” (głowica, patyk i lina). Kamienne narzędzie nie zastępuje prostego. Wystarcza
   na 96 użyć zamiast 12. Trwałość spada dopiero po udanym wydobyciu. Narzędzia mają
@@ -309,11 +335,10 @@ Kliknij recepturę w **Warsztacie**, aby wytworzyć przedmiot. W zakładce **Pos
 przeciągnij go na odpowiednie pole: ubrania po lewej, pancerz po prawej. Od góry:
 głowa, tułów, nogi, stopy. Kliknij założoną część, by ją zdjąć, lub przeciągnij do plecaka.
 Przy wymianie dotychczasowa część trafia na miejsce nowej. Sprzęt można chować w skrzyni,
-wyrzucać i podnosić. Przy migracji założone rzeczy pozostają na postaci; pozostałe
-wracają do ekwipunku, gdy jest w nim miejsce.
+wyrzucać i podnosić.
 
 - Ubrania: liście i lina, 3% ochrony za część. Kolor tuniki wybierasz w edytorze.
-- Drewno: deski i dwie liny, 10% za część. Stare kamienne części przechodzą na drewniane.
+- Drewno: deski i dwie liny, 10% za część.
 - Żelazo: zużywa odpowiednią drewnianą część z plecaka lub paska oraz żelazo, 14% za część.
   Wydobywaj kilofem naturalny kamień na Y ≤ −5. Około co trzeci blok daje żelazo,
   które trafia bezpośrednio do garderoby. Odtworzenie bloku nie odnawia złoża.
@@ -387,20 +412,21 @@ wracają do ekwipunku, gdy jest w nim miejsce.
   Po wyłączeniu tej opcji gra używa atmosfery Bevy i filtrowania Gaussian.
   **Chmury** sterują kryciem w shaderze własnego nieba, a **Bloom** jest osobnym przełącznikiem
   (domyślnie wyłączonym). Jakość obrazu nadal niezależnie steruje MSAA i mapami cieni:
-- **Wydajność** (domyślnie): bez MSAA, 2–3 kaskady cieni 1024.
+- **Wydajność** (domyślnie): bez MSAA, 2 kaskady cieni 1024.
   **Jakość**: MSAA ×4, 4 kaskady 2048. Zasięg cieni jest ograniczony
   zasięgiem terenu i wynosi maksymalnie 72 jednostki w trybie wydajności lub 100 w jakości.
 - Na dalekich siatkach gra pomija naturalne kępy trawy, patyki i otoczaki.
-  Zmiana dotyczy tylko rysowania, nie dotyczy upraw, drzew ani położonych bloków.
+  Pomija też ozdobne gałązki i zacienienie narożników, aby łączyć więcej ścian.
+  Nie usuwa koron drzew, upraw ani bloków gracza ze świata.
 - W obu profilach teren korzysta z `assets/shaders/terrain.wgsl`. Shader liczy rozproszone oświetlenie
   jednego słońca i nieba bez przeglądania list lokalnych świateł. Zachowuje wycięcia
   roślinności, cieniowanie narożników, mgłę i cienie zgodne z ustawieniami.
+- Mgła i poświata zaczynają się przy 78% dystansu widzenia. Przy 96% zasięgu
+  mgła całkowicie ukrywa krawędzie ładowanego terenu.
   Przy ręcznej aktualizacji kopiuj razem program i cały katalog `assets`.
 - Prosty HUD i celownik. Dno świata jest niezniszczalne.
 
 Wysokość: 769 warstw od Y=−256 (niezniszczalne dno) do Y=512 włącznie.
-W starszych światach można teraz przekopać dawne dno na Y=−128. Powierzchnia
-i istniejące budowle zachowują współrzędne.
 Poziom morza Y=0 to punkt odniesienia generatora.
 Brak wody i multiplayera.
 Kod gry jest w Rust; sterownik Vulkan i zależności systemowego okna pozostają
@@ -469,7 +495,7 @@ uruchamiać skryptów z `tools` – mogą nadpisać Twoje zmiany.
 | --- | --- |
 | `ui/hud/crosshair.png` | Celownik wyświetlany na środku ekranu w rozmiarze 16 × 16 |
 | `ui/hud/empty.png`, `ui/hud/full.png` | Panel HP, MP i XP. Oba obrazy muszą mieć 860 × 184 px. Edytuj je jako dwie warstwy: ten sam układ, różne wypełnienie. Zachowaj położenie pasków i pierścienia. Napisy i liczby dodaje gra. |
-| `textures/characters/weave.png` | Faktura postaci (64 × 64). Jasny wzór jest mnożony przez kolory z kreatora. |
+| `textures/characters/weave.png` | Faktura postaci (64 × 64). Jasny wzór jest mnożony przez kolory z kreatora. Lewy górny obszar 32 × 7 px zawiera fakturę slipów i stanika. Kroje obu sylwetek są odwzorowane bezpośrednio na powierzchni ciała. |
 | `ui/menu/dusk.png`, `ui/menu/logo.png` i pozostałe PNG w `ui/menu` | Tło, logo i ikony przycisków |
 | `textures/items/basic0.png`–`basic4.png`, `textures/items/stone0.png`–`stone4.png` | Ikony narzędzi prostych i kamiennych |
 | `textures/items/wear0.png`–`wear11.png` | Ubrania i pancerze w atlasie |
@@ -491,6 +517,8 @@ uruchamiać skryptów z `tools` – mogą nadpisać Twoje zmiany.
 | `textures/blocks/grass_block_side_overlay.png` | Kolorowe źdźbła na przezroczystym tle |
 | `textures/blocks/oak_log.png`, `textures/blocks/oak_log_top.png` | Kora oraz przekrój góra/dół |
 | `textures/blocks/oak_sprigs.png` | Ażurowe gałązki; nasada na dole tekstury |
+| `textures/blocks/birch_sprigs.png`, `textures/blocks/spruce_sprigs.png` | Wystające gałązki brzozy i świerku; nasada na dole tekstury |
+| `textures/blocks/birch_leaves.png`, `textures/blocks/spruce_leaves.png` | Liście brzozy i igliwie świerku z przezroczystymi prześwitami |
 | `textures/blocks/oak_leaves.png` | Kolorowe liście, alfa poniżej 128 tworzy otwory |
 | `textures/blocks/chest.png`, `textures/items/rope.png`, `textures/blocks/stick.png`, `textures/blocks/pebble.png`, `textures/blocks/tuft.png` | Skrzynia, lina, patyk, kamyk i kępka trawy |
 | `textures/items/pick_head.png`, `textures/items/axe_head.png`, `textures/items/spade_head.png`, `textures/items/sword_blade.png`, `textures/items/knife_blade.png` | Części narzędzi i broni |
@@ -503,7 +531,7 @@ uruchamiać skryptów z `tools` – mogą nadpisać Twoje zmiany.
 Nowy rodzaj bloku wymaga kodu: dodaj `Tile` i nazwę w `FILES` w `src/textures.rs`
 (w tej samej kolejności, nakładka ostatnia, zaktualizuj `COUNT`), `Block`, `ALL`,
 `name` i `tile` w `src/world.rs`, skrót w `src/game.rs` oraz źródło surowca.
-Zmiana długości plecaka wymaga migracji starych zapisów. Ikony bloków powstają
+Zmiana długości plecaka wymaga zmiany wersji zapisu. Ikony bloków powstają
 automatycznie z tekstur atlasu, więc nie trzeba podmieniać ich osobno.
 
 Słońce to dysk renderowany przez shader nieba lub model atmosfery, powiązany z tym samym światłem
@@ -515,6 +543,7 @@ nie ma jeszcze nocy, księżyca ani gwiazd.
 Tekstury bloków, znalezisk, liny i głowic oraz sześć faz pękania
 można odtworzyć poleceniami `python3 tools/art.py` i następnie `python3 tools/woodland.py` (wymaga Pillow, nadpisuje te PNG).
 Wygładzone ikony interfejsu generuje osobno `python3 tools/ui_icons.py`.
-Pełna ściana ma 32 × 32 piksele. W atlasie patyk zajmuje 30 × 22 (łącznie z przezroczystym
-marginesem), a trawa 32 × 19. Otoczak próbkuje kamień w skali 32 pikseli na blok,
+Narzędzia, kamienne części, otoczak i patyk odtwarza `python3 tools/field_items.py` (uruchom na końcu).
+Patyk zajmuje pełne 32 × 32 piksele bloku. Obrót o wielokrotność 90° jest stały dla danego
+miejsca i dotyczy także maski celowania. Kępa trawy zajmuje nadal 32 × 19 pikseli. Otoczak próbkuje kamień w skali 32 pikseli na blok,
 z pionowymi bokami i kwadratową podstawą. Do gry wystarczą gotowe grafiki, bez Pythona.

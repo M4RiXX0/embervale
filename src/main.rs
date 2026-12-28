@@ -79,9 +79,11 @@ fn main() {
     let preview = smoke && std::env::args().any(|a| a == "--training-view");
     let book = smoke && std::env::args().any(|a| a == "--spellbook-view");
     let mut ui = menu::Menu::start();
-    if book {
+    if smoke && std::env::args().any(|a| a == "--female-view") {
+        ui.look.sex = avatar::Sex::Female;
+    }
+    if smoke && std::env::args().any(|a| a == "--portrait-view") {
         ui.page = menu::Page::Inventory;
-        ui.spellbook = true;
     }
     if preview {
         ui.page = menu::Page::Inventory;
@@ -107,7 +109,9 @@ fn main() {
             menu: !smoke,
             slot: usize::from(!smoke),
             stats: game::Stats {
-                creative: !(preview || book),
+                creative: !(preview
+                    || book
+                    || (smoke && std::env::args().any(|a| a == "--energy-view"))),
                 xp: if preview || book { 490 } else { 0 },
                 hp: 20,
                 ..default()
@@ -173,15 +177,22 @@ fn main() {
             )
                 .chain(),
         )
-        .add_systems(Update, menu::input.in_set(FramePhase::Input))
+        .insert_resource(magic::Wheel::new(book))
+        .add_systems(
+            Update,
+            (menu::input, magic::select)
+                .chain()
+                .in_set(FramePhase::Input),
+        )
         .add_systems(Update, music::sync.in_set(FramePhase::Presentation))
         .add_systems(
             Update,
             (
-                player::look,
+                player::look.run_if(magic::free_input),
                 life::tick,
+                interaction::grow_trees,
                 player::movement,
-                interaction::edit_blocks,
+                interaction::edit_blocks.run_if(magic::free_input),
                 loot::simulate,
             )
                 .chain()
@@ -197,7 +208,13 @@ fn main() {
         .add_systems(Update, game::manage.in_set(FramePhase::State))
         .add_systems(
             Update,
-            (loot::display, life::display, magic::display, magic::hud)
+            (
+                loot::display,
+                life::display,
+                magic::display,
+                magic::hud,
+                magic::move_pointer,
+            )
                 .in_set(FramePhase::Presentation),
         )
         .add_systems(
@@ -211,6 +228,10 @@ fn main() {
                 .in_set(FramePhase::Presentation),
         )
         .add_systems(Update, rebuild_chunks.in_set(FramePhase::Presentation))
+        .add_systems(
+            Update,
+            interaction::falling_trees.in_set(FramePhase::Presentation),
+        )
         .add_systems(Update, menu::render.in_set(FramePhase::Presentation))
         .add_systems(
             Update,
@@ -226,7 +247,10 @@ fn main() {
                 .in_set(FramePhase::Presentation),
         )
         .add_systems(Update, menu::hotbar.in_set(FramePhase::Presentation))
-        .add_systems(Update, hand::animate.in_set(FramePhase::Presentation))
+        .add_systems(
+            Update,
+            (hand::portrait, hand::equip).in_set(FramePhase::Presentation),
+        )
         .add_systems(
             Update,
             target::update
@@ -255,6 +279,12 @@ fn main() {
                 .run_if(move || smoke)
                 .in_set(FramePhase::Diagnostics),
         )
+        .add_systems(
+            PostUpdate,
+            (player::pose_body, hand::animate)
+                .chain()
+                .before(bevy::transform::TransformSystems::Propagate),
+        )
         .run();
 }
 
@@ -271,7 +301,7 @@ fn setup(
     graphics: Res<graphics::Graphics>,
 ) {
     if session.slot == 0 {
-        session.stats.migrate();
+        session.stats.init_hotbar();
         if std::env::args().any(|arg| arg == "--lantern-view") {
             session.encounter.magic.light = 45.;
         }

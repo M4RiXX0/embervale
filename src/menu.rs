@@ -59,7 +59,6 @@ pub struct Menu {
     keys: Controls,
     capture: Option<CommandKey>,
     pub(super) training: bool,
-    pub(super) spellbook: bool,
     pub(super) workshop: Option<usize>,
     picked: Option<inventory::Pick>,
     drag: Option<((Block, bool), Vec2)>,
@@ -116,8 +115,6 @@ pub(super) enum Action {
     Tailor(crate::game::Layer, usize),
     Workshop(Option<usize>),
     Training,
-    Spellbook,
-    Prepare(crate::magic::Spell),
     Invest(usize),
     Talent(u8),
     Vsync(bool),
@@ -144,10 +141,10 @@ fn radius(input: &str, chunks: bool) -> Option<i32> {
 }
 fn paint(accent: bool, hover: bool) -> Color {
     match (accent, hover) {
-        (true, true) => Color::srgb_u8(40, 151, 117),
-        (true, false) => Color::srgb_u8(23, 113, 91),
-        (false, true) => Color::srgb_u8(59, 73, 93),
-        (false, false) => Color::srgb_u8(30, 40, 59),
+        (true, true) => Color::srgb_u8(36, 132, 125),
+        (true, false) => Color::srgb_u8(22, 89, 87),
+        (false, true) => Color::srgb_u8(46, 70, 91),
+        (false, false) => Color::srgb_u8(23, 38, 56),
     }
 }
 const GOLD: Color = Color::srgb_u8(255, 209, 127);
@@ -156,9 +153,9 @@ fn edge(accent: bool, hover: bool) -> BorderColor {
     BorderColor::all(if hover {
         GOLD
     } else if accent {
-        Color::srgb_u8(116, 211, 162)
+        Color::srgb_u8(98, 192, 174)
     } else {
-        Color::srgb_u8(109, 120, 143)
+        Color::srgb_u8(55, 78, 99)
     })
 }
 
@@ -250,8 +247,9 @@ impl Style<'_> {
                 Node {
                     width: px(w),
                     height: px(48),
-                    border: UiRect::all(px(2)),
-                    column_gap: px(13),
+                    border: UiRect::all(px(1)),
+                    padding: UiRect::horizontal(px(5)),
+                    column_gap: px(9),
                     align_items: AlignItems::Center,
                     justify_content: JustifyContent::Center,
                     ..default()

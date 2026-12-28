@@ -196,13 +196,13 @@ fn panel(width: f32) -> impl Bundle {
             width: px(width),
             height: px(532),
             padding: UiRect::all(px(20)),
-            border: UiRect::all(px(2)),
+            border: UiRect::all(px(1)),
             justify_content: JustifyContent::SpaceBetween,
             ..column(10.)
         },
-        BackgroundColor(Color::srgba(0.045, 0.085, 0.135, 0.97)),
-        BorderColor::all(Color::srgb_u8(78, 123, 143)),
-        BorderRadius::all(px(9)),
+        BackgroundColor(Color::srgba(0.035, 0.071, 0.12, 0.97)),
+        BorderColor::all(Color::srgb_u8(135, 123, 99)),
+        BorderRadius::all(px(20)),
     )
 }
 fn cell(active: bool, width: f32, height: f32) -> impl Bundle {
@@ -210,7 +210,7 @@ fn cell(active: bool, width: f32, height: f32) -> impl Bundle {
         Node {
             width: px(width),
             height: px(height),
-            border: UiRect::all(px(2)),
+            border: UiRect::all(px(1)),
             justify_content: JustifyContent::Center,
             ..column(3.)
         },
@@ -220,7 +220,7 @@ fn cell(active: bool, width: f32, height: f32) -> impl Bundle {
         } else {
             edge(false, false)
         },
-        BorderRadius::all(px(5)),
+        BorderRadius::all(px(10)),
     )
 }
 impl Style<'_> {
@@ -236,7 +236,7 @@ impl Style<'_> {
                 ..default()
             },
             BackgroundColor(Color::srgba(0.02, 0.03, 0.06, 0.86)),
-            BorderRadius::all(px(5)),
+            BorderRadius::all(px(10)),
             FocusPolicy::Pass,
         ))
         .with_children(|q| self.text(q, label, 13., CREAM));
@@ -420,37 +420,28 @@ impl Style<'_> {
                 } else if stats.creative {
                     self.text(r, self.locale.text("inventory.catalog"), 15., CREAM);
                     r.spawn(Node {
-                        column_gap: px(7),
+                        column_gap: px(4),
+                        row_gap: px(4),
+                        width: px(496),
+                        flex_wrap: FlexWrap::Wrap,
                         ..row()
                     })
                     .with_children(|q| {
-                        for b in Block::ALL.into_iter().filter(|b| b.placeable()) {
+                        for b in Block::ALL.into_iter().filter(|b| b.catalog()) {
                             let active = m.picked == Some(Pick::Catalog(b));
                             q.spawn((
-                                cell(active, 55., 70.),
+                                cell(active, 46., 46.),
                                 Button,
                                 Action::Pick(b),
                                 Accent(active),
                             ))
                             .with_children(|t| {
-                                self.sprite(t, icons, b, 37.);
-                                self.text(t, self.locale.text(b.name_key()), 12., CREAM);
+                                self.sprite(t, icons, b, 36.);
                             });
                         }
                     });
                 } else {
                     self.text(r, self.locale.text("inventory.click"), 16., CREAM);
-                    if stats.bag.iter().any(|&v| v > 0) {
-                        self.text(
-                            r,
-                            self.locale.format(
-                                "inventory.reserve",
-                                &[("count", &stats.bag.iter().sum::<u32>())],
-                            ),
-                            15.,
-                            GOLD,
-                        );
-                    }
                 }
                 r.spawn(column(5.)).with_children(|grid| {
                     for row in 1..4 {
@@ -533,8 +524,8 @@ pub fn hotbar(
             Node {
                 position_type: PositionType::Absolute,
                 width: percent(100),
-                bottom: px(5),
-                ..column(5.)
+                bottom: px(12),
+                ..column(8.)
             },
         ))
         .with_children(|p| {
@@ -546,7 +537,7 @@ pub fn hotbar(
                         ..row()
                     },
                     BackgroundColor(Color::srgba(0.02, 0.04, 0.08, 0.82)),
-                    BorderRadius::all(px(5)),
+                    BorderRadius::all(px(10)),
                 ))
                 .with_children(|q| {
                     for i in 0..4 {
@@ -567,11 +558,11 @@ pub fn hotbar(
             }
             p.spawn((
                 Node {
-                    padding: UiRect::axes(px(12), px(4)),
+                    padding: UiRect::axes(px(16), px(6)),
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.02, 0.04, 0.08, 0.84)),
-                BorderRadius::all(px(5)),
+                BorderRadius::all(px(10)),
             ))
             .with_children(|q| {
                 ui.text(
@@ -595,11 +586,13 @@ pub fn hotbar(
             });
             p.spawn((
                 Node {
-                    padding: UiRect::all(px(5)),
+                    padding: UiRect::all(px(8)),
+                    border: UiRect::all(px(1)),
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.02, 0.04, 0.08, 0.86)),
-                BorderRadius::all(px(16)),
+                BorderRadius::all(px(18)),
+                BorderColor::all(Color::srgb_u8(132, 119, 90)),
             ))
             .with_children(|q| ui.slots(q, s, &icons, 0, None, &s.pack.0[0]));
         });
@@ -639,6 +632,25 @@ mod tests {
         m.item(&mut s, 10, false, true);
         assert_eq!(s.stats.pack.get(0).unwrap().count, 10);
         assert_eq!(s.stats.pack.count(Block::Dirt), 11);
+    }
+    #[test]
+    fn creative_catalog_covers_every_world_block() {
+        let mut s = Session::default();
+        s.stats.creative = true;
+        let mut menu = Menu::default();
+        let mut count = 0;
+        for (i, b) in Block::ALL.into_iter().enumerate() {
+            assert_eq!(i, b as usize);
+            if !b.catalog() {
+                continue;
+            }
+            count += 1;
+            menu.picked = Some(Pick::Catalog(b));
+            menu.item(&mut s, 0, false, false);
+            assert_eq!(s.stats.at(0), Some(b));
+            assert!(s.stats.pack.valid());
+        }
+        assert_eq!(count, 20);
     }
     #[test]
     fn survival_cannot_spawn_catalog_items() {

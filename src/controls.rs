@@ -21,10 +21,12 @@ pub enum CommandKey {
     Debug,
     Throw,
     Heal,
+    Sit,
+    Lie,
 }
 use CommandKey::*;
 use KeyCode::*;
-pub const ACTIONS: [(CommandKey, &str, KeyCode); 18] = [
+pub const ACTIONS: [(CommandKey, &str, KeyCode); 20] = [
     (Forward, "controls.forward", KeyW),
     (Back, "controls.back", KeyS),
     (Left, "controls.left", KeyA),
@@ -43,6 +45,8 @@ pub const ACTIONS: [(CommandKey, &str, KeyCode); 18] = [
     (Debug, "controls.debug", F3),
     (Throw, "controls.throw", KeyQ),
     (Heal, "controls.heal", KeyR),
+    (Sit, "controls.sit", KeyX),
+    (Lie, "controls.lie", KeyZ),
 ];
 
 // Store stable physical key names, not platform-specific scan codes.
@@ -199,6 +203,8 @@ impl Controls {
     }
     fn decode(text: &str) -> Option<Self> {
         let names = if let Ok(names) = ron::from_str::<[String; ACTIONS.len()]>(text) {
+            names.to_vec()
+        } else if let Ok(names) = ron::from_str::<[String; 18]>(text) {
             names.to_vec()
         } else if let Ok(names) = ron::from_str::<[String; 17]>(text) {
             names.to_vec()

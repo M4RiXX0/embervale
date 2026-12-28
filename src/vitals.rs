@@ -307,49 +307,110 @@ pub struct StaminaTrack;
 #[derive(Component)]
 pub struct StaminaFill;
 
+#[derive(Component)]
+pub struct EnergyValue;
+
 pub fn stamina(
     mut commands: Commands,
     session: Res<Session>,
     cursor: Single<&CursorOptions>,
+    assets: Res<AssetServer>,
     track: Query<Entity, With<StaminaTrack>>,
-    mut fill: Query<&mut Node, With<StaminaFill>>,
+    mut fill: Query<(&mut Node, &mut ImageNode), With<StaminaFill>>,
+    mut label: Query<&mut Text, With<EnergyValue>>,
 ) {
     let s = &session.stats;
-    let fraction = s.training.stamina / s.max_stamina();
-    if session.menu || cursor.visible || s.creative || fraction >= 1. {
+    if session.menu || cursor.visible || s.creative {
         for id in &track {
             commands.entity(id).despawn();
         }
         return;
     }
-    let width = percent(100. * fraction);
-    if let Ok(mut bar) = fill.single_mut() {
-        bar.width = width;
+    let exhausted = s.training.exhaustion > 0.;
+    let fraction = if exhausted {
+        1.
+    } else {
+        s.training.stamina / s.max_stamina()
+    };
+    let width = (492. * fraction).round();
+    let max = s.max_stamina();
+    let value = format!("{} / {}", (s.training.stamina.ceil()).min(max), max);
+    let texture = if exhausted {
+        "ui/hud/depleted.png"
+    } else {
+        "ui/hud/energy.png"
+    };
+    let rect = Rect::new(0., 0., width, 52.);
+    if let Ok((mut node, mut image)) = fill.single_mut() {
+        if node.width != px(width / 2.) {
+            node.width = px(width / 2.);
+            image.rect = Some(rect);
+        }
+        let handle = assets.load(texture);
+        if image.image != handle {
+            image.image = handle;
+        }
+        if let Ok(mut text) = label.single_mut()
+            && text.0 != value
+        {
+            text.0 = value;
+        }
         return;
     }
     commands
         .spawn((
             StaminaTrack,
+            ImageNode::new(assets.load("ui/hud/reserve.png")),
             Node {
                 position_type: PositionType::Absolute,
-                left: px(110),
-                top: px(110),
-                width: px(230),
-                height: px(9),
-                padding: UiRect::all(px(2)),
+                left: px(84),
+                top: px(76),
+                width: px(246),
+                height: px(26),
                 ..default()
             },
-            BackgroundColor(Color::srgb_u8(9, 24, 35)),
-            BorderRadius::all(px(5)),
         ))
-        .with_child((
-            StaminaFill,
-            Node {
-                width,
-                height: percent(100),
-                ..default()
-            },
-            BackgroundColor(Color::srgb_u8(100, 233, 165)),
-            BorderRadius::all(px(4)),
-        ));
+        .with_children(|p| {
+            p.spawn((
+                StaminaFill,
+                ImageNode {
+                    rect: Some(rect),
+                    ..ImageNode::new(assets.load(texture))
+                },
+                Node {
+                    position_type: PositionType::Absolute,
+                    width: px(width / 2.),
+                    height: px(26),
+                    ..default()
+                },
+            ));
+            for (x, w, text) in [(62., 30., "EN".to_owned()), (151., 76., value)] {
+                p.spawn(Node {
+                    position_type: PositionType::Absolute,
+                    left: px(x),
+                    width: px(w),
+                    height: px(26),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    ..default()
+                })
+                .with_children(|c| {
+                    let mut t = c.spawn((
+                        Text::new(text),
+                        TextFont {
+                            font: assets.load("ui/menu/Lato-Bold.ttf"),
+                            font_size: 15.,
+                            ..default()
+                        },
+                        TextShadow {
+                            offset: Vec2::ONE,
+                            color: Color::BLACK,
+                        },
+                    ));
+                    if x > 100. {
+                        t.insert(EnergyValue);
+                    }
+                });
+            }
+        });
 }

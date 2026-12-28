@@ -34,15 +34,11 @@ impl Stats {
     pub fn level(&self) -> u32 {
         1 + self.xp / 100
     }
-    pub(super) fn adapt(&mut self, race: Race, legacy: bool) {
-        if !legacy && self.race == race {
+    pub(super) fn adapt(&mut self, race: Race) {
+        if self.race == race {
             return;
         }
-        let old = if legacy {
-            Pools { hp: 20, mp: 100 }
-        } else {
-            self.pools()
-        };
+        let old = self.pools();
         self.race = race;
         let new = self.pools();
         self.hp = (self.hp * new.hp / old.hp).max(u32::from(self.hp > 0));
@@ -51,6 +47,7 @@ impl Stats {
     pub fn restore(&mut self) {
         let max = self.pools();
         self.training.stamina = self.max_stamina();
+        self.training.exhaustion = 0.;
         self.sprinting = false;
         self.hp = max.hp;
         self.mana.0 = max.mp as f32;
@@ -112,12 +109,12 @@ mod tests {
     fn changing_profile_preserves_damage() {
         let mut s = Stats {
             hp: 10,
-            mana: super::super::Mana(50.),
+            mana: super::super::Mana(5.),
             ..Default::default()
         };
-        s.adapt(Race::Dwarf, true);
+        s.adapt(Race::Dwarf);
         assert_eq!((s.hp, s.mana.0), (14, 3.));
-        s.adapt(Race::Human, false);
+        s.adapt(Race::Human);
         assert_eq!((s.hp, s.mana.0), (10, 5.));
         s.gain(210);
         assert_eq!((s.hp, s.mana.0), (14, 9.));

@@ -30,13 +30,12 @@ pub fn assets() -> &'static Path {
 pub fn data() -> &'static Path {
     static ROOT: OnceLock<PathBuf> = OnceLock::new();
     ROOT.get_or_init(|| {
-        if let Some(dir) = var("EMBERVALE_DATA").or_else(|| var("KRESOWIR_DATA")) {
+        if let Some(dir) = var("EMBERVALE_DATA") {
             return dir;
         }
         let base = assets().parent().unwrap();
         if base.join("Cargo.toml").is_file()
-            || base.join("saves-v12").is_dir()
-            || base.join("saves").is_dir()
+            || base.join(crate::library::SAVE_DIR).is_dir()
             || base.join("portable.txt").is_file()
         {
             return base.to_owned();
@@ -48,16 +47,8 @@ pub fn data() -> &'static Path {
         } else {
             var("XDG_DATA_HOME").or_else(|| var("HOME").map(|p| p.join(".local/share")))
         };
-        user.map(|p| {
-            let current = p.join("Embervale");
-            let legacy = p.join("Kresowir");
-            if !current.exists() && legacy.is_dir() {
-                legacy
-            } else {
-                current
-            }
-        })
-        .unwrap_or_else(|| base.to_owned())
+        user.map(|p| p.join("Embervale"))
+            .unwrap_or_else(|| base.to_owned())
     })
 }
 pub fn settings(file: &str, content: String) -> std::io::Result<()> {

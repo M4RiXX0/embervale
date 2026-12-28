@@ -1,0 +1,442 @@
+use super::{Session, Spell};
+use bevy::{input::mouse::AccumulatedMouseMotion, prelude::*, window::CursorOptions};
+
+#[derive(Resource, Default)]
+pub struct Wheel {
+    preview: bool,
+    open: bool,
+    released: bool,
+    offset: Vec2,
+}
+impl Wheel {
+    pub fn new(preview: bool) -> Self {
+        Self {
+            preview,
+            ..default()
+        }
+    }
+    fn hovered(&self) -> Option<Spell> {
+        let p = self.offset;
+        if p.length_squared() < 72. * 72. {
+            return None;
+        }
+        Some(if p.x.abs() > p.y.abs() {
+            if p.x > 0. {
+                Spell::Lantern
+            } else {
+                Spell::Heal
+            }
+        } else if p.y > 0. {
+            Spell::Ward
+        } else {
+            Spell::Spark
+        })
+    }
+    fn update(&mut self, pressed: bool, held: bool, delta: Vec2, level: u32) -> Option<Spell> {
+        self.released = false;
+        if pressed {
+            self.open = true;
+            self.offset = Vec2::ZERO;
+        }
+        if !self.open {
+            return None;
+        }
+        self.offset = (self.offset + delta).clamp_length_max(169.);
+        if held {
+            return None;
+        }
+        self.open = false;
+        self.released = true;
+        self.hovered().filter(|spell| spell.level() <= level)
+    }
+}
+pub fn free_input(w: Res<Wheel>) -> bool {
+    !w.open && !w.released
+}
+pub fn select(
+    mut w: ResMut<Wheel>,
+    mut session: ResMut<Session>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    motion: Res<AccumulatedMouseMotion>,
+    cursor: Single<&CursorOptions>,
+    window: Single<&Window>,
+    scale: Res<UiScale>,
+) {
+    if w.preview {
+        if std::env::args().any(|arg| arg == "--wheel-motion") {
+            w.offset = if w.open {
+                Vec2::new(-w.offset.y, w.offset.x)
+            } else {
+                Vec2::new(115., -34.)
+            };
+            w.open = true;
+            return;
+        }
+        w.open = true;
+        w.offset = Vec2::new(115., -34.);
+        return;
+    }
+    if session.menu || session.stats.creative || cursor.visible || !window.focused {
+        w.open = false;
+        w.released = false;
+        return;
+    }
+    let button = MouseButton::Middle;
+    if let Some(spell) = w.update(
+        mouse.just_pressed(button),
+        mouse.pressed(button),
+        motion.delta / scale.0,
+        session.stats.level(),
+    ) {
+        session.stats.spell = spell;
+    }
+}
+
+#[derive(Component)]
+pub struct Dial;
+#[derive(Component)]
+pub struct Pointer;
+#[derive(Component)]
+pub struct Frames([Handle<Image>; 5]);
+#[derive(Component, Clone, Copy)]
+pub enum Detail {
+    Name,
+    Info,
+    Hint,
+}
+
+#[derive(Default, PartialEq, Clone, Copy)]
+pub struct Status {
+    spell: Spell,
+    hover: Option<Spell>,
+    open: bool,
+    level: u32,
+    ready: bool,
+    remaining: u32,
+    light: u32,
+    ward: u32,
+}
+const GOLD: Color = Color::srgb_u8(255, 218, 148);
+const SILVER: Color = Color::srgb_u8(194, 214, 228);
+fn rect(x: f32, y: f32, w: f32, h: f32) -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        left: px(x),
+        top: px(y),
+        width: px(w),
+        height: px(h),
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::Center,
+        ..default()
+    }
+}
+fn label(
+    p: &mut ChildSpawnerCommands,
+    assets: &AssetServer,
+    node: Node,
+    text: impl Into<String>,
+    size: f32,
+    color: Color,
+) {
+    labelled(p, assets, node, text, size, color, ());
+}
+fn labelled(
+    p: &mut ChildSpawnerCommands,
+    assets: &AssetServer,
+    node: Node,
+    text: impl Into<String>,
+    size: f32,
+    color: Color,
+    tag: impl Bundle,
+) {
+    p.spawn(node).with_child((
+        tag,
+        Text::new(text),
+        TextFont {
+            font: assets.load("ui/menu/Lato-Bold.ttf"),
+            font_size: size,
+            ..default()
+        },
+        TextColor(color),
+        TextShadow {
+            offset: Vec2::ONE,
+            color: Color::BLACK,
+        },
+    ));
+}
+fn icon(
+    p: &mut ChildSpawnerCommands,
+    assets: &AssetServer,
+    spell: Spell,
+    node: Node,
+    bright: bool,
+) {
+    let mut image = ImageNode::new(assets.load(format!("ui/hud/sigil{}.png", spell as usize)));
+    if !bright {
+        image.color = Color::srgba(0.6, 0.65, 0.72, 0.45);
+    }
+    p.spawn((image, node));
+}
+fn dot(w: &Wheel) -> Node {
+    rect(185. + w.offset.x, 185. + w.offset.y, 10., 10.)
+}
+pub fn move_pointer(w: Res<Wheel>, mut pointer: Query<&mut Node, With<Pointer>>) {
+    if let Ok(mut node) = pointer.single_mut() {
+        node.set_if_neq(dot(&w));
+    }
+}
+#[allow(clippy::too_many_arguments)]
+pub fn hud(
+    mut commands: Commands,
+    s: Res<Session>,
+    cursor: Single<&CursorOptions>,
+    w: Res<Wheel>,
+    ui: (
+        Res<AssetServer>,
+        Res<crate::Controls>,
+        Res<crate::i18n::Locale>,
+    ),
+    mut cache: Local<Option<Status>>,
+    roots: Query<Entity, With<Dial>>,
+    mut frames: Query<(&Frames, &mut ImageNode)>,
+    mut details: Query<(&Detail, &mut Text)>,
+) {
+    let (assets, controls, locale) = ui;
+    let m = &s.encounter.magic;
+    let spell = s.stats.spell;
+    let hover = w.open.then(|| w.hovered()).flatten();
+    let shown = hover.unwrap_or(spell);
+    let state =
+        (!s.menu && !s.stats.creative && (!cursor.visible || w.preview)).then_some(Status {
+            spell,
+            hover,
+            open: w.open,
+            level: s.stats.level(),
+            ready: s.stats.mana.0 >= shown.cost() as f32,
+            remaining: (m.cooldowns[shown as usize] * 10.).ceil() as u32,
+            light: m.light.ceil() as u32,
+            ward: m.ward.ceil() as u32,
+        });
+    if *cache == state && !locale.is_changed() && !controls.is_changed() {
+        return;
+    }
+    let frame = hover.map_or(0, |spell| spell as usize + 1);
+    let info = |v: Status| {
+        if shown.level() > v.level {
+            format!("{} {}", locale.text("hud.level"), shown.level())
+        } else if v.remaining > 0 {
+            format!("{:.1} s", v.remaining as f32 / 10.)
+        } else {
+            format!("{} MP  ·  {} s", shown.cost(), shown.cooldown())
+        }
+    };
+    if let (Some(old), Some(v)) = (*cache, state)
+        && old.open
+        && v.open
+        && old.level == v.level
+        && old.spell == v.spell
+        && !locale.is_changed()
+        && !controls.is_changed()
+        && let Ok((frames, mut image)) = frames.single_mut()
+    {
+        if old.hover != v.hover {
+            image.image = frames.0[frame].clone();
+        }
+        for (detail, mut text) in &mut details {
+            let value = match detail {
+                Detail::Name => locale.text(shown.key()).to_string(),
+                Detail::Info => info(v),
+                Detail::Hint => locale.text(&format!("{}_hint", shown.key())).to_string(),
+            };
+            if text.0 != value {
+                text.0 = value;
+            }
+        }
+        *cache = state;
+        return;
+    }
+    *cache = state;
+    for id in &roots {
+        commands.entity(id).despawn();
+    }
+    let Some(v) = state else { return };
+    let timer = format!("{:.1} s", v.remaining as f32 / 10.);
+    let font = &*assets;
+    if v.open {
+        commands
+            .spawn((
+                Dial,
+                GlobalZIndex(90),
+                Node {
+                    width: percent(100),
+                    height: percent(100),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.01, 0.025, 0.06, 0.62)),
+            ))
+            .with_children(|p| {
+                let frames = Frames(std::array::from_fn(|i| {
+                    assets.load(format!("ui/hud/wheel{i}.png"))
+                }));
+                p.spawn((
+                    ImageNode::new(frames.0[frame].clone()),
+                    frames,
+                    Node {
+                        width: px(380),
+                        height: px(380),
+                        ..default()
+                    },
+                ))
+                .with_children(|p| {
+                    for (i, (x, y)) in [(190., 65.), (315., 190.), (190., 315.), (65., 190.)]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let a = Spell::ALL[i];
+                        let known = a.level() <= v.level;
+                        icon(p, font, a, rect(x - 21., y - 38., 42., 42.), known);
+                        label(
+                            p,
+                            font,
+                            rect(x - 57., y + 4., 114., 20.),
+                            locale.text(a.key()),
+                            16.,
+                            if a == v.spell { GOLD } else { Color::WHITE },
+                        );
+                        let cost = if known {
+                            format!("{} MP", a.cost())
+                        } else {
+                            format!("{} {}", locale.text("hud.level"), a.level())
+                        };
+                        label(
+                            p,
+                            font,
+                            rect(x - 54., y + 24., 108., 18.),
+                            cost,
+                            13.,
+                            SILVER,
+                        );
+                    }
+                    let info = info(v);
+                    labelled(
+                        p,
+                        font,
+                        rect(124., 159., 132., 32.),
+                        locale.text(shown.key()),
+                        20.,
+                        GOLD,
+                        Detail::Name,
+                    );
+                    labelled(
+                        p,
+                        font,
+                        rect(126., 192., 128., 26.),
+                        info,
+                        14.,
+                        SILVER,
+                        Detail::Info,
+                    );
+                    label(
+                        p,
+                        font,
+                        rect(-75., -38., 530., 32.),
+                        locale.text("magic.title"),
+                        23.,
+                        GOLD,
+                    );
+                    labelled(
+                        p,
+                        font,
+                        rect(-90., 386., 560., 25.),
+                        locale.text(&format!("{}_hint", shown.key())),
+                        17.,
+                        Color::WHITE,
+                        Detail::Hint,
+                    );
+                    label(
+                        p,
+                        font,
+                        rect(-90., 414., 560., 24.),
+                        locale.text("magic.choose"),
+                        15.,
+                        GOLD,
+                    );
+                    p.spawn((
+                        Pointer,
+                        dot(&w),
+                        BorderRadius::all(px(5)),
+                        BackgroundColor(Color::WHITE),
+                        BorderColor::all(GOLD),
+                    ));
+                });
+            });
+        return;
+    }
+    let mut badge = rect(0., 14., 88., 88.);
+    badge.left = Val::Auto;
+    badge.right = px(20);
+    commands
+        .spawn((
+            Dial,
+            badge,
+            ImageNode::new(assets.load("ui/hud/medallion.png")),
+        ))
+        .with_children(|p| {
+            icon(
+                p,
+                font,
+                spell,
+                rect(19., 16., 50., 50.),
+                v.ready && v.remaining == 0,
+            );
+            if v.remaining > 0 {
+                label(p, font, rect(0., 26., 88., 28.), timer, 19., Color::WHITE);
+            }
+            let key = controls.label(crate::Key::Heal, &locale);
+            let width = (key.len() as f32 * 9. + 16.).max(32.);
+            let mut tab = rect(44. - width / 2., 68., width, 24.);
+            tab.border = UiRect::all(px(1));
+            p.spawn((
+                tab,
+                BorderRadius::all(px(8)),
+                BackgroundColor(Color::srgb_u8(14, 26, 41)),
+                BorderColor::all(GOLD),
+            ))
+            .with_children(|q| label(q, font, rect(0., 0., width - 2., 22.), key, 15., GOLD));
+            let mut y = 96.;
+            for (a, n) in [(Spell::Lantern, v.light), (Spell::Ward, v.ward)] {
+                if n > 0 {
+                    label(
+                        p,
+                        font,
+                        rect(-55., y, 151., 20.),
+                        format!("{} · {n} s", locale.text(a.key())),
+                        14.,
+                        SILVER,
+                    );
+                    y += 21.;
+                }
+            }
+        });
+}
+
+#[test]
+fn release_selects_only_unlocked_sectors() {
+    let mut w = Wheel::default();
+    assert_eq!(w.update(true, true, Vec2::X * 128., 3), None);
+    assert_eq!(w.hovered(), Some(Spell::Lantern));
+    assert_eq!(w.update(false, false, Vec2::NEG_X * 128., 3), None);
+    for (delta, expected) in [
+        (Vec2::NEG_Y, Some(Spell::Spark)),
+        (Vec2::X, Some(Spell::Lantern)),
+        (Vec2::Y, Some(Spell::Ward)),
+        (Vec2::NEG_X, Some(Spell::Heal)),
+        (Vec2::ZERO, None),
+    ] {
+        assert_eq!(w.update(true, true, delta * 125., 3), None);
+        assert_eq!(w.update(false, false, Vec2::ZERO, 3), expected);
+    }
+    assert_eq!(w.update(true, false, Vec2::NEG_X * 145., 1), None);
+}

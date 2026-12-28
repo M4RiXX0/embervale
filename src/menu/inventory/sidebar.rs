@@ -15,8 +15,7 @@ impl Style<'_> {
             .workshop
             .map(|i| if stats.creative { i.max(4) } else { i });
         let training = m.training && !stats.creative;
-        let book = m.spellbook && !stats.creative;
-        let width = if stats.creative { 185. } else { 90. };
+        let width = if stats.creative { 185. } else { 122. };
         p.spawn(Node {
             column_gap: px(7),
             ..row()
@@ -26,7 +25,7 @@ impl Style<'_> {
                 q,
                 self.locale.text("inventory.armor"),
                 Action::Workshop(None),
-                page.is_none() && !training && !book,
+                page.is_none() && !training,
                 width,
             );
             if !stats.creative {
@@ -35,13 +34,6 @@ impl Style<'_> {
                     self.locale.text("rpg.title"),
                     Action::Training,
                     training,
-                    width,
-                );
-                self.button(
-                    q,
-                    self.locale.text("magic.tab"),
-                    Action::Spellbook,
-                    book,
                     width,
                 );
             }
@@ -55,59 +47,13 @@ impl Style<'_> {
                 );
             }
         });
-        if book {
-            self.spellbook(p, stats);
-        } else if training {
+        if training {
             self.training_panel(p, stats);
         } else if let Some(page) = page {
             self.workshop(p, stats, page, icons);
         } else {
             self.armor(p, stats, m, icons);
         }
-    }
-    fn spellbook(&self, p: &mut ChildSpawnerCommands, s: &Stats) {
-        self.text(
-            p,
-            format!(
-                "{}   ·   {} / {} MP",
-                self.locale.text("magic.title"),
-                s.mana.0 as u32,
-                s.pools().mp
-            ),
-            21.,
-            GOLD,
-        );
-        for spell in crate::magic::Spell::ALL {
-            let known = s.level() >= spell.level();
-            let active = s.spell == spell;
-            self.list_entry(p, Action::Prepare(spell), active, |r| {
-                let tint = if known {
-                    spell.color()
-                } else {
-                    Color::srgb_u8(149, 162, 183)
-                };
-                r.spawn(Node {
-                    align_items: AlignItems::Start,
-                    ..column(2.)
-                })
-                .with_children(|col| {
-                    self.text(col, self.locale.text(spell.key()), 18., tint);
-                    self.text(
-                        col,
-                        self.locale.text(&format!("{}_hint", spell.key())),
-                        14.,
-                        CREAM,
-                    );
-                });
-                let cost = if known {
-                    format!("{} MP", spell.cost())
-                } else {
-                    format!("{} {}", self.locale.text("hud.level"), spell.level())
-                };
-                self.text(r, cost, 16., tint);
-            });
-        }
-        self.text(p, self.locale.text("magic.choose"), 15., GOLD);
     }
     fn list_entry(
         &self,
@@ -272,7 +218,12 @@ impl Style<'_> {
                                         Layer::Wood => (Block::Planks, n),
                                     };
                                     self.sprite(t, icons, b, 24.);
-                                    self.text(t, format!("{}/{need}", s.pack.count(b)), 14., GOLD);
+                                    self.text(
+                                        t,
+                                        format!("{}/{need}", s.pack.material_count(b)),
+                                        14.,
+                                        GOLD,
+                                    );
                                     if layer == Layer::Iron {
                                         self.text(t, format!("Fe {}/{n}", s.gear.iron), 14., GOLD);
                                     } else {
@@ -304,8 +255,12 @@ impl Style<'_> {
                             q,
                             format!(
                                 "{}  {}/{n}",
-                                self.locale.text(input.name_key()),
-                                s.pack.count(input)
+                                self.locale.text(if input == Block::Wood {
+                                    "gear.wood"
+                                } else {
+                                    input.name_key()
+                                }),
+                                s.pack.material_count(input)
                             ),
                             15.,
                             GOLD,
@@ -334,7 +289,7 @@ impl Style<'_> {
                                     self.sprite(t, icons, b, 22.);
                                     self.text(
                                         t,
-                                        format!("{}/{}", s.pack.count(b), need),
+                                        format!("{}/{}", s.pack.material_count(b), need),
                                         13.,
                                         GOLD,
                                     );

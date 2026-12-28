@@ -157,7 +157,7 @@ fn horizon(distance: i32) -> DistanceFog {
         color: Color::linear_rgb(0.51, 0.69, 0.86),
         directional_light_color: Color::NONE,
         falloff: FogFalloff::Linear {
-            start: reach * 0.46,
+            start: reach * 0.78,
             end: reach * 0.96,
         },
         ..default()
@@ -434,7 +434,7 @@ mod tests {
                         world.query::<(&DirectionalLight, &bevy::light::CascadeShadowConfig)>();
                     let (sun, cascades) = sun.single(world).unwrap();
                     assert!(sun.shadows_enabled);
-                    assert_eq!(cascades.bounds.len(), if quality { 4 } else { 3 });
+                    assert_eq!(cascades.bounds.len(), if quality { 4 } else { 2 });
                     assert_eq!(world.query::<&SkyShell>().iter(world).count(), 1);
                 }
             }
@@ -505,7 +505,8 @@ mod tests {
             let FogFalloff::Linear { start, end } = horizon(d).falloff else {
                 panic!()
             };
-            assert!(start > 6. && start < end && end < (d * crate::world::CHUNK) as f32);
+            let reach = (d * crate::world::CHUNK) as f32;
+            assert!(start >= reach * 0.75 && start < end && end < reach);
         }
     }
 }

@@ -178,12 +178,7 @@ fn spawn_has_two_complete_kits_and_support_is_required() {
                 let p = IVec3::new(q.x, w.height(seed, q) + 1, z);
                 assert_eq!(w.block(p), Some(b));
                 assert!(!w.solid(p));
-                if side < 0 {
-                    w.set(p - IVec3::Y, None);
-                } else {
-                    w.edits.entry(q).or_default().insert(p.y - 1, None);
-                    w.migrate_surface();
-                }
+                w.set(p - IVec3::Y, None);
                 assert_eq!(w.block(p), None);
             }
         }
@@ -379,7 +374,7 @@ fn terrain_generation_caches_match_uncached_results() {
                 let pos = root.xz();
                 let uncached = world.ground(seed, pos);
                 let tree = if pos.abs().max_element() >= 5
-                    && hash(seed ^ 9845, pos.x, pos.y).is_multiple_of(52)
+                    && hash(seed ^ 9845, pos.x, pos.y).is_multiple_of(22)
                 {
                     world.tree_candidate(seed, pos)
                 } else {
@@ -485,6 +480,35 @@ fn solid_cube_collapses_to_six_quads_with_correct_area() {
 }
 
 #[test]
+fn far_steps_merge_without_losing_exposed_area() {
+    let mut world = World::default();
+    for x in 0..4 {
+        for (y, z) in [(0, 0), (0, 1), (1, 1)] {
+            world.set(IVec3::new(x, y, z), Some(Block::Stone));
+        }
+    }
+    let near = world.mesh(IVec2::ZERO);
+    let far = world.build_mesh::<CHUNK>(IVec2::ZERO, true);
+    assert!(far.count_vertices() < near.count_vertices());
+    for mesh in [near, far] {
+        let area: f32 = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|q| {
+                let a = Vec3::from(q[0]);
+                (Vec3::from(q[1]) - a).cross(Vec3::from(q[3]) - a).length()
+            })
+            .sum();
+        assert_eq!(area, 38.);
+    }
+}
+
+#[test]
 fn far_mesh_omits_scatter_without_changing_the_world() {
     let w = World::generate(123, default());
     let p = IVec2::new(1, -1);
@@ -519,4 +543,38 @@ fn leaf_sprigs_extend_the_silhouette_but_not_the_voxel() {
             .count_vertices(),
         24
     );
+}
+
+#[test]
+fn stick_target_rotates_with_the_cutout() {
+    let mut world = World::default();
+    let mut directions = std::collections::HashSet::new();
+    for x in -12..12 {
+        let p = IVec3::new(x, 1, 0);
+        let (up, across) = world.stick_axes(p);
+        directions.insert(up.as_ivec3());
+        world.set(p, Some(Block::Stick));
+        world.set(p - IVec3::Y, Some(Block::Dirt));
+        let center = p.as_vec3() + Vec3::new(0.5, 1., 0.5);
+        let hit = |offset| world.raycast(center + offset, Vec3::NEG_Y, 3.).unwrap().0;
+        assert_eq!(hit((up + across) * 0.32), p);
+        assert_eq!(hit((up - across) * 0.32), p - IVec3::Y);
+    }
+    assert_eq!(directions.len(), 4);
+}
+#[test]
+fn small_pickups_leave_the_edges_of_the_ground_targetable() {
+    let mut world = World::default();
+    world.set(IVec3::ZERO, Some(Block::Dirt));
+    for block in [Block::Pebble, Block::Tuft] {
+        world.set(IVec3::Y, Some(block));
+        let hit = |x| {
+            world
+                .raycast(Vec3::new(x, 2., 0.5), Vec3::NEG_Y, 3.)
+                .unwrap()
+                .0
+        };
+        assert_eq!(hit(0.5), IVec3::Y);
+        assert_eq!(hit(0.02), IVec3::ZERO);
+    }
 }

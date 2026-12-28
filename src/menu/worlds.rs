@@ -75,11 +75,15 @@ impl Menu {
                 return;
             }
             Create => {
-                match library::named(&library::root(), &self.name, None) {
-                    Ok((id, file)) => {
+                match library::new_world(
+                    &library::root(),
+                    &self.name,
+                    locale.text("world.new_name"),
+                ) {
+                    Ok((id, file, title)) => {
                         s.file = file;
                         s.slot = id;
-                        s.title = self.name.trim().to_owned();
+                        s.title = title;
                         self.launch = Some(true);
                     }
                     Err(e) => {
@@ -231,7 +235,9 @@ impl Style<'_> {
             16.,
             CREAM,
         );
-        let text = if m.name.is_empty() {
+        let text = if m.page == Page::Create && m.name.trim().is_empty() {
+            self.locale.text("world.new_name").to_owned()
+        } else if m.name.is_empty() {
             self.locale.text("world.type").to_string()
         } else {
             format!("{}{}", m.name, if m.editing { "│" } else { "" })

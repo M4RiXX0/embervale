@@ -272,8 +272,8 @@ impl Style<'_> {
             ..row()
         })
         .with_children(|q| {
-            for group in ACTIONS.chunks(9) {
-                q.spawn(column(5.)).with_children(|c| {
+            for group in ACTIONS.chunks(10) {
+                q.spawn(column(2.)).with_children(|c| {
                     for &(a, title, _) in group {
                         c.spawn(Node {
                             width: px(294),

@@ -11,8 +11,15 @@ fn fragment(v: prepass_io::VertexOutput) -> prepass_io::FragmentOutput {
 #else
 fn fragment(v: prepass_io::VertexOutput) {
 #endif
-    let alpha = textureSampleBias(base_color_texture, base_color_sampler, v.uv, view.mip_bias).a;
-    if alpha < 0.5 { discard; }
+    // Dirt through LogTop are fully opaque. Keep derivatives uniform across
+    // quad lanes even when the texture access is skipped for solid terrain.
+    let dx = dpdx(v.uv);
+    let dy = dpdy(v.uv);
+    if v.uv.x >= 6.0 / 42.0 {
+        let bias = exp2(view.mip_bias);
+        let alpha = textureSampleGrad(base_color_texture, base_color_sampler, v.uv, dx * bias, dy * bias).a;
+        if alpha < 0.5 { discard; }
+    }
 #ifdef PREPASS_FRAGMENT
     var out: prepass_io::FragmentOutput;
 #ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION

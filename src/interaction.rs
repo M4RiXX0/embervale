@@ -4,6 +4,202 @@ use crate::{
     world::{Block, World},
 };
 use bevy::prelude::*;
+
+#[derive(Component)]
+pub struct FallingTree(Vec<(IVec3, Block)>);
+
+pub fn falling_trees(
+    mut commands: Commands,
+    session: Res<game::Session>,
+    world: Res<World>,
+    graphics: Res<crate::graphics::Graphics>,
+    eye: Single<&Transform, With<player::Player>>,
+    art: (ResMut<Assets<Mesh>>, Res<crate::TerrainMaterial>),
+    mut trees: Query<
+        (Entity, &mut FallingTree, &mut Transform, &mut Mesh3d),
+        Without<player::Player>,
+    >,
+) {
+    let (mut meshes, material) = art;
+    let mut existing = trees.iter_mut();
+    if !session.menu {
+        for tree in &world.forest.down {
+            let pose = tree.pose(world.settings, eye.translation);
+            if pose.translation.distance_squared(eye.translation)
+                > ((graphics.distance * crate::world::CHUNK + 40) as f32).powi(2)
+            {
+                continue;
+            }
+            if let Some((id, mut model, mut tf, mut mesh)) = existing.next() {
+                *tf = pose;
+                if model.0 != tree.parts {
+                    model.0.clone_from(&tree.parts);
+                    mesh.0 = meshes.add(tree.mesh());
+                    commands
+                        .entity(id)
+                        .remove::<bevy::camera::primitives::Aabb>();
+                }
+            } else {
+                commands.spawn((
+                    Mesh3d(meshes.add(tree.mesh())),
+                    MeshMaterial3d(material.1.clone()),
+                    pose,
+                    FallingTree(tree.parts.clone()),
+                ));
+            }
+        }
+    }
+    for (id, ..) in existing {
+        commands.entity(id).despawn();
+    }
+}
+
+pub fn grow_trees(
+    mut world: ResMut<World>,
+    camera: Single<&Transform, With<player::Player>>,
+    time: Res<Time>,
+) {
+    world.advance_forest(time.delta_secs(), camera.translation);
+    for tree in &mut world.forest.down {
+        tree.advance(time.delta_secs());
+    }
+}
+
+fn fell_tree(
+    stats: &mut game::Stats,
+    world: &mut World,
+    hit: IVec3,
+    away: Vec3,
+) -> Result<(), &'static str> {
+    if (!stats.creative && stats.uses(1) == 0) || world.fell(hit, away).is_none() {
+        return Err("hint.down_axe");
+    }
+    stats.wear(1);
+    Ok(())
+}
+
+fn chop(
+    stats: &mut game::Stats,
+    world: &mut World,
+    index: usize,
+    level: i32,
+    point: Vec3,
+) -> Result<(), &'static str> {
+    if stats.creative {
+        world.forest.down.swap_remove(index);
+        return Ok(());
+    }
+    if stats.uses(1) == 0 {
+        return Err("hint.down_axe");
+    }
+    let mut next = world.forest.down[index].clone();
+    let items = next.split(level);
+    if !loot::scatter(stats, world, point, &items) {
+        return Err("error.drop_limit");
+    }
+    if next.parts.is_empty() {
+        world.forest.down.swap_remove(index);
+    } else {
+        world.forest.down[index] = next;
+    }
+    stats.wear(1);
+    Ok(())
+}
+
+#[test]
+fn creative_hand_fells_and_clears_without_drops() {
+    let mut world = World::default();
+    let mut stats = game::Stats {
+        creative: true,
+        ..default()
+    };
+    for x in 0..15 {
+        world.set(IVec3::X * x, Some(Block::Grass));
+    }
+    world.plant_tree(IVec3::Y, Block::OakSapling).unwrap();
+    for _ in 0..3 {
+        world.advance_forest(20., Vec3::splat(18.));
+    }
+    let hit = IVec3::Y * 2;
+    let logs = world.timber(hit).unwrap();
+    assert_eq!(stats.at(0), None);
+    fell_tree(&mut stats, &mut world, hit, Vec3::X).unwrap();
+    assert_eq!(world.block(hit), None);
+    assert_eq!(world.block(IVec3::Y), Some(Block::Wood));
+    assert_eq!(world.forest.down[0].logs(), logs);
+    world.forest.down[0].settle();
+    let (i, y, p) = world
+        .down_hit(Vec3::new(1.5, 4., 0.5), Vec3::NEG_Y, 6.)
+        .unwrap();
+    chop(&mut stats, &mut world, i, y, p).unwrap();
+    assert!(world.forest.down.is_empty() && stats.drops.is_empty());
+    world.set(hit, Some(Block::Wood));
+    assert!(fell_tree(&mut stats, &mut world, hit, Vec3::X).is_err());
+    assert_eq!(world.block(hit), Some(Block::Wood));
+}
+
+#[test]
+fn cutting_and_chopping_are_separate_and_atomic() {
+    use crate::pack::Stack;
+    let mut world = World::default();
+    for x in 0..15 {
+        world.set(IVec3::X * x, Some(Block::Grass));
+    }
+    world.plant_tree(IVec3::Y, Block::BirchSapling).unwrap();
+    for _ in 0..3 {
+        world.advance_forest(20., Vec3::splat(18.));
+    }
+    let mut stats = game::Stats::default();
+    stats.pack.set(0, Some(Stack::tool(1, true, 1)));
+    stats.pack.insert(Block::Dirt, 5000);
+    let hit = IVec3::Y * 2;
+    let n = world.timber(hit).unwrap();
+    fell_tree(&mut stats, &mut world, hit, Vec3::X).unwrap();
+    assert_eq!(world.block(hit), None);
+    assert_eq!(world.block(IVec3::Y), Some(Block::Birch));
+    assert!(stats.drops.is_empty());
+    assert_eq!(stats.pack.count(Block::Birch), 0);
+    assert_eq!(stats.uses(1), 0);
+    let eye = Vec3::new(1.5, 4., 0.5);
+    assert!(world.down_hit(eye, Vec3::NEG_Y, 6.).is_none());
+    world.forest.down[0].advance(2.);
+    let (index, level, point) = world.down_hit(eye, Vec3::NEG_Y, 6.).unwrap();
+    assert!(chop(&mut stats, &mut world, index, level, point).is_err());
+    let barrier = IVec3::new(1, 2, 0);
+    world.set(barrier, Some(Block::Stone));
+    assert!(world.down_hit(eye, Vec3::NEG_Y, 6.).is_none());
+    world.set(barrier, None);
+    stats.pack.set(0, Some(Stack::tool(1, false, 40)));
+    for _ in 0..loot::MAX_DROPS - 1 {
+        assert!(loot::spill(&mut stats, &world, point, Block::Dirt));
+    }
+    assert_eq!(
+        chop(&mut stats, &mut world, index, level, point),
+        Err("error.drop_limit")
+    );
+    assert_eq!(stats.uses(1), 40);
+    assert_eq!(world.forest.down[0].logs(), n);
+    stats.drops.clear();
+    while !world.forest.down.is_empty() {
+        chop(&mut stats, &mut world, index, level, point).unwrap();
+    }
+    assert!(stats.drops.iter().all(|d| d.valid(world.settings)));
+    let count = |block| {
+        stats
+            .drops
+            .iter()
+            .map(|d| d.stack())
+            .filter(|s| s.block == block)
+            .map(|s| s.count)
+            .sum::<u8>()
+    };
+    assert_eq!(count(Block::Birch), n);
+    assert_eq!(count(Block::BirchSapling), 1);
+    for b in [Block::Bark, Block::BirchLeaves, Block::Stick] {
+        assert!(count(b) > 0);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn edit_blocks(
     locale: Res<i18n::Locale>,
@@ -18,6 +214,8 @@ pub fn edit_blocks(
     mut world: ResMut<World>,
     time: Res<Time>,
     wheel: Res<bevy::input::mouse::AccumulatedMouseScroll>,
+    mut release: Local<bool>,
+    mut gather_until: Local<f32>,
 ) {
     if cursor.visible || cursor.is_changed() {
         return;
@@ -49,7 +247,72 @@ pub fn edit_blocks(
     }
     let last = s.mining.take();
     let (camera, player) = *camera;
+    let previous = aim.1.take();
+    let pressed = mouse.pressed(MouseButton::Left);
+    if !pressed || mouse.just_pressed(MouseButton::Left) {
+        *release = false;
+    }
+    if *release || (pressed && time.elapsed_secs() < *gather_until) {
+        aim.0 = None;
+        return;
+    }
+
     if life::interact(&mut s, &world, camera, &mouse) {
+        aim.0 = None;
+        return;
+    }
+    if let Some((index, level, point)) = world.down_hit(camera.translation, *camera.forward(), 6.) {
+        aim.0 = None;
+        aim.1 = Some((index, world.forest.down[index].logs()));
+        if s.stats.creative {
+            if mouse.just_pressed(MouseButton::Left) {
+                chop(&mut s.stats, &mut world, index, level, point).unwrap();
+                aim.1 = None;
+                *release = true;
+            }
+            return;
+        }
+        if !pressed || s.stats.uses(1) == 0 {
+            return;
+        }
+        let progress = last
+            .filter(|_| previous == aim.1)
+            .map_or(0., |(_, fraction)| fraction)
+            + time.delta_secs().min(0.1)
+                * if s.stats.held().is_some_and(|(_, c)| c.basic) {
+                    0.95
+                } else {
+                    1.65
+                };
+        if progress < 1. {
+            s.mining = Some((point.floor().as_ivec3(), progress));
+            return;
+        }
+        match chop(&mut s.stats, &mut world, index, level, point) {
+            Err(key) => {
+                s.notify(key);
+                *release = true;
+            }
+            Ok(()) => {
+                if s.stats.uses(1) == 0 {
+                    s.notify(
+                        locale.format("play.broken", &[("tool", &locale.text(&game::tool(1).key))]),
+                    );
+                    *release = true;
+                }
+                if world
+                    .down_hit(camera.translation, *camera.forward(), 6.)
+                    .is_none()
+                {
+                    *release = true;
+                }
+                aim.1 = None;
+            }
+        }
+        return;
+    }
+    if previous.is_some() && pressed && !mouse.just_pressed(MouseButton::Left) {
+        *release = true;
         aim.0 = None;
         return;
     }
@@ -59,7 +322,7 @@ pub fn edit_blocks(
     };
     let block = world.block(hit).unwrap();
     aim.0 = Some((hit, block));
-    if mouse.just_pressed(MouseButton::Middle) {
+    if s.stats.creative && mouse.just_pressed(MouseButton::Middle) {
         s.stats.pick(block);
     }
     if mouse.just_pressed(MouseButton::Right) {
@@ -79,16 +342,30 @@ pub fn edit_blocks(
         }
         if world.editable(empty)
             && world.block(empty).is_none()
-            && !player::overlaps(camera.translation, empty, player.crouched)
+            && !player::overlaps(camera.translation, empty, player.lowering())
         {
-            let Some(item) = s.stats.at(s.stats.selected).filter(|b| b.placeable()) else {
+            let Some(item) = s
+                .stats
+                .at(s.stats.selected)
+                .filter(|b| b.placeable() || b.sapling() || (s.stats.creative && b.gather()))
+            else {
                 return;
             };
+            if item.sapling() {
+                if let Err(msg) = world.plant_tree(empty, item) {
+                    s.notify(msg);
+                    return;
+                }
+            } else {
+                if item.gather() && !world.solid(empty - IVec3::Y) {
+                    return;
+                }
+                world.set(empty, Some(item));
+            }
             let selected = s.stats.selected;
             if !s.stats.creative {
                 s.stats.pack.remove(selected, 1);
             }
-            world.set(empty, Some(item));
             aim.0 = Some((empty, item));
         }
     } else if world.editable(hit) && mouse.pressed(MouseButton::Left) {
@@ -112,13 +389,33 @@ pub fn edit_blocks(
             if !mouse.just_pressed(MouseButton::Left) {
                 return;
             }
+            if block.log()
+                && !controls.down(&keys, Key::Crouch)
+                && fell_tree(
+                    &mut s.stats,
+                    &mut world,
+                    hit,
+                    hit.as_vec3() + Vec3::splat(0.5) - camera.translation,
+                )
+                .is_ok()
+            {
+                aim.0 = None;
+                *release = true;
+                return;
+            }
         } else {
+            let timber = if block.log() && !controls.down(&keys, Key::Crouch) {
+                world.timber(hit)
+            } else {
+                None
+            };
             let duration = match block {
-                Block::Stone | Block::Bricks => 1.2,
-                Block::Wood | Block::Planks | Block::Chest => 0.75,
-                Block::Leaves => 0.5,
+                b if b.log() || b.fallen() => 2.7,
+                Block::Stone | Block::Bricks => 1.55,
+                Block::Planks | Block::Chest => 1.05,
+                b if b.leaf() => 0.6,
                 b if b.gather() => 0.1,
-                _ => 0.4,
+                _ => 0.52,
             };
             let tool = s.stats.tool(block);
             let speed = tool.map_or(1., |_| {
@@ -140,6 +437,35 @@ pub fn edit_blocks(
                 return;
             }
             let canonical = world.settings.canonical(hit).unwrap();
+            if timber.is_some() {
+                let away = hit.as_vec3() + Vec3::splat(0.5) - camera.translation;
+                match fell_tree(&mut s.stats, &mut world, hit, away) {
+                    Ok(()) => {
+                        let key = if s.stats.uses(1) == 0 {
+                            "play.felled_broken"
+                        } else {
+                            "play.felled"
+                        };
+                        s.notify(key);
+                        aim.0 = None;
+                        *release = true;
+                    }
+                    Err(key) => s.notify(key),
+                }
+                return;
+            }
+            if block.fallen()
+                && !loot::scatter(
+                    &mut s.stats,
+                    &world,
+                    hit.as_vec3() + Vec3::splat(0.5),
+                    &[(Block::Wood, 1), (Block::Stick, 1), (Block::Bark, 1)],
+                )
+            {
+                s.notify("error.drop_limit");
+                return;
+            }
+
             if block == Block::Tuft && s.stats.remaining(canonical).is_some() {
                 match s.stats.harvest(canonical) {
                     Ok(true) => {
@@ -152,7 +478,7 @@ pub fn edit_blocks(
                         return;
                     }
                 }
-            } else if s.stats.pack.insert(block, 1) != 0 {
+            } else if !block.fallen() && s.stats.pack.insert(block, 1) != 0 {
                 if !loot::spill(
                     &mut s.stats,
                     &world,
@@ -181,6 +507,9 @@ pub fn edit_blocks(
         s.stats
             .uproot(world.settings.canonical(hit).unwrap() + IVec3::Y);
         world.set(hit, None);
+        if block.gather() {
+            *gather_until = time.elapsed_secs() + 0.35;
+        }
         aim.0 = None;
     }
 }

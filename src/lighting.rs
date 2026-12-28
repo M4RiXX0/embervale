@@ -93,14 +93,8 @@ pub fn setup(
 }
 pub fn cascades(quality: bool, distance: i32) -> bevy::light::CascadeShadowConfig {
     CascadeShadowConfigBuilder {
-        num_cascades: if quality {
-            4
-        } else if distance <= 4 {
-            2
-        } else {
-            3
-        },
-        first_cascade_far_bound: 12.,
+        num_cascades: if quality { 4 } else { 2 },
+        first_cascade_far_bound: if quality { 12. } else { 18. },
         maximum_distance: ((distance * crate::world::CHUNK) as f32).min(if quality {
             100.
         } else {
@@ -163,7 +157,7 @@ mod tests {
 #[test]
 fn shadow_range_tracks_visible_terrain() {
     for (quality, distance, n, far) in
-        [(false, 2, 2, 32.), (false, 24, 3, 72.), (true, 24, 4, 100.)]
+        [(false, 2, 2, 32.), (false, 24, 2, 72.), (true, 24, 4, 100.)]
     {
         let c = cascades(quality, distance);
         assert_eq!(c.bounds.len(), n);

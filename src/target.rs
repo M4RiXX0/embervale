@@ -5,7 +5,7 @@ use crate::{
 use bevy::{prelude::*, window::CursorOptions};
 
 #[derive(Resource, Default)]
-pub struct Aim(pub Option<(IVec3, Block)>);
+pub struct Aim(pub Option<(IVec3, Block)>, pub Option<(usize, u8)>);
 #[derive(Component)]
 pub struct Caption;
 #[derive(Component)]
@@ -16,6 +16,9 @@ pub struct Gauge;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hint {
     Chest(usize),
+    Timber(u8, u8),
+    Down(u8, bool),
+    CreativeDown,
 
     Crop(u8),
     Plant,
@@ -58,7 +61,7 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
                 width: percent(100),
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
-                row_gap: px(4),
+                row_gap: px(6),
                 ..default()
             },
         ))
@@ -70,13 +73,13 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
                 TextColor(Color::srgb_u8(255, 244, 208)),
                 TextFont {
                     font: assets.load("ui/menu/Lato-Bold.ttf"),
-                    font_size: 15.,
+                    font_size: 16.,
                     ..default()
                 },
                 Node {
                     padding: UiRect::axes(px(16), px(9)),
                     border: UiRect::all(px(1)),
-                    max_width: px(366),
+                    max_width: px(360),
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.02, 0.04, 0.08, 0.76)),
@@ -84,28 +87,39 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
                 BorderColor::all(Color::srgb_u8(194, 157, 94)),
                 TextLayout::new_with_justify(Justify::Center),
             ));
-            p.spawn((
-                Gauge,
-                Visibility::Hidden,
-                Node {
-                    width: px(162),
-                    height: px(8),
-                    padding: UiRect::all(px(2)),
+        });
+    commands
+        .spawn((
+            Gauge,
+            Visibility::Hidden,
+            Node {
+                position_type: PositionType::Absolute,
+                left: percent(50),
+                top: percent(50),
+                margin: UiRect {
+                    left: px(-46),
+                    top: px(25),
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.02, 0.04, 0.08, 0.9)),
-            ))
-            .with_children(|q| {
-                q.spawn((
-                    Progress,
-                    Node {
-                        width: percent(0),
-                        height: percent(100),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgb_u8(255, 196, 84)),
-                ));
-            });
+                width: px(92),
+                height: px(9),
+                padding: UiRect::all(px(2)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.02, 0.04, 0.08, 0.9)),
+            BorderRadius::all(px(5)),
+        ))
+        .with_children(|q| {
+            q.spawn((
+                Progress,
+                Node {
+                    width: percent(0),
+                    height: percent(100),
+                    ..default()
+                },
+                BackgroundColor(Color::srgb_u8(255, 196, 84)),
+                BorderRadius::all(px(3)),
+            ));
         });
 }
 #[derive(Component)]
@@ -116,6 +130,7 @@ pub fn update(
     state: (Res<Session>, Res<World>, Res<Aim>),
     cursor: Single<&CursorOptions>,
     keys: Res<crate::Controls>,
+    input: Res<ButtonInput<KeyCode>>,
     mut previous: Local<Option<Hint>>,
     mut caption: Single<(&mut Text, &mut Visibility), With<Caption>>,
     mut gauge: Single<&mut Visibility, (With<Gauge>, Without<Caption>)>,
@@ -124,15 +139,40 @@ pub fn update(
     window: Single<&Window>,
 ) {
     let (session, world, aim) = state;
-    header.top = px(if !session.stats.creative && window.width() < 1260. {
-        108.
+    let top = px(if !session.stats.creative && window.width() < 1260. {
+        128.
     } else {
         14.
     });
+    if header.top != top {
+        header.top = top;
+    }
     let target = aim
-        .0
+        .1
         .filter(|_| !session.menu && !cursor.visible)
-        .map(|(p, b)| hint(&session, world.settings, p, b));
+        .map(|(_, n)| {
+            if session.stats.creative {
+                Hint::CreativeDown
+            } else {
+                Hint::Down(n, session.stats.uses(1) > 0)
+            }
+        })
+        .or_else(|| {
+            aim.0
+                .filter(|_| !session.menu && !cursor.visible)
+                .map(|(p, b)| {
+                    if b.log()
+                        && !session.stats.creative
+                        && session.stats.uses(1) > 0
+                        && !keys.down(&input, crate::Key::Crouch)
+                        && let Some(n) = world.timber(p)
+                    {
+                        Hint::Timber(n, session.stats.uses(1))
+                    } else {
+                        hint(&session, world.settings, p, b)
+                    }
+                })
+        });
     if target != *previous || locale.is_changed() || keys.is_changed() {
         *previous = target;
         let (text, visible) = &mut *caption;
@@ -142,6 +182,17 @@ pub fn update(
             Visibility::Hidden
         };
         text.0 = match target {
+            Some(Hint::CreativeDown) => locale.text("hint.down_creative").into(),
+            Some(Hint::Down(n, true)) => locale.format("hint.down", &[("n", &n)]),
+            Some(Hint::Down(_, false)) => locale.text("hint.down_axe").into(),
+            Some(Hint::Timber(n, left)) => locale.format(
+                "hint.timber",
+                &[
+                    ("n", &n),
+                    ("left", &left),
+                    ("key", &keys.label(crate::Key::Crouch, &locale)),
+                ],
+            ),
             Some(Hint::Crop(0)) => locale.text("hint.ripe").into(),
             Some(Hint::Crop(n)) => locale.format("hint.crop", &[("n", &(n))]),
             Some(Hint::Plant) => locale.text("hint.plant").into(),

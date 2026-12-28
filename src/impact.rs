@@ -83,8 +83,10 @@ pub fn update(
     tf.translation = pos.as_vec3() + Vec3::splat(0.5);
     mat.0 = cracks.0[stage].clone();
     let size = match block {
-        Block::Wood | Block::Planks | Block::Chest => Vec3::new(0.04, 0.13, 0.04),
-        Block::Leaves | Block::Grass => Vec3::new(0.09, 0.025, 0.07),
+        b if b.log() || b.fallen() || matches!(b, Block::Planks | Block::Chest) => {
+            Vec3::new(0.04, 0.13, 0.04)
+        }
+        b if b.leaf() || b == Block::Grass => Vec3::new(0.09, 0.025, 0.07),
         _ => Vec3::splat(0.07),
     };
     for i in 0..6 {

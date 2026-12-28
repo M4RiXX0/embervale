@@ -77,8 +77,6 @@ impl Layer {
 }
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Gear {
-    // v1–10 ownership flags become a bounded overflow queue after conversion.
-    pub owned: [[bool; 4]; 3],
     pub clothes: [bool; 4],
     pub outer: [Option<Layer>; 4],
     pub iron: u32,
@@ -95,24 +93,6 @@ impl Gear {
             self.outer[i].map(|l| l.item(i))
         }
     }
-    pub fn convert_wardrobe(&mut self) {
-        for l in Layer::ALL {
-            for i in 0..4 {
-                if self.worn(l, i) {
-                    self.owned[l as usize][i] = false;
-                }
-            }
-        }
-    }
-    pub fn legacy_valid(self) -> bool {
-        (0..4).all(|i| {
-            (!self.clothes[i] || self.has(Layer::Cloth, i))
-                && self.outer[i].is_none_or(|l| l != Layer::Cloth && self.has(l, i))
-        })
-    }
-    pub fn has(self, l: Layer, i: usize) -> bool {
-        self.owned[l as usize][i]
-    }
     pub fn worn(self, l: Layer, i: usize) -> bool {
         if l == Layer::Cloth {
             self.clothes[i]
@@ -126,26 +106,8 @@ impl Gear {
             .map(|l| l.protection() * (0..4).filter(|&i| self.worn(l, i)).count() as u16)
             .sum()
     }
-    pub fn migrate(&mut self, old: [bool; 4]) {
-        for (i, worn) in old.into_iter().enumerate() {
-            if worn {
-                self.owned[Layer::Wood as usize][i] = true;
-                self.outer[i] = Some(Layer::Wood);
-            }
-        }
-    }
 }
 impl Stats {
-    pub fn refill_gear(&mut self) {
-        for l in Layer::ALL {
-            for i in 0..4 {
-                let pending = &mut self.gear.owned[l as usize][i];
-                if *pending && self.pack.insert(l.item(i), 1) == 0 {
-                    *pending = false;
-                }
-            }
-        }
-    }
     pub fn tailor(&mut self, l: Layer, i: usize) -> Result<(), &'static str> {
         (self.pack, self.gear.iron) = self.tailor_pack(l, i)?;
         Ok(())

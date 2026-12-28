@@ -1,4 +1,4 @@
-//! Persistent progress. Point budgets derive from XP, including for migrated characters.
+//! Persistent progress. Point budgets derive from XP.
 use super::Stats;
 use serde::{Deserialize, Serialize};
 
@@ -8,6 +8,7 @@ pub struct Training {
     pub practice: [u32; 3],
     pub talent: Option<u8>,
     pub stamina: f32,
+    pub exhaustion: f32,
 }
 impl Default for Training {
     fn default() -> Self {
@@ -15,7 +16,8 @@ impl Default for Training {
             attributes: [0; 6],
             practice: [0; 3],
             talent: None,
-            stamina: 100.,
+            stamina: 10.,
+            exhaustion: 0.,
         }
     }
 }
@@ -46,6 +48,7 @@ impl Stats {
                 .talent
                 .is_none_or(|t| t < 3 && self.level() >= 3)
             && (0.0..=self.max_stamina()).contains(&self.training.stamina)
+            && (0.0..=3.0).contains(&self.training.exhaustion)
     }
     pub fn invest(&mut self, i: usize) {
         if self.creative || i >= 6 || self.available() == 0 || self.attribute(i) >= 20 {
@@ -57,7 +60,7 @@ impl Stats {
         self.hp += new.hp - old.hp;
         self.mana.0 += (new.mp - old.mp) as f32;
         if i == 3 {
-            self.training.stamina += 5.;
+            self.training.stamina += 0.5;
         }
     }
     pub fn specialize(&mut self, t: u8) {
@@ -66,26 +69,35 @@ impl Stats {
         }
     }
     pub fn max_stamina(&self) -> f32 {
-        100. + 5. * self.attribute(3) as f32
+        10. + 0.5 * self.attribute(3) as f32
     }
-    pub fn sprint(&mut self, wants: bool, dt: f32) -> bool {
+    pub fn sprint(&mut self, wants: bool, dt: f32, recovery: f32) -> bool {
         if self.creative {
             self.sprinting = wants;
             return wants;
         }
+        let paused = self.training.exhaustion.min(dt);
+        self.training.exhaustion -= paused;
         // Hysteresis prevents flickering between walking and sprinting at zero.
-        self.sprinting =
-            wants && (self.sprinting || self.training.stamina >= 20.) && self.training.stamina > 0.;
+        self.sprinting = paused == 0.
+            && wants
+            && (self.sprinting || self.training.stamina >= 2.)
+            && self.training.stamina > 0.;
         if self.sprinting {
             self.training.stamina = (self.training.stamina
                 - dt * if self.training.talent == Some(0) {
-                    12.
+                    0.7
                 } else {
-                    18.
+                    1.
                 })
             .max(0.);
         } else {
-            self.training.stamina = (self.training.stamina + dt * 14.).min(self.max_stamina());
+            self.training.stamina =
+                (self.training.stamina + (dt - paused) * 1.2 * recovery).min(self.max_stamina());
+        }
+        if self.sprinting && self.training.stamina == 0. {
+            self.training.exhaustion = 3.;
+            self.sprinting = false;
         }
         self.sprinting
     }
@@ -121,7 +133,7 @@ mod tests {
         }
         assert_eq!(
             (s.available(), s.hp, s.pools().mp, s.max_stamina()),
-            (0, 23, 17, 105.)
+            (0, 23, 17, 10.5)
         );
         s.specialize(1);
         assert!(s.valid_training());
@@ -132,15 +144,33 @@ mod tests {
         assert!(!s.valid_training());
     }
     #[test]
+    fn energy_round_trips() {
+        let t = Training {
+            stamina: 6.5,
+            exhaustion: 1.25,
+            ..Default::default()
+        };
+        assert_eq!(
+            ron::from_str::<Training>(&ron::to_string(&t).unwrap()).unwrap(),
+            t
+        );
+    }
+    #[test]
     fn sprint_needs_recovery_and_never_charges_creative() {
         let mut s = Stats::default();
-        assert!(s.sprint(true, 6.));
-        assert!(!s.sprint(true, 1.));
-        assert!(!s.sprint(true, 1.));
-        assert!(s.sprint(true, 0.1));
+        assert!(s.sprint(true, 6., 1.));
+        assert_eq!(s.training.stamina, 4.);
+        assert!(!s.sprint(true, 4., 1.));
+        assert_eq!(s.training.exhaustion, 3.);
+        assert!(!s.sprint(true, 2.5, 1.5));
+        assert_eq!(s.training.stamina, 0.);
+        assert!(!s.sprint(true, 1., 1.5));
+        assert!((s.training.stamina - 0.9).abs() < 0.001);
+        assert!(!s.sprint(true, 1., 1.));
+        assert!(s.sprint(true, 0.1, 1.));
         s.creative = true;
         let old = s.training;
-        assert!(s.sprint(true, 100.));
+        assert!(s.sprint(true, 100., 1.));
         assert_eq!(s.training, old);
     }
     #[test]

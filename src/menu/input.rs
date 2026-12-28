@@ -407,27 +407,13 @@ pub fn input(
                 }
             }
         }
-        Action::Spellbook => {
-            menu.training = false;
-            menu.spellbook = true;
-            menu.workshop = None;
-        }
-        Action::Prepare(spell) => {
-            if !s.stats.creative && spell.level() <= s.stats.level() {
-                s.stats.spell = spell;
-            } else {
-                s.notify("magic.locked");
-            }
-        }
         Action::Training => {
-            menu.spellbook = false;
             menu.training = true;
             menu.workshop = None;
         }
         Action::Invest(i) => s.stats.invest(i),
         Action::Talent(t) => s.stats.specialize(t),
         Action::Workshop(page) => {
-            menu.spellbook = false;
             menu.training = false;
             menu.workshop = page;
             menu.picked = None;

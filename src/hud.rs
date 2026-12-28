@@ -32,18 +32,22 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
         Text::new(""),
         TextFont {
             font: assets.load("ui/menu/Lato-Bold.ttf"),
-            font_size: 18.,
+            font_size: 16.,
             ..default()
         },
         TextColor(Color::WHITE),
         Node {
             position_type: PositionType::Absolute,
             left: px(16),
-            top: px(112),
-            padding: UiRect::all(px(12)),
+            top: px(128),
+            max_width: percent(46),
+            border: UiRect::left(px(3)),
+            padding: UiRect::axes(px(14), px(9)),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.02, 0.03, 0.05, 0.75)),
+        BorderColor::all(Color::srgb_u8(225, 175, 96)),
+        BorderRadius::all(px(7)),
+        BackgroundColor(Color::srgba(0.02, 0.04, 0.08, 0.86)),
         Hud,
     ));
 }
@@ -78,10 +82,19 @@ pub fn update_hud(
         &player::Player,
         Option<&bevy::camera::visibility::VisibleEntities>,
     )>,
-    mut hud: Single<(&mut Text, &mut Visibility), With<Hud>>,
+    window: Single<&Window>,
+    mut hud: Single<(&mut Text, &mut Visibility, &mut Node), With<Hud>>,
     mut cross: Single<&mut Visibility, CrossFilter>,
 ) {
-    let (text, show) = &mut *hud;
+    let (text, show, panel) = &mut *hud;
+    let top = px(if !s.stats.creative && window.width() < 1260. {
+        206.
+    } else {
+        128.
+    });
+    if panel.top != top {
+        panel.top = top;
+    }
     let hide = s.menu || (cursor.visible && (s.slot != 0 || !s.stats.creative));
     cross.set_if_neq(if hide || cursor.visible {
         Visibility::Hidden
@@ -128,7 +141,9 @@ pub fn update_hud(
     perf.refresh = 0.1;
     let mut label = s.message.render(&locale);
     if barrier {
-        label.push_str("  •  ");
+        if !label.is_empty() {
+            label.push_str("  •  ");
+        }
         label.push_str(locale.text("world.barrier"));
     }
     if perf.enabled {

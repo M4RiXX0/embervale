@@ -213,7 +213,7 @@ impl ChunkEntities {
         self.distant.retain(|k| self.copies.contains_key(k));
         for (&k, offsets) in &self.copies {
             let was_far = self.distant.contains(&k);
-            let cutoff = if was_far { 7 } else { 9 };
+            let cutoff = if was_far { 4 } else { 6 };
             let far = offsets
                 .iter()
                 .all(|shift| !in_view((k - center) * world::CHUNK + *shift, cutoff));
@@ -539,7 +539,7 @@ mod tests {
     #[test]
     fn detail_follows_the_nearest_copy_with_hysteresis() {
         let mut c = ChunkEntities::default();
-        let k = IVec2::new(11, 0);
+        let k = IVec2::new(8, 0);
         for (x, far) in [(0, true), (2, true), (5, false), (2, false), (0, true)] {
             c.plan(IVec2::new(x, 0), 12, default(), &HashSet::new());
             assert_eq!(c.distant.contains(&k), far);

@@ -70,7 +70,8 @@ EMBERVALE_DATA="$(mktemp -d)" target/release/embervale --smoke-test --stream-vie
 Po rozgrzewce kamera na Y=48 leci w stronę −Z o jeden blok na każdą ze 120
 klatek. Trasa ma stałą długość, a nie stałą prędkość w sekundach. Sprawdź
 `Stream` (najwięcej brakujących lub nieaktualnych siatek oraz zaległość na końcu),
-`Frame ms` i `Over 60 FPS budget`. Nie łącz z innymi trybami widoku.
+`Frame ms` (w tym p99) i `Over 90 FPS budget` (odstępy ponad 11,11 ms).
+Nie łącz z innymi trybami widoku.
 
 F3 pokazuje gotowe siatki oczekujące na przekazanie do Bevy oraz rozmiar danych
 przekazanych w próbkowanej klatce, nie transfer zmierzony na GPU. Po klatce
@@ -94,9 +95,8 @@ z tym samym profilem. `Frame ms` podaje medianę, p95 i maksimum ze 120 odstęp�
 między aktualizacjami, a nie czas pracy samego GPU. `Over 60 FPS budget` liczy
 odstępy dłuższe niż 1000/60 ms; nie mierzy czasu prezentacji na monitorze.
 `Mesh buffers` to suma bajtów wierzchołków i indeksów unikalnych siatek, nie VRAM.
-Przy testach generatora v12 używaj nowego katalogu `saves-v12`. Nie przenoś do niego
-starych edycji terenu. Przy testach LOD sprawdzaj obie strony szwu: najbliższa kopia
-decyduje o szczegółach, z progami 7 i 9 chunków liczonymi między krawędziami.
+Przy testach LOD sprawdzaj obie strony szwu: najbliższa kopia
+decyduje o szczegółach, z progami 4 i 6 chunków liczonymi między krawędziami.
 Atlas musi zachować podzielność szerokości pojedynczego pola przez 16 (pięć poziomów).
 Po dodaniu lokalnych świateł, sond, innej mgły lub zmianie parametrów materiału
 sprawdź też założenia shadera `assets/terrain.wgsl` względem `StandardMaterial`.
