@@ -386,9 +386,10 @@ pub fn hud(
             });
         return;
     }
-    let mut badge = rect(0., 14., 88., 88.);
-    badge.left = Val::Auto;
-    badge.right = px(20);
+    // Keep the selected-spell badge in the lower-left HUD area, clear of the minimap.
+    let mut badge = rect(18., 0., 76., 76.);
+    badge.top = Val::Auto;
+    badge.bottom = px(76.);
     commands
         .spawn((
             Dial,
@@ -400,15 +401,15 @@ pub fn hud(
                 p,
                 font,
                 spell,
-                rect(19., 16., 50., 50.),
+                rect(16., 10., 44., 44.),
                 v.ready && v.remaining == 0,
             );
             if v.remaining > 0 {
-                label(p, font, rect(0., 26., 88., 28.), timer, 19., Color::WHITE);
+                label(p, font, rect(0., 18., 76., 24.), timer, 19., Color::WHITE);
             }
             let key = controls.label(crate::Key::Heal, &locale);
             let width = (key.len() as f32 * 9. + 16.).max(32.);
-            let mut tab = rect(44. - width / 2., 68., width, 24.);
+            let mut tab = rect(38. - width / 2., 55., width, 22.);
             tab.border = UiRect::all(px(1));
             p.spawn((
                 tab,
@@ -416,8 +417,8 @@ pub fn hud(
                 BackgroundColor(Color::srgb_u8(14, 26, 41)),
                 BorderColor::all(GOLD),
             ))
-            .with_children(|q| label(q, font, rect(0., 0., width - 2., 22.), key, 15., GOLD));
-            let mut y = 96.;
+            .with_children(|q| label(q, font, rect(0., 0., width - 2., 20.), key, 15., GOLD));
+            let mut y = 82.;
             for (a, n) in [(Spell::Lantern, v.light), (Spell::Ward, v.ward)] {
                 if n > 0 {
                     label(
