@@ -94,7 +94,13 @@ fn head_image(look: Look) -> Image {
     rect(&mut data, 20, 33, 9, 2, [111, 54, 59, 255]);
 
     // Elven ears remain visible outside the hair silhouette.
-    if matches!(look.race, crate::avatar::Race::Elf | crate::avatar::Race::Dusk | crate::avatar::Race::HalfElf | crate::avatar::Race::HalfDusk) {
+    if matches!(
+        look.race,
+        crate::avatar::Race::Elf
+            | crate::avatar::Race::Dusk
+            | crate::avatar::Race::HalfElf
+            | crate::avatar::Race::HalfDusk
+    ) {
         rect(&mut data, 3, 19, 8, 7, skin);
         rect(&mut data, 37, 19, 8, 7, skin);
         rect(&mut data, 3, 19, 3, 2, shade(skin, 1.12));
@@ -122,12 +128,25 @@ fn head_image(look: Look) -> Image {
     image
 }
 
-fn text(parent: &mut ChildSpawnerCommands, font: &Handle<Font>, value: impl Into<String>, size: f32, color: Color) {
+fn text(
+    parent: &mut ChildSpawnerCommands,
+    font: &Handle<Font>,
+    value: impl Into<String>,
+    size: f32,
+    color: Color,
+) {
     parent.spawn((
         Text::new(value),
-        TextFont { font: font.clone(), font_size: size, ..default() },
+        TextFont {
+            font: font.clone(),
+            font_size: size,
+            ..default()
+        },
         TextColor(color),
-        TextShadow { offset: Vec2::ONE, color: Color::BLACK },
+        TextShadow {
+            offset: Vec2::ONE,
+            color: Color::BLACK,
+        },
     ));
 }
 
@@ -297,8 +316,20 @@ pub fn update(
             ..default()
         })
         .with_children(|level| {
-            text(level, &font, locale.text("hud.level"), 13., Color::srgb_u8(191, 210, 231));
-            text(level, &font, values.level.to_string(), 34., Color::WHITE);
+            text(
+                level,
+                &font,
+                locale.text("hud.level"),
+                13.,
+                Color::srgb_u8(191, 210, 231),
+            );
+            text(
+                level,
+                &font,
+                values.level.to_string(),
+                34.,
+                Color::WHITE,
+            );
         });
 
         panel.spawn(Node {
@@ -309,9 +340,33 @@ pub fn update(
             ..default()
         })
         .with_children(|bars| {
-            bar(bars, &font, "♥", values.hp, values.max_hp, Color::srgb_u8(224, 47, 65), Color::srgb_u8(255, 72, 83));
-            bar(bars, &font, "◆", values.mp, values.max_mp, Color::srgb_u8(24, 151, 231), Color::srgb_u8(75, 196, 255));
-            bar(bars, &font, "ϟ", values.stamina, values.max_stamina, Color::srgb_u8(239, 184, 43), Color::srgb_u8(255, 207, 63));
+            bar(
+                bars,
+                &font,
+                "♥",
+                values.hp,
+                values.max_hp,
+                Color::srgb_u8(224, 47, 65),
+                Color::srgb_u8(255, 72, 83),
+            );
+            bar(
+                bars,
+                &font,
+                "◆",
+                values.mp,
+                values.max_mp,
+                Color::srgb_u8(24, 151, 231),
+                Color::srgb_u8(75, 196, 255),
+            );
+            bar(
+                bars,
+                &font,
+                "ϟ",
+                values.stamina,
+                values.max_stamina,
+                Color::srgb_u8(239, 184, 43),
+                Color::srgb_u8(255, 207, 63),
+            );
         });
     });
 }
