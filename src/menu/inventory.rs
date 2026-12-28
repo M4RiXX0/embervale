@@ -525,6 +525,7 @@ pub fn hotbar(
                 position_type: PositionType::Absolute,
                 width: percent(100),
                 bottom: px(12),
+                align_items: AlignItems::Center,
                 ..column(8.)
             },
         ))
