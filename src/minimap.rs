@@ -48,7 +48,7 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, assets: 
             BorderRadius::all(percent(50)),
             BackgroundColor(Color::srgba(0.015, 0.025, 0.045, 0.96)),
             Overflow::clip(),
-            GlobalZIndex(5),
+            ZIndex(5),
         ))
         .with_children(|parent| {
             parent.spawn((
