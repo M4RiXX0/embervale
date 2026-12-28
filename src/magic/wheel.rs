@@ -95,8 +95,6 @@ pub fn select(
 #[derive(Component)]
 pub struct Dial;
 #[derive(Component)]
-pub struct Pointer;
-#[derive(Component)]
 pub struct Frames([Handle<Image>; 5]);
 #[derive(Component, Clone, Copy)]
 pub enum Detail {
@@ -176,14 +174,6 @@ fn icon(
         image.color = Color::srgba(0.6, 0.65, 0.72, 0.45);
     }
     p.spawn((image, node));
-}
-fn dot(w: &Wheel) -> Node {
-    rect(185. + w.offset.x, 185. + w.offset.y, 10., 10.)
-}
-pub fn move_pointer(w: Res<Wheel>, mut pointer: Query<&mut Node, With<Pointer>>) {
-    if let Ok(mut node) = pointer.single_mut() {
-        node.set_if_neq(dot(&w));
-    }
 }
 #[allow(clippy::too_many_arguments)]
 pub fn hud(
@@ -363,13 +353,6 @@ pub fn hud(
                         15.,
                         GOLD,
                     );
-                    p.spawn((
-                        Pointer,
-                        dot(&w),
-                        BorderRadius::all(px(5)),
-                        BackgroundColor(Color::WHITE),
-                        BorderColor::all(GOLD),
-                    ));
                 });
             });
         return;
