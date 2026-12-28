@@ -60,6 +60,7 @@ pub fn render(
         Page::Home => (1050., 710.),
         Page::Help => (720., 830.),
         Page::Graphics => (720., 1040.),
+        Page::Settings => (720., 520.),
         _ => (720., 700.),
     };
     let size = (window.width() / w).min(window.height() / h).max(0.1);
@@ -131,15 +132,6 @@ pub fn render(
         if home {
             ui.image(p, "logo", 570., 114.);
             ui.home(p, &m);
-            p.spawn((
-                Node {
-                    padding: UiRect::axes(px(18), px(6)),
-                    ..row()
-                },
-                BackgroundColor(Color::srgba(0.026, 0.058, 0.112, 0.94)),
-                BorderRadius::all(px(24)),
-            ))
-            .with_children(|q| ui.language(q));
             if !s.message.is_empty() {
                 ui.text(p, s.message.render(&locale), 16., GOLD);
             }
