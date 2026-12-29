@@ -3,6 +3,7 @@
     (Stone, 4, Bricks, 4),
     (Planks, 8, Chest, 1),
     (Tuft, 3, Rope, 1),
+    (Sand, 4, Sandstone, 4),
     (Stone, 1, PickHead, 1),
     (Stone, 1, AxeHead, 1),
     (Stone, 1, SpadeHead, 1),

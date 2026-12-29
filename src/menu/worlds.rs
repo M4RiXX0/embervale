@@ -55,8 +55,12 @@ impl Menu {
                 };
                 return;
             }
-            Trash => {
-                self.trash = !self.trash;
+            RefreshWorlds => {
+                self.refresh(s);
+                return;
+            }
+            Trash(show) => {
+                self.trash = show;
                 self.index = 0;
                 self.refresh(s);
                 return;
@@ -75,11 +79,15 @@ impl Menu {
                 return;
             }
             Create => {
-                match library::named(&library::root(), &self.name, None) {
-                    Ok((id, file)) => {
+                match library::new_world(
+                    &library::root(),
+                    &self.name,
+                    locale.text("world.new_name"),
+                ) {
+                    Ok((id, file, title)) => {
                         s.file = file;
                         s.slot = id;
-                        s.title = self.name.trim().to_owned();
+                        s.title = title;
                         self.launch = Some(true);
                     }
                     Err(e) => {
@@ -140,9 +148,7 @@ impl Style<'_> {
                     justify_content: JustifyContent::SpaceBetween,
                     ..column(8.)
                 },
-                BackgroundColor(Color::srgba(0.026, 0.058, 0.112, 0.94)),
-                BorderColor::all(Color::srgb_u8(153, 170, 164)),
-                BorderRadius::all(px(22)),
+                frame(self.assets),
             )
         };
         p.spawn(Node {
@@ -196,8 +202,8 @@ impl Style<'_> {
                     );
                     self.button(
                         r,
-                        self.locale.text("home.controls"),
-                        Open(Page::Help),
+                        self.locale.text("pause.settings"),
+                        Open(Page::Settings),
                         false,
                         209.,
                     );
@@ -231,7 +237,9 @@ impl Style<'_> {
             16.,
             CREAM,
         );
-        let text = if m.name.is_empty() {
+        let text = if m.page == Page::Create && m.name.trim().is_empty() {
+            self.locale.text("world.new_name").to_owned()
+        } else if m.name.is_empty() {
             self.locale.text("world.type").to_string()
         } else {
             format!("{}{}", m.name, if m.editing { "│" } else { "" })
@@ -240,7 +248,7 @@ impl Style<'_> {
     }
     pub(super) fn worlds(&self, p: &mut ChildSpawnerCommands, m: &Menu) {
         use Action::*;
-        let back = Open(Page::Worlds);
+        let back = Back(Page::Worlds);
         if m.page == Page::Confirm {
             let e = &m.entries[m.selected];
             self.text(
@@ -312,11 +320,17 @@ impl Style<'_> {
                 } else {
                     self.locale.text("world.trash")
                 },
-                Trash,
+                Trash(!m.trash),
                 false,
                 200.,
             );
-            self.button(q, self.locale.text("world.refresh"), back, false, 200.);
+            self.button(
+                q,
+                self.locale.text("world.refresh"),
+                RefreshWorlds,
+                false,
+                200.,
+            );
         });
         if m.visible().next().is_none() {
             self.text(
@@ -385,7 +399,7 @@ impl Style<'_> {
             self.button(
                 q,
                 self.locale.text("world.menu"),
-                Open(Page::Home),
+                Back(Page::Home),
                 false,
                 162.,
             );

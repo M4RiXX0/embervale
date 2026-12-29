@@ -2,6 +2,79 @@ use super::mesh::{compact_indices, corner_light};
 use super::*;
 use bevy::mesh::Indices;
 #[test]
+fn sparse_snapshot_includes_exactly_the_one_cell_halo() {
+    let mut w = World::default();
+    for x in [-18, -17, -16, -1, 0, 1] {
+        w.set(IVec3::new(x, 512, 0), Some(Block::Stone));
+    }
+    let copy = w.mesh_snapshot(IVec2::NEG_X);
+    assert_eq!(copy.edits.len(), 4);
+    for x in [-17, -16, -1, 0] {
+        assert!(copy.solid(IVec3::new(x, 512, 0)));
+    }
+}
+#[test]
+fn noise_cell_cache_preserves_periodic_interpolation() {
+    for radius in [16, 19, 127, 10000, MAX_RADIUS] {
+        for seed in [42, 0, u32::MAX] {
+            let w = World::generate(seed, Settings { radius, wrap: true });
+            for (scale, salt) in [
+                (96, 123),
+                (28, 456),
+                (10, 789),
+                (7, 991),
+                (38, 772),
+                (7, 151),
+            ] {
+                let n = (2 * radius / scale).max(2);
+                for x in [-radius, -radius + 1, -1, 0, 1, radius - 1] {
+                    let p = IVec2::new(x, -x - 1);
+                    let q = (p + IVec2::splat(radius)).as_vec2() * (n as f32 / (2 * radius) as f32);
+                    let f = q.fract();
+                    let t = f * f * (Vec2::splat(3.) - 2. * f);
+                    let cell = q.floor().as_ivec2();
+                    let val = |dx, dz| {
+                        hash(seed ^ salt, (cell.x + dx) % n, (cell.y + dz) % n) as f32
+                            / u32::MAX as f32
+                            * 2.
+                            - 1.
+                    };
+                    let row = |z| val(0, z).lerp(val(1, z), t.x);
+                    let expected = row(0).lerp(row(1), t.y);
+                    for _ in 0..2 {
+                        assert_eq!(w.noise(seed, p, scale, salt).to_bits(), expected.to_bits());
+                    }
+                }
+            }
+        }
+    }
+}
+#[test]
+fn reused_mesh_scratch_isolated_across_sizes_worlds_and_edits() {
+    let mut w = World::generate(
+        123,
+        Settings {
+            radius: 19,
+            wrap: true,
+        },
+    );
+    w.set(IVec3::new(15, -64, 15), None);
+    w.set(IVec3::new(16, MAX_Y, 15), Some(Block::Bricks));
+    let other = World::generate(456, default());
+    let expected = w.mesh(IVec2::ZERO);
+    for far in [false, true] {
+        let _ = other.build_mesh::<32>(IVec2::NEG_ONE, far);
+        let _ = w.build_mesh::<CHUNK>(IVec2::X, far);
+        assert_eq!(World::default().mesh(IVec2::ZERO).count_vertices(), 0);
+        let actual = w.mesh(IVec2::ZERO);
+        assert!(
+            actual.create_packed_vertex_buffer_data()
+                == expected.create_packed_vertex_buffer_data()
+        );
+        assert!(actual.get_index_buffer_bytes() == expected.get_index_buffer_bytes());
+    }
+}
+#[test]
 fn dense_chunks_keep_full_index_range() {
     assert!(matches!(compact_indices(vec![65535],65536),Indices::U16(v) if v==[65535]));
     assert!(matches!(compact_indices(vec![65536],65537),Indices::U32(v) if v==[65536]));
@@ -105,12 +178,7 @@ fn spawn_has_two_complete_kits_and_support_is_required() {
                 let p = IVec3::new(q.x, w.height(seed, q) + 1, z);
                 assert_eq!(w.block(p), Some(b));
                 assert!(!w.solid(p));
-                if side < 0 {
-                    w.set(p - IVec3::Y, None);
-                } else {
-                    w.edits.entry(q).or_default().insert(p.y - 1, None);
-                    w.migrate_surface();
-                }
+                w.set(p - IVec3::Y, None);
                 assert_eq!(w.block(p), None);
             }
         }
@@ -287,6 +355,64 @@ fn local_read_benchmark() {
 }
 
 #[test]
+fn terrain_generation_caches_match_uncached_results() {
+    for (seed, radius, wrap) in [
+        (0, 16, true),
+        (0, 19, false),
+        (42, 127, true),
+        (u32::MAX, 4096, false),
+    ] {
+        let world = World::generate(seed, Settings { radius, wrap });
+        let mut trees = 0;
+        for x in -radius - 2..-radius + 34 {
+            for z in -radius - 2..-radius + 34 {
+                let q = IVec2::new(x, z);
+                let Some(root) = world.settings.canonical(IVec3::new(x, 0, z)) else {
+                    assert_eq!(world.tree(seed, q), None);
+                    continue;
+                };
+                let pos = root.xz();
+                let uncached = world.ground(seed, pos);
+                let tree = if pos.abs().max_element() >= 5
+                    && hash(seed ^ 9845, pos.x, pos.y).is_multiple_of(22)
+                {
+                    world.tree_candidate(seed, pos)
+                } else {
+                    None
+                };
+                trees += usize::from(tree.is_some());
+                for _ in 0..2 {
+                    let cached = world.cached_ground(seed, pos);
+                    assert_eq!(cached.height, uncached.height);
+                    assert_eq!(cached.rocky, uncached.rocky);
+                    assert!(cached.features.is_empty());
+                    assert_eq!(world.tree(seed, q), tree);
+                }
+            }
+        }
+        if radius == 16 {
+            assert!(trees > 0);
+        }
+    }
+}
+
+#[test]
+fn partial_chunk_owns_only_its_cells_and_respects_the_world_edge() {
+    for wrap in [false, true] {
+        let mut w = World {
+            settings: Settings { radius: 19, wrap },
+            ..default()
+        };
+        w.set(IVec3::new(18, 0, 0), Some(Block::Stone));
+        let edge = IVec2::X;
+        assert_eq!(w.mesh(edge).count_vertices(), if wrap { 24 } else { 20 });
+        w.set(IVec3::new(-19, 0, 0), Some(Block::Stone));
+        assert_eq!(w.mesh(edge).count_vertices(), 20);
+        assert_eq!(w.build_mesh::<CHUNK>(edge, true).count_vertices(), 20);
+    }
+}
+
+#[test]
 fn cached_columns_follow_settings_world_and_edits() {
     for (seed, radius, wrap) in [
         (0, 16, true),
@@ -354,6 +480,35 @@ fn solid_cube_collapses_to_six_quads_with_correct_area() {
 }
 
 #[test]
+fn far_steps_merge_without_losing_exposed_area() {
+    let mut world = World::default();
+    for x in 0..4 {
+        for (y, z) in [(0, 0), (0, 1), (1, 1)] {
+            world.set(IVec3::new(x, y, z), Some(Block::Stone));
+        }
+    }
+    let near = world.mesh(IVec2::ZERO);
+    let far = world.build_mesh::<CHUNK>(IVec2::ZERO, true);
+    assert!(far.count_vertices() < near.count_vertices());
+    for mesh in [near, far] {
+        let area: f32 = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|q| {
+                let a = Vec3::from(q[0]);
+                (Vec3::from(q[1]) - a).cross(Vec3::from(q[3]) - a).length()
+            })
+            .sum();
+        assert_eq!(area, 38.);
+    }
+}
+
+#[test]
 fn far_mesh_omits_scatter_without_changing_the_world() {
     let w = World::generate(123, default());
     let p = IVec2::new(1, -1);
@@ -388,4 +543,38 @@ fn leaf_sprigs_extend_the_silhouette_but_not_the_voxel() {
             .count_vertices(),
         24
     );
+}
+
+#[test]
+fn stick_target_rotates_with_the_cutout() {
+    let mut world = World::default();
+    let mut directions = std::collections::HashSet::new();
+    for x in -12..12 {
+        let p = IVec3::new(x, 1, 0);
+        let (up, across) = world.stick_axes(p);
+        directions.insert(up.as_ivec3());
+        world.set(p, Some(Block::Stick));
+        world.set(p - IVec3::Y, Some(Block::Dirt));
+        let center = p.as_vec3() + Vec3::new(0.5, 1., 0.5);
+        let hit = |offset| world.raycast(center + offset, Vec3::NEG_Y, 3.).unwrap().0;
+        assert_eq!(hit((up + across) * 0.32), p);
+        assert_eq!(hit((up - across) * 0.32), p - IVec3::Y);
+    }
+    assert_eq!(directions.len(), 4);
+}
+#[test]
+fn small_pickups_leave_the_edges_of_the_ground_targetable() {
+    let mut world = World::default();
+    world.set(IVec3::ZERO, Some(Block::Dirt));
+    for block in [Block::Pebble, Block::Tuft] {
+        world.set(IVec3::Y, Some(block));
+        let hit = |x| {
+            world
+                .raycast(Vec3::new(x, 2., 0.5), Vec3::NEG_Y, 3.)
+                .unwrap()
+                .0
+        };
+        assert_eq!(hit(0.5), IVec3::Y);
+        assert_eq!(hit(0.02), IVec3::ZERO);
+    }
 }

@@ -34,15 +34,11 @@ impl Stats {
     pub fn level(&self) -> u32 {
         1 + self.xp / 100
     }
-    pub(super) fn adapt(&mut self, race: Race, legacy: bool) {
-        if !legacy && self.race == race {
+    pub(super) fn adapt(&mut self, race: Race) {
+        if self.race == race {
             return;
         }
-        let old = if legacy {
-            Pools { hp: 20, mp: 100 }
-        } else {
-            self.pools()
-        };
+        let old = self.pools();
         self.race = race;
         let new = self.pools();
         self.hp = (self.hp * new.hp / old.hp).max(u32::from(self.hp > 0));
@@ -51,6 +47,7 @@ impl Stats {
     pub fn restore(&mut self) {
         let max = self.pools();
         self.training.stamina = self.max_stamina();
+        self.training.exhaustion = 0.;
         self.sprinting = false;
         self.hp = max.hp;
         self.mana.0 = max.mp as f32;
@@ -70,17 +67,18 @@ impl Stats {
         self.level() != level
     }
     pub fn heal(&mut self) -> Result<(), &'static str> {
-        if self.level() < 3 {
+        if !crate::magic::Spell::Heal.unlocked(self) {
             return Err("error.heal_locked");
         }
         let max = self.pools().hp;
         if self.hp >= max {
             return Err("error.full_health");
         }
-        if self.mana.0 < 5. {
+        let cost = crate::magic::Spell::Heal.cost() as f32;
+        if self.mana.0 < cost {
             return Err("error.mana");
         }
-        self.mana.0 -= 5.;
+        self.mana.0 -= cost;
         self.hp =
             (self.hp + 5 + self.attribute(4) / 2 + 3 * u32::from(self.training.talent == Some(1)))
                 .min(max);
@@ -112,12 +110,12 @@ mod tests {
     fn changing_profile_preserves_damage() {
         let mut s = Stats {
             hp: 10,
-            mana: super::super::Mana(50.),
+            mana: super::super::Mana(5.),
             ..Default::default()
         };
-        s.adapt(Race::Dwarf, true);
+        s.adapt(Race::Dwarf);
         assert_eq!((s.hp, s.mana.0), (14, 3.));
-        s.adapt(Race::Human, false);
+        s.adapt(Race::Human);
         assert_eq!((s.hp, s.mana.0), (10, 5.));
         s.gain(210);
         assert_eq!((s.hp, s.mana.0), (14, 9.));

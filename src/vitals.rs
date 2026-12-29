@@ -1,5 +1,5 @@
-//! The survival HUD has one small, reusable texture. Redraw it only when a displayed value changes.
-use crate::game::Session;
+//! Character badge and three separate survival meters.
+use crate::{avatar::Look, game::Session, menu::Menu};
 use bevy::{
     asset::RenderAssetUsages,
     prelude::*,
@@ -7,349 +7,361 @@ use bevy::{
     window::CursorOptions,
 };
 
-const WIDTH: usize = 430;
-const HEIGHT: usize = 92;
-const SCALE: usize = 2;
+const HEAD_SIZE: usize = 64;
+
 #[derive(Component)]
 pub struct Panel;
+
 #[derive(Clone, Copy, PartialEq)]
-pub struct Values {
+struct Values {
+    level: u32,
     hp: u32,
-    mp: u32,
     max_hp: u32,
+    mp: u32,
     max_mp: u32,
-    xp: u32,
-}
-
-struct Skin {
-    empty: Vec<u8>,
-    full: Vec<u8>,
-}
-
-impl Default for Skin {
-    fn default() -> Self {
-        let load = |name: &str| {
-            let path = crate::paths::assets().join(name);
-            let w = (WIDTH * SCALE) as u32;
-            let h = (HEIGHT * SCALE) as u32;
-            crate::paths::read_limited(&path, 4 * 1024 * 1024)
-                .ok()
-                .and_then(|bytes| crate::textures::png(&bytes, w, h).ok())
-                .filter(|img| img.width() == w && img.height() == h)
-                .map(|img| img.into_rgba8().into_raw())
-                .unwrap_or_else(|| {
-                    warn!("{}: wymagany PNG {w} × {h}", path.display());
-                    vec![0; WIDTH * HEIGHT * SCALE * SCALE * 4]
-                })
-        };
-        Self {
-            empty: load("ui/hud/empty.png"),
-            full: load("ui/hud/full.png"),
-        }
-    }
-}
-
-// The two panels share a layout. Only the reveal boundaries depend on gameplay.
-fn xp_filled(x: f32, y: f32, xp: u32) -> bool {
-    let angle = (46. - x).atan2(46. - y).rem_euclid(std::f32::consts::TAU);
-    angle / std::f32::consts::TAU < (xp % 100) as f32 / 100.
-}
-
-const BAR_START: usize = 91 * SCALE;
-const ROW: usize = WIDTH * SCALE * 4;
-
-fn draw(data: &mut [u8], v: Values, last: Option<Values>, skin: &Skin) {
-    // Keep the previous frame in place. A mana tick need not touch the XP ring.
-    if last.is_none_or(|old| old.xp % 100 != v.xp % 100) {
-        for y in 0..HEIGHT * SCALE {
-            for x in 0..BAR_START {
-                let i = y * ROW + x * 4;
-                let empty = &skin.empty[i..i + 4];
-                let full = &skin.full[i..i + 4];
-                let lit = empty != full
-                    && xp_filled(x as f32 / SCALE as f32, y as f32 / SCALE as f32, v.xp);
-                data[i..i + 4].copy_from_slice(if lit { full } else { empty });
-            }
-        }
-    }
-    for (rows, end, value, max, old) in [
-        (
-            0..35 * SCALE,
-            428.,
-            v.hp,
-            v.max_hp,
-            last.map(|p| (p.hp, p.max_hp)),
-        ),
-        (
-            35 * SCALE..HEIGHT * SCALE,
-            314.,
-            v.mp,
-            v.max_mp,
-            last.map(|p| (p.mp, p.max_mp)),
-        ),
-    ] {
-        if old == Some((value, max)) {
-            continue;
-        }
-        // Include the boundary pixel, as in the original x <= limit test.
-        let limit = 91. + (end - 91.) * (value as f32 / max.max(1) as f32);
-        let split = (limit.min(WIDTH as f32) * SCALE as f32) as usize + 1;
-        for y in rows {
-            let start = y * ROW + BAR_START * 4;
-            let mid = y * ROW + split.min(WIDTH * SCALE) * 4;
-            let stop = (y + 1) * ROW;
-            data[start..mid].copy_from_slice(&skin.full[start..mid]);
-            data[mid..stop].copy_from_slice(&skin.empty[mid..stop]);
-        }
-    }
+    stamina: u32,
+    max_stamina: u32,
 }
 
 #[derive(Default)]
 pub struct DisplayCache {
-    skin: Option<Skin>,
     last: Option<Values>,
-    image: Option<Handle<Image>>,
+    head: Option<(Look, Handle<Image>)>,
 }
+
+fn color(rgb: u32) -> [u8; 4] {
+    [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255]
+}
+
+/// Orthographic front view of the same cuboids used by the rotating model.
+pub(crate) fn head_image(look: Look) -> Image {
+    let mut data = vec![0; HEAD_SIZE * HEAD_SIZE * 4];
+    let mut depth = [f32::NEG_INFINITY; HEAD_SIZE * HEAD_SIZE];
+    let scale = match look.race {
+        crate::avatar::Race::Elf | crate::avatar::Race::Dusk => 4.,
+        _ => 5.,
+    };
+    let pixel = |v: f32| {
+        (HEAD_SIZE as f32 * 0.5 + v * scale)
+            .round()
+            .clamp(0., HEAD_SIZE as f32) as usize
+    };
+    look.head(None, |rgb, [x, y, z], [w, h, d]| {
+        let front = z + d * 0.5;
+        let rgba = color(rgb);
+        for row in pixel(-y - h * 0.5)..pixel(-y + h * 0.5) {
+            for col in pixel(x - w * 0.5)..pixel(x + w * 0.5) {
+                let i = row * HEAD_SIZE + col;
+                if front >= depth[i] {
+                    depth[i] = front;
+                    data[i * 4..i * 4 + 4].copy_from_slice(&rgba);
+                }
+            }
+        }
+    });
+    let mut image = Image::new_fill(
+        Extent3d {
+            width: HEAD_SIZE as u32,
+            height: HEAD_SIZE as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        &[0, 0, 0, 0],
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    image.data = Some(data);
+    image.sampler = bevy::image::ImageSampler::nearest();
+    image
+}
+
+fn text(
+    parent: &mut ChildSpawnerCommands,
+    font: &Handle<Font>,
+    value: impl Into<String>,
+    size: f32,
+    color: Color,
+) {
+    parent.spawn((
+        Text::new(value),
+        TextFont {
+            font: font.clone(),
+            font_size: size,
+            ..default()
+        },
+        TextColor(color),
+        TextShadow {
+            offset: Vec2::ONE,
+            color: Color::BLACK,
+        },
+    ));
+}
+
+const PANEL_BG: Color = Color::srgba(0.025, 0.085, 0.19, 0.84);
+const RIM: Color = Color::srgba(0.33, 0.53, 0.78, 0.55);
+
+fn bar(
+    parent: &mut ChildSpawnerCommands,
+    font: &Handle<Font>,
+    width: f32,
+    symbol: Handle<Image>,
+    value: u32,
+    max: u32,
+    fill: Color,
+) {
+    parent
+        .spawn((
+            Node {
+                width: px(width),
+                height: px(32),
+                padding: UiRect::horizontal(px(10)),
+                border: UiRect::all(px(1)),
+                align_items: AlignItems::Center,
+                column_gap: px(9),
+                ..default()
+            },
+            BackgroundColor(PANEL_BG),
+            BorderColor::all(RIM),
+            BorderRadius::all(px(13)),
+        ))
+        .with_children(|row| {
+            row.spawn((
+                ImageNode::new(symbol),
+                Node {
+                    width: px(23),
+                    height: px(23),
+                    ..default()
+                },
+            ));
+
+            let fraction = (value as f32 / max.max(1) as f32).clamp(0., 1.);
+            row.spawn((
+                Node {
+                    position_type: PositionType::Relative,
+                    flex_grow: 1.,
+                    height: px(17),
+                    border: UiRect::all(px(1)),
+                    overflow: Overflow::clip(),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.025, 0.045, 0.075, 0.94)),
+                BorderColor::all(Color::srgba(0.16, 0.23, 0.34, 0.95)),
+                BorderRadius::all(px(11)),
+            ))
+            .with_children(|track| {
+                track.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: px(0),
+                        top: px(0),
+                        bottom: px(0),
+                        width: percent(fraction * 100.),
+                        ..default()
+                    },
+                    BackgroundColor(fill),
+                    BorderRadius::all(px(10)),
+                ));
+            });
+            row.spawn(Node {
+                width: px(67),
+                justify_content: JustifyContent::Center,
+                ..default()
+            })
+            .with_children(|label| {
+                text(label, font, format!("{value} / {max}"), 16., Color::WHITE);
+            });
+        });
+}
+
 pub fn update(
-    ui: (Res<crate::i18n::Locale>, Res<AssetServer>),
     mut commands: Commands,
-    session: Res<Session>,
-    cursor: Single<&CursorOptions>,
+    state: (Res<Session>, Res<Menu>, Single<&CursorOptions>),
+    locale: Res<crate::i18n::Locale>,
+    assets: Res<AssetServer>,
     mut images: ResMut<Assets<Image>>,
     roots: Query<Entity, With<Panel>>,
     mut cache: Local<DisplayCache>,
 ) {
-    let (locale, assets) = ui;
-    let s = &session.stats;
-    let next = (!session.menu && !cursor.visible && !s.creative).then(|| {
-        let pools = s.pools();
+    let (session, menu, cursor) = state;
+    let stats = &session.stats;
+    let next = (!menu.hide_hud && !session.menu && !cursor.visible && !stats.creative).then(|| {
+        let pools = stats.pools();
+        let max_stamina = stats.max_stamina().round() as u32;
         Values {
-            hp: s.hp,
-            mp: s.mana.0.floor() as u32,
+            level: stats.level(),
+            hp: stats.hp,
             max_hp: pools.hp,
+            mp: stats.mana.0.floor() as u32,
             max_mp: pools.mp,
-            xp: s.xp,
+            stamina: stats.training.stamina.ceil().max(0.) as u32,
+            max_stamina,
         }
     });
-    if next == cache.last && !locale.is_changed() {
+
+    if next == cache.last
+        && (next.is_none()
+            || (!locale.is_changed()
+                && cache
+                    .head
+                    .as_ref()
+                    .is_some_and(|(look, _)| *look == menu.look)))
+    {
         return;
     }
-    let last = cache.last;
     cache.last = next;
-    for id in &roots {
-        commands.entity(id).despawn();
+    for entity in &roots {
+        commands.entity(entity).despawn();
     }
-    let Some(v) = next else { return };
-    let cache = &mut *cache;
-    let handle = cache.image.get_or_insert_with(|| {
-        images.add(Image::new_fill(
-            Extent3d {
-                width: (WIDTH * SCALE) as u32,
-                height: (HEIGHT * SCALE) as u32,
-                depth_or_array_layers: 1,
-            },
-            TextureDimension::D2,
-            &[0; 4],
-            TextureFormat::Rgba8UnormSrgb,
-            RenderAssetUsages::default(),
-        ))
-    });
-    if last != next {
-        let image = images.get_mut(&*handle).unwrap();
-        draw(
-            image.data.as_mut().unwrap(),
-            v,
-            last,
-            cache.skin.get_or_insert_with(Skin::default),
-        );
+    let Some(values) = next else { return };
+
+    if cache
+        .head
+        .as_ref()
+        .is_none_or(|(look, _)| *look != menu.look)
+    {
+        cache.head = Some((menu.look, images.add(head_image(menu.look))));
     }
+    let portrait = cache.head.as_ref().unwrap().1.clone();
     let font = assets.load("ui/menu/Lato-Bold.ttf");
+
     commands
         .spawn((
             Panel,
-            ImageNode::new(handle.clone()),
             Node {
                 position_type: PositionType::Absolute,
-                left: px(14),
-                top: px(12),
-                width: px(WIDTH as f32),
-                height: px(HEIGHT as f32),
+                left: px(18),
+                top: px(18),
+                height: px(100),
+                column_gap: px(2),
                 ..default()
             },
         ))
-        .with_children(|p| {
-            let silver = Color::srgb_u8(201, 218, 237);
-            let mut label = |x: f32, y: f32, w: f32, size: f32, color: Color, value: String| {
-                p.spawn(Node {
-                    position_type: PositionType::Absolute,
-                    left: px(x),
-                    top: px(y - 10.),
-                    height: px(20),
-                    width: px(w),
+        .with_children(|hud| {
+            hud.spawn((
+                Node {
+                    width: px(170),
+                    height: percent(100),
                     align_items: AlignItems::Center,
-                    justify_content: JustifyContent::Center,
+                    justify_content: JustifyContent::SpaceBetween,
+                    padding: UiRect::right(px(5)),
+                    border: UiRect::all(px(1)),
                     ..default()
-                })
-                .with_child((
-                    Text::new(value),
-                    TextColor(color),
-                    TextFont {
-                        font: font.clone(),
-                        font_size: size,
+                },
+                BackgroundColor(PANEL_BG),
+                BorderColor::all(RIM),
+                BorderRadius::new(px(50), px(13), px(13), px(50)),
+            ))
+            .with_children(|panel| {
+                panel
+                    .spawn((
+                        Node {
+                            width: px(98),
+                            height: px(98),
+                            align_items: AlignItems::Center,
+                            justify_content: JustifyContent::Center,
+                            border: UiRect::all(px(3)),
+                            overflow: Overflow::clip(),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.025, 0.045, 0.075, 0.98)),
+                        BorderColor::all(Color::srgba(0.19, 0.34, 0.53, 0.98)),
+                        BorderRadius::all(percent(50)),
+                    ))
+                    .with_children(|frame| {
+                        frame.spawn((
+                            ImageNode::new(portrait),
+                            Node {
+                                width: px(76),
+                                height: px(76),
+                                ..default()
+                            },
+                            BorderRadius::all(percent(50)),
+                        ));
+                    });
+
+                panel
+                    .spawn(Node {
+                        width: px(62),
+                        height: px(82),
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        row_gap: px(1),
                         ..default()
-                    },
-                    TextShadow {
-                        offset: Vec2::new(1., 1.),
-                        color: Color::BLACK,
-                    },
-                ));
-            };
-            label(16., 33., 60., 12., silver, locale.text("hud.level").into());
-            label(
-                16.,
-                54.,
-                60.,
-                if s.level() < 1000 { 30. } else { 11. },
-                Color::WHITE,
-                s.level().to_string(),
-            );
-            for (y, key, n, max, end) in [
-                (17., locale.text("hud.hp"), v.hp, v.max_hp, 407.),
-                (50., locale.text("hud.mp"), v.mp, v.max_mp, 297.),
-            ] {
-                label(132., y, 30., 15., Color::WHITE, key.into());
-                let size = if max >= 1000 {
-                    13.
-                } else if y < 40. {
-                    17.
-                } else {
-                    15.
-                };
-                let width = if max >= 1000 { 90. } else { 76. };
-                label(
-                    end - width,
-                    y,
-                    width,
-                    size,
-                    Color::WHITE,
-                    format!("{n} / {max}"),
+                    })
+                    .with_children(|level| {
+                        text(
+                            level,
+                            &font,
+                            locale.text("hud.level"),
+                            16.,
+                            Color::srgb_u8(181, 205, 235),
+                        );
+                        text(level, &font, values.level.to_string(), 38., Color::WHITE);
+                    });
+            });
+
+            hud.spawn(Node {
+                height: percent(100),
+                flex_direction: FlexDirection::Column,
+                justify_content: JustifyContent::SpaceBetween,
+                ..default()
+            })
+            .with_children(|bars| {
+                bar(
+                    bars,
+                    &font,
+                    316.,
+                    assets.load("ui/hud/heart.png"),
+                    values.hp,
+                    values.max_hp,
+                    Color::srgb_u8(224, 47, 65),
                 );
-            }
+                bar(
+                    bars,
+                    &font,
+                    295.,
+                    assets.load("ui/hud/crystal.png"),
+                    values.mp,
+                    values.max_mp,
+                    Color::srgb_u8(24, 151, 231),
+                );
+                bar(
+                    bars,
+                    &font,
+                    274.,
+                    assets.load("ui/hud/bolt.png"),
+                    values.stamina,
+                    values.max_stamina,
+                    Color::srgb_u8(239, 184, 43),
+                );
+            });
         });
 }
 
-#[test]
-fn xp_starts_at_noon_and_wraps_after_level_up() {
-    assert!(xp_filled(20., 20., 25));
-    assert!(!xp_filled(72., 20., 25));
-    assert!(!xp_filled(46., 82., 25));
-    assert!(xp_filled(46., 82., 60));
-    assert!(!xp_filled(20., 20., 100));
-}
-
-#[test]
-fn incremental_hud_matches_per_pixel_rendering() {
-    let skin = Skin::default();
-    let mut data = vec![0; skin.empty.len()];
-    let mut last = None;
-    let mut v = Values {
-        hp: 10,
-        mp: 5,
-        max_hp: 20,
-        max_mp: 10,
-        xp: 25,
-    };
-    for (hp, mp, xp, max_hp) in [
-        (10, 5, 25, 20),
-        (10, 9, 25, 20),
-        (10, 9, 25, 30),
-        (10, 9, 100, 30),
-        (0, 0, 0, 20),
-        (20, 10, 99, 20),
-    ] {
-        v = Values {
-            hp,
-            mp,
-            xp,
-            max_hp,
-            ..v
-        };
-        draw(&mut data, v, last, &skin);
-        last = Some(v);
-        for i in (0..data.len()).step_by(4) {
-            let x = (i % ROW / 4) as f32 / SCALE as f32;
-            let y = (i / ROW) as f32 / SCALE as f32;
-            let lit = if x < 91. {
-                xp_filled(x, y, xp)
-            } else if y < 35. {
-                x <= 91. + 337. * (hp as f32 / max_hp as f32)
-            } else {
-                x <= 91. + 223. * (mp as f32 / v.max_mp as f32)
-            };
-            let expected = if lit { &skin.full } else { &skin.empty };
-            assert_eq!(data[i..i + 4], expected[i..i + 4]);
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn portrait_reflects_each_style() {
+        for (i, (_, choices)) in crate::avatar::FEATURES.iter().enumerate() {
+            let mut portraits = std::collections::HashSet::new();
+            for (choice, label) in choices.iter().enumerate() {
+                let mut look = super::Look::default();
+                look.styles[i] = choice;
+                assert!(
+                    portraits.insert(super::head_image(look).data.unwrap()),
+                    "{label}"
+                );
+            }
         }
     }
-}
 
-#[test]
-fn hud_panels_have_visible_progress_in_all_three_regions() {
-    let skin = Skin::default();
-    for (x, y) in [(20, 20), (365, 17), (279, 50)] {
-        let i = (y * WIDTH * SCALE + x) * SCALE * 4;
-        assert_ne!(skin.empty[i..i + 4], skin.full[i..i + 4]);
-        assert_ne!(skin.full[i + 3], 0);
+    #[test]
+    fn bar_fraction_is_bounded_and_handles_empty_pools() {
+        let fraction = |value: u32, max: u32| (value as f32 / max.max(1) as f32).clamp(0., 1.);
+        assert_eq!(fraction(0, 100), 0.);
+        assert_eq!(fraction(50, 100), 0.5);
+        assert_eq!(fraction(200, 100), 1.);
+        assert_eq!(fraction(10, 0), 1.);
     }
-}
-
-#[derive(Component)]
-pub struct StaminaTrack;
-#[derive(Component)]
-pub struct StaminaFill;
-
-pub fn stamina(
-    mut commands: Commands,
-    session: Res<Session>,
-    cursor: Single<&CursorOptions>,
-    track: Query<Entity, With<StaminaTrack>>,
-    mut fill: Query<&mut Node, With<StaminaFill>>,
-) {
-    let s = &session.stats;
-    let fraction = s.training.stamina / s.max_stamina();
-    if session.menu || cursor.visible || s.creative || fraction >= 1. {
-        for id in &track {
-            commands.entity(id).despawn();
-        }
-        return;
-    }
-    let width = percent(100. * fraction);
-    if let Ok(mut bar) = fill.single_mut() {
-        bar.width = width;
-        return;
-    }
-    commands
-        .spawn((
-            StaminaTrack,
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(110),
-                top: px(110),
-                width: px(230),
-                height: px(9),
-                padding: UiRect::all(px(2)),
-                ..default()
-            },
-            BackgroundColor(Color::srgb_u8(9, 24, 35)),
-            BorderRadius::all(px(5)),
-        ))
-        .with_child((
-            StaminaFill,
-            Node {
-                width,
-                height: percent(100),
-                ..default()
-            },
-            BackgroundColor(Color::srgb_u8(100, 233, 165)),
-            BorderRadius::all(px(4)),
-        ));
 }

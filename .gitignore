@@ -1,6 +1,6 @@
 /target
 /saves
-/saves-v12
+/saves-v*
 /.cache
 /graphics.ron
 /graphics.tmp

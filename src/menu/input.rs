@@ -73,12 +73,29 @@ pub fn input(
         }
         return;
     }
+    let map = controls.tap(&keys, CommandKey::Map);
+    if menu.page == Page::Map {
+        if map || esc {
+            menu.resume(&mut cursor, &mouse);
+        } else if !window.focused {
+            menu.page = Page::Pause;
+            menu.save = true;
+        }
+        return;
+    }
     if menu.page == Page::Play {
+        if controls.tap(&keys, CommandKey::Hud) {
+            menu.hide_hud = !menu.hide_hud;
+        }
         if esc || !window.focused {
             cursor.visible = true;
             cursor.grab_mode = CursorGrabMode::None;
             menu.page = Page::Pause;
             menu.save = true;
+        } else if map {
+            cursor.visible = true;
+            cursor.grab_mode = CursorGrabMode::None;
+            menu.page = Page::Map;
         } else if bag {
             cursor.visible = true;
             cursor.grab_mode = CursorGrabMode::None;
@@ -153,7 +170,7 @@ pub fn input(
                 }
             }
         }
-        if matches!(action, Some(Action::Open(_))) {
+        if matches!(action, Some(Action::Open(_) | Action::Back(_))) {
             menu.draft = None;
         } else if action.is_some()
             || keys.just_pressed(KeyCode::Enter)
@@ -267,6 +284,14 @@ pub fn input(
             menu.preview.colors[i] = j;
             menu.revision += 1;
         }
+        Action::Feature(i, step) => {
+            menu.preview.cycle(i, step);
+            menu.revision += 1;
+        }
+        Action::ToggleOutfit => {
+            menu.hide_outfit = !menu.hide_outfit;
+            menu.revision += 1;
+        }
         Action::Turn(d) => menu.angle += d,
         Action::SaveLook => match menu.preview.save() {
             Ok(()) => {
@@ -276,7 +301,7 @@ pub fn input(
             }
             Err(e) => s.notify(locale.format("error.character", &[("e", &(e))])),
         },
-        Action::Open(page) => {
+        Action::Open(page) | Action::Back(page) => {
             if page == Page::Editor {
                 menu.preview = menu.look;
                 menu.angle = -0.35;
@@ -312,6 +337,7 @@ pub fn input(
             menu.pending.fov += n;
             menu.pending = menu.pending.bounded();
         }
+        Action::FpsLimit(step) => menu.pending.change_limit(step),
         Action::Shadows(on) => menu.pending.shadows = on,
         Action::LightFx(on) => menu.pending.light_fx = on,
         Action::Clouds(on) => menu.pending.clouds = on,
@@ -407,27 +433,13 @@ pub fn input(
                 }
             }
         }
-        Action::Spellbook => {
-            menu.training = false;
-            menu.spellbook = true;
-            menu.workshop = None;
-        }
-        Action::Prepare(spell) => {
-            if !s.stats.creative && spell.level() <= s.stats.level() {
-                s.stats.spell = spell;
-            } else {
-                s.notify("magic.locked");
-            }
-        }
         Action::Training => {
-            menu.spellbook = false;
             menu.training = true;
             menu.workshop = None;
         }
         Action::Invest(i) => s.stats.invest(i),
         Action::Talent(t) => s.stats.specialize(t),
         Action::Workshop(page) => {
-            menu.spellbook = false;
             menu.training = false;
             menu.workshop = page;
             menu.picked = None;

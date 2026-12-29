@@ -4,6 +4,7 @@ use bevy::{asset::RenderAssetUsages, mesh::Indices, render::render_resource::Pri
 const N: usize = crate::textures::REPEAT;
 // Sparse list of occupied 4x4 masks. The dense lookup only stores indices.
 struct Patch {
+    key: usize,
     face: usize,
     origin: IVec3,
     tiles: [Option<Tile>; N * N],
@@ -12,6 +13,10 @@ struct Patch {
 struct Patches {
     lookup: Vec<u32>,
     list: Vec<Patch>,
+}
+thread_local! {
+    // Keep scratch space on the worker; no references to the world or mesh escape.
+    static PATCHES: std::cell::RefCell<Patches> = std::cell::RefCell::default();
 }
 impl Patches {
     fn add<const SIDE: i32>(&mut self, face: usize, p: IVec3, tile: Tile) {
@@ -34,7 +39,7 @@ impl Patches {
         };
         let row_count = if matches!(face, 2 | 3) { cols } else { rows };
         let key = face * plane + (slice * row_count + a / N) * cols + b / N;
-        if self.lookup.is_empty() {
+        if self.lookup.len() < 6 * plane {
             self.lookup.resize(6 * plane, 0);
         }
         let entry = &mut self.lookup[key];
@@ -43,6 +48,7 @@ impl Patches {
         if *entry == 0 {
             let (_, _, u, v) = FACES[face];
             self.list.push(Patch {
+                key,
                 face,
                 origin: p - u.as_ivec3() * i as i32 - v.as_ivec3() * j as i32,
                 tiles: [None; N * N],
@@ -50,6 +56,50 @@ impl Patches {
             *entry = self.list.len() as u32;
         }
         self.list[*entry as usize - 1].tiles[i * N + j] = Some(tile);
+    }
+}
+// One bit per height, including MAX_Y. Only opaque blocks cast corner shadows.
+#[derive(Default)]
+struct Occlusion([u64; ((MAX_Y - MIN_Y + 1) as usize).div_ceil(64)]);
+impl Occlusion {
+    fn new(
+        column: &Column,
+        edits: Option<&std::collections::BTreeMap<i32, Option<Block>>>,
+    ) -> Self {
+        let mut mask = Self::default();
+        if let Some(h) = column.height {
+            let top = (h - MIN_Y) as usize;
+            mask.0[..top / 64].fill(u64::MAX);
+            mask.0[top / 64] = u64::MAX >> (63 - top % 64);
+        }
+        // Column::block prefers ground, then the first feature at a given height.
+        for &(y, block) in column.features.iter().rev() {
+            if column.height.is_none_or(|h| y > h) {
+                mask.set(y, Some(block));
+            }
+        }
+        if let Some(edits) = edits {
+            for (&y, &block) in edits {
+                mask.set(y, block);
+            }
+        }
+        mask
+    }
+    fn set(&mut self, y: i32, block: Option<Block>) {
+        if !(MIN_Y..=MAX_Y).contains(&y) {
+            return;
+        }
+        let i = (y - MIN_Y) as usize;
+        let bit = 1u64 << (i % 64);
+        if block.is_some_and(|b| b.placeable() && !b.leaf()) {
+            self.0[i / 64] |= bit;
+        } else {
+            self.0[i / 64] &= !bit;
+        }
+    }
+    fn contains(&self, y: i32) -> bool {
+        let i = (y - MIN_Y) as usize;
+        i <= (MAX_Y - MIN_Y) as usize && self.0[i / 64] & (1u64 << (i % 64)) != 0
     }
 }
 impl Patch {
@@ -96,12 +146,200 @@ const FACES: [(IVec3, Vec3, Vec3, Vec3); 6] = [
     (IVec3::Z, Vec3::new(1., 0., 1.), Vec3::Y, Vec3::NEG_X),
     (IVec3::NEG_Z, Vec3::ZERO, Vec3::Y, Vec3::X),
 ];
+// Each block is a straight square beam. A bark-covered shoulder closes a step.
+struct Limb {
+    bottom: Vec3,
+    top: Vec3,
+    radius: f32,
+    shoulder: bool,
+    caps: [bool; 2],
+}
+impl Limb {
+    fn at(p: IVec3, b: Block, get: impl Fn(IVec3) -> Option<Block>) -> Self {
+        let center = p.as_vec3() + Vec3::splat(0.5);
+        let same = |q| get(q) == Some(b);
+        if b.fallen() {
+            let axis = if b == Block::FallenX {
+                IVec3::X
+            } else {
+                IVec3::Z
+            };
+            let mid = center - Vec3::Y * 0.17;
+            return Self {
+                bottom: mid - axis.as_vec3() * 0.5,
+                top: mid + axis.as_vec3() * 0.5,
+                radius: 0.33,
+                shoulder: false,
+                caps: [!same(p - axis), !same(p + axis)],
+            };
+        }
+        let below = same(p - IVec3::Y);
+        let above = same(p + IVec3::Y);
+        // Half-widths in bark texels, starting at the crown. The last two
+        // entries match so tall trunks don't get false shoulders at the scan limit.
+        let widths = if b == Block::Birch {
+            [4, 6, 8, 8, 10, 10, 10]
+        } else {
+            [4, 6, 8, 10, 10, 13, 13]
+        };
+        let remaining = (1..widths.len())
+            .take_while(|&i| same(p + IVec3::Y * i as i32))
+            .count();
+        // A single wider foot keeps the first step below the lowest branches.
+        let foot = !below && remaining >= 4;
+        let half_width = widths[remaining] + if foot { 2 } else { 0 };
+        Self {
+            bottom: center - Vec3::Y * 0.5,
+            top: center + Vec3::Y * 0.5,
+            radius: half_width as f32 / 32.,
+            shoulder: above && half_width > widths[remaining - 1],
+            caps: [!below, !above],
+        }
+    }
+    fn faces_at(
+        p: IVec3,
+        b: Block,
+        get: impl Fn(IVec3) -> Option<Block>,
+        mut emit: impl FnMut([Vec3; 4], Tile),
+    ) {
+        if b.log() && get(p + IVec3::Y) != Some(b) && get(p - IVec3::Y) != Some(b) {
+            let center = p.as_vec3() + Vec3::splat(0.5);
+            let dirs = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
+            if dirs.iter().any(|&d| get(p + d) == Some(b)) {
+                // Meet the other half at the voxel boundary. Shorter, thinner
+                // twigs extend into the crown instead of ending in mid-air.
+                for d in dirs.into_iter().chain([IVec3::Y]) {
+                    let Some(other) = get(p + d) else { continue };
+                    let twig = other.leaf();
+                    if !twig && other != b {
+                        continue;
+                    }
+                    let axis = d.as_vec3();
+                    let trunk = !twig
+                        && (get(p + d + IVec3::Y) == Some(b) || get(p + d - IVec3::Y) == Some(b));
+                    let length = if trunk {
+                        1.
+                    } else if twig {
+                        0.64
+                    } else {
+                        0.5
+                    };
+                    let radius = if trunk {
+                        0.15
+                    } else if twig {
+                        0.065
+                    } else {
+                        0.105
+                    };
+                    Self {
+                        bottom: center - axis * radius,
+                        top: center + axis * length,
+                        radius,
+                        shoulder: false,
+                        caps: [get(p - d) != Some(b), twig],
+                    }
+                    .beam(b, &mut emit);
+                }
+                return;
+            }
+        }
+        Self::at(p, b, get).beam(b, &mut emit);
+    }
+    fn beam(&self, b: Block, emit: &mut impl FnMut([Vec3; 4], Tile)) {
+        let axis = (self.top - self.bottom).normalize();
+        let u = if axis.y.abs() > 0.95 {
+            Vec3::X
+        } else {
+            axis.cross(Vec3::Y).normalize()
+        };
+        let v = axis.cross(u);
+        let ring = |center: Vec3, r: f32| [-u - v, u - v, u + v, -u + v].map(|d| center + d * r);
+        let lo = ring(self.bottom, self.radius);
+        let hi = ring(self.top, self.radius);
+        let bark = if b.fallen() {
+            Tile::LogSide
+        } else {
+            b.tile(IVec3::X)
+        };
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            emit([lo[j], hi[j], hi[i], lo[i]], bark);
+        }
+        if self.caps[0] {
+            emit([lo[3], lo[2], lo[1], lo[0]], Tile::LogTop);
+        }
+        if self.caps[1] {
+            emit(hi, Tile::LogTop);
+        } else if self.shoulder {
+            emit(hi, bark);
+        }
+    }
+}
+#[test]
+fn trunks_step_only_at_closed_block_boundaries() {
+    for b in [Block::Wood, Block::Birch, Block::Spruce] {
+        let mut previous = None;
+        let mut steps = 0;
+        for y in (0..11).rev() {
+            let limb = Limb::at(IVec3::Y * y, b, |p| (0..11).contains(&p.y).then_some(b));
+            let mut closed = false;
+            limb.beam(b, &mut |points, tile| {
+                if points.iter().all(|p| p.y == (y + 1) as f32) {
+                    closed = true;
+                    assert_eq!(tile == Tile::LogTop, y == 10);
+                } else if tile != Tile::LogTop {
+                    assert_eq!(points[0].xz(), points[1].xz());
+                }
+            });
+            if let Some(above) = previous {
+                assert!(limb.radius >= above);
+                assert_eq!(closed, limb.radius > above);
+                steps += usize::from(closed);
+            }
+            previous = Some(limb.radius);
+        }
+        assert!(steps >= 3);
+    }
+}
+#[test]
+fn square_branches_turn_up_without_diagonal_edges() {
+    for dir in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+        let mut high = 0.0_f32;
+        let mut length = 0.0_f32;
+        Limb::faces_at(
+            dir,
+            Block::Wood,
+            |p| {
+                if p == IVec3::ZERO || p == dir {
+                    Some(Block::Wood)
+                } else if p == dir + IVec3::Y || p == dir * 2 {
+                    Some(Block::Leaves)
+                } else {
+                    None
+                }
+            },
+            |points, _| {
+                for i in 0..4 {
+                    let edge = points[i] - points[(i + 1) % 4];
+                    assert_eq!(
+                        edge.abs().cmpgt(Vec3::splat(1e-5)).bitmask().count_ones(),
+                        1
+                    );
+                    high = high.max(points[i].y);
+                    length = length.max((points[i] - Vec3::splat(0.5)).dot(dir.as_vec3()));
+                }
+            },
+        );
+        assert!(high > 1. && length > 1.5);
+    }
+}
 impl World {
     /// Workers need only the edited columns in the chunk and its one-cell AO halo.
     /// Keep the canonical keys: partial chunks can cross a wrapped seam.
     pub fn mesh_snapshot(&self, chunk: IVec2) -> Self {
         let mut copy = Self {
             seed: self.seed,
+            biomes: self.biomes,
             settings: self.settings,
             ..default()
         };
@@ -109,12 +347,39 @@ impl World {
             return copy;
         }
         let origin = chunk * CHUNK;
-        for x in origin.x - 1..=origin.x + CHUNK {
-            for z in origin.y - 1..=origin.y + CHUNK {
-                if let Some(q) = self.settings.canonical(IVec3::new(x, 0, z))
-                    && let Some(edits) = self.edits.get(&q.xz())
-                {
-                    copy.edits.insert(q.xz(), edits.clone());
+        // Away from seams, scanning a few edited columns costs less than 324 lookups.
+        let lo = origin - IVec2::ONE;
+        let hi = origin + IVec2::splat(CHUNK);
+        if self.edits.capacity() < ((CHUNK + 2) * (CHUNK + 2)) as usize
+            && lo.min_element() >= -self.settings.radius
+            && hi.max_element() < self.settings.radius
+        {
+            copy.edits.extend(
+                self.edits
+                    .iter()
+                    .filter(|(p, _)| p.cmpge(lo).all() && p.cmple(hi).all())
+                    .map(|(&p, e)| (p, e.clone())),
+            );
+        } else {
+            for x in origin.x - 1..=origin.x + CHUNK {
+                for z in origin.y - 1..=origin.y + CHUNK {
+                    if let Some(q) = self.settings.canonical(IVec3::new(x, 0, z))
+                        && let Some(edits) = self.edits.get(&q.xz())
+                    {
+                        copy.edits.insert(q.xz(), edits.clone());
+                    }
+                }
+            }
+        }
+        if !self.forest.owned.is_empty() {
+            for (&q, e) in &copy.edits {
+                for (&y, b) in e {
+                    if b.is_some_and(Block::log) {
+                        let p = IVec3::new(q.x, y, q.y);
+                        if let Some(&owner) = self.forest.owned.get(&p) {
+                            copy.forest.owned.insert(p, owner);
+                        }
+                    }
                 }
             }
         }
@@ -127,12 +392,19 @@ impl World {
         self.build_mesh::<SIDE>(chunk, false)
     }
     pub(crate) fn build_mesh<const SIDE: i32>(&self, chunk: IVec2, distant: bool) -> Mesh {
+        PATCHES.with_borrow_mut(|patches| self.mesh_into::<SIDE>(chunk, distant, patches))
+    }
+    fn mesh_into<const SIDE: i32>(
+        &self,
+        chunk: IVec2,
+        distant: bool,
+        patches: &mut Patches,
+    ) -> Mesh {
         let mut positions = Vec::with_capacity((SIDE * SIDE * 12) as usize);
         let mut normals = Vec::with_capacity(positions.capacity());
         let mut colors = Vec::with_capacity(positions.capacity());
         let mut uvs = Vec::with_capacity(positions.capacity());
-        let mut indices = Vec::new();
-        let mut patches = Patches::default();
+        let mut indices = Vec::with_capacity(positions.capacity() * 3 / 2);
         let faces = FACES;
         // A one-cell halo supplies face visibility and corner AO across seams.
         let start_col = chunk * SIDE;
@@ -143,7 +415,7 @@ impl World {
                 let pos = self.settings.canonical(IVec3::new(q.x, 0, q.y))?.xz();
                 Some((
                     self.seed
-                        .map_or_else(Column::default, |seed| self.ground(seed, pos)),
+                        .map_or_else(Column::default, |seed| self.cached_ground(seed, pos)),
                     self.edits.get(&pos),
                 ))
             })
@@ -151,29 +423,28 @@ impl World {
         // Scatter each tree into the halo once, in the same root order as column().
         if let Some(seed) = self.seed {
             let base = start_col - IVec2::ONE;
-            for x in -2..stride + 2 {
-                for z in -2..stride + 2 {
+            for x in -REACH..stride + REACH {
+                for z in -REACH..stride + REACH {
                     let Some(h) = self.tree(seed, base + IVec2::new(x, z)) else {
                         continue;
                     };
-                    for u in (x - 2).max(0)..=(x + 2).min(stride - 1) {
-                        for v in (z - 2).max(0)..=(z + 2).min(stride - 1) {
-                            if (u - x).abs() + (v - z).abs() <= 3
+                    for u in (x - REACH).max(0)..=(x + REACH).min(stride - 1) {
+                        for v in (z - REACH).max(0)..=(z + REACH).min(stride - 1) {
+                            if in_crown(u - x, v - z)
                                 && let Some((c, _)) = &mut columns[(u + v * stride) as usize]
                             {
-                                Self::grow(c, h, u - x, v - z);
+                                forest_column(c, h.0, h.1, u - x, v - z, distant);
                             }
                         }
                     }
                 }
             }
-            for (i, col) in columns.iter_mut().enumerate() {
-                if let Some((c, _)) = col {
+            if !distant {
+                for (i, col) in columns.iter_mut().enumerate() {
+                    let Some((c, _)) = col else { continue };
                     let q = base + IVec2::new(i as i32 % stride, i as i32 / stride);
                     let pos = self.settings.canonical(IVec3::new(q.x, 0, q.y)).unwrap();
-                    if !distant {
-                        self.scatter(c, seed, pos.xz());
-                    }
+                    self.scatter(c, seed, pos.xz());
                 }
             }
         }
@@ -190,13 +461,51 @@ impl World {
                 .copied()
                 .unwrap_or_else(|| c.block(p.y))
         };
+        // Use the same corner tint for adjacent faces and neighbouring chunks.
+        let pigment = |tile: Tile, point: Vec3, shade: u8| {
+            if !matches!(tile, Tile::GrassTop | Tile::GrassSide) {
+                return [shade, shade, shade, 255];
+            }
+            let rgb = columns[index(point.as_ivec3().xz())]
+                .as_ref()
+                .map_or([255; 3], |(col, _)| col.biome.grass_tint());
+            let [r, g, b] = rgb.map(|c| ((c as u16 * shade as u16 + 127) / 255) as u8);
+            [r, g, b, 255]
+        };
+        let shaped = |p: IVec3, b: Block| {
+            if b.fallen() {
+                return true;
+            }
+            if !b.log() {
+                return false;
+            }
+            let Some(q) = self.settings.canonical(p) else {
+                return false;
+            };
+            self.forest.owned.contains_key(&q)
+                || (self.seed.is_some()
+                    && !self
+                        .edits
+                        .get(&q.xz())
+                        .is_some_and(|e| e.contains_key(&q.y)))
+        };
+        // Far faces merge across AO boundaries. Don't build occlusion masks there.
+        let masks: Vec<_> = columns
+            .iter()
+            .take(if distant { 0 } else { columns.len() })
+            .map(|column| {
+                column
+                    .as_ref()
+                    .map_or_else(Occlusion::default, |(c, e)| Occlusion::new(c, *e))
+            })
+            .collect();
+        let opaque = |p: IVec3| masks[index(p.xz())].contains(p.y);
         let mut candidates = Vec::new();
-        for x in start_col.x..start_col.x + SIDE {
-            for z in start_col.y..start_col.y + SIDE {
+        // Partial edge chunks own only canonical cells, even in a wrapping world.
+        let r = self.settings.radius;
+        for x in start_col.x.max(-r)..(start_col.x + SIDE).min(r) {
+            for z in start_col.y.max(-r)..(start_col.y + SIDE).min(r) {
                 let q = IVec2::new(x, z);
-                if self.settings.canonical(IVec3::new(x, 0, z)) != Some(IVec3::new(x, 0, z)) {
-                    continue;
-                }
                 let (col, _) = columns[index(q)].as_ref().unwrap();
                 candidates.clear();
                 let mut low = col.height.unwrap_or(SEA);
@@ -224,6 +533,31 @@ impl World {
                 for &y in &candidates {
                     let p = IVec3::new(x, y, z);
                     let Some(block) = get(p) else { continue };
+                    if shaped(p, block) {
+                        Limb::faces_at(
+                            p,
+                            block,
+                            |q| get(q).filter(|&b| b.leaf() || shaped(q, b)),
+                            |points, tile| {
+                                let normal = (points[1] - points[0])
+                                    .cross(points[2] - points[0])
+                                    .normalize();
+                                let start = positions.len() as u32;
+                                let uv = tile.beam_uv(
+                                    points[0].distance(points[3]),
+                                    points[0].distance(points[1]),
+                                );
+                                for (point, coords) in points.into_iter().zip(uv) {
+                                    positions.push(point.to_array());
+                                    normals.push(normal.to_array());
+                                    uvs.push(coords);
+                                    colors.push([255; 4]);
+                                }
+                                indices.extend([0, 1, 2, 0, 2, 3].map(|i| start + i));
+                            },
+                        );
+                        continue;
+                    }
                     if !block.placeable() {
                         // Crossed cutouts share the chunk mesh, with a low, flat twig on the ground.
                         let center = p.as_vec3() + Vec3::new(0.5, 0., 0.5);
@@ -258,11 +592,8 @@ impl World {
                                 if sign < 0. {
                                     continue;
                                 }
-                                (
-                                    Vec3::NEG_Z * (22. / 32.),
-                                    Vec3::X * (30. / 32.),
-                                    center + Vec3::Y * 0.025,
-                                )
+                                let (up, across) = self.stick_axes(p);
+                                (up, across, center + Vec3::Y * 0.025)
                             } else {
                                 (
                                     Vec3::Y * size.y,
@@ -286,19 +617,22 @@ impl World {
                     }
                     for (face, &(normal, corner, u, v)) in faces.iter().enumerate() {
                         if (y == MIN_Y && normal == IVec3::NEG_Y)
-                            || self.settings.canonical(p + normal).is_none()
-                            || get(p + normal).is_some_and(|b| {
-                                b.placeable() && (b != Block::Leaves || block == Block::Leaves)
-                            })
+                            || (!self.settings.wrap && columns[index(q + normal.xz())].is_none())
                         {
+                            continue;
+                        }
+                        let neighbor = get(p + normal);
+                        if neighbor.is_some_and(|b| {
+                            b.placeable() && !shaped(p + normal, b) && (!b.leaf() || block.leaf())
+                        }) {
                             continue;
                         }
                         // A slanted cutout breaks the outer silhouette of near leaves.
                         // Its root is buried, tip just outside the cube. Use canonical
                         // coordinates so rebuilt and wrapped copies have the same silhouette.
-                        if block == Block::Leaves
+                        if block.leaf()
                             && !distant
-                            && get(p + normal).is_none()
+                            && neighbor.is_none()
                             && [u, -u, v, -v]
                                 .into_iter()
                                 .filter(|d| get(p + d.as_ivec3()).is_none())
@@ -320,13 +654,24 @@ impl World {
                             {
                                 positions.push((center + d).to_array());
                                 normals.push(n.to_array());
-                                uvs.push(Tile::Sprigs.uv(i));
+                                uvs.push(
+                                    match block {
+                                        Block::BirchLeaves => Tile::BirchSprigs,
+                                        Block::SpruceLeaves => Tile::SpruceSprigs,
+                                        _ => Tile::Sprigs,
+                                    }
+                                    .uv(i),
+                                );
                                 colors.push([255; 4]);
                             }
                             indices.extend([0, 1, 2, 0, 2, 3, 2, 1, 0, 3, 2, 0].map(|i| start + i));
                         }
-                        let brightness = face_light(get, p + normal, u.as_ivec3(), v.as_ivec3());
                         let tile = block.tile(normal);
+                        if distant {
+                            patches.add::<SIDE>(face, p, tile);
+                            continue;
+                        }
+                        let brightness = face_light(opaque, p + normal, u.as_ivec3(), v.as_ivec3());
                         if brightness == [1.; 4] {
                             patches.add::<SIDE>(face, p, tile);
                             continue;
@@ -339,7 +684,7 @@ impl World {
                             positions.push((p.as_vec3() + local).to_array());
                             normals.push(normal.as_vec3().to_array());
                             let shade = (brightness[index] * 255.).round() as u8;
-                            colors.push([shade, shade, shade, 255]);
+                            colors.push(pigment(tile, p.as_vec3() + local, shade));
                             uvs.push(tile.uv(index));
                         }
                         // Choose the diagonal that reduces interpolation artifacts in voxel AO.
@@ -354,16 +699,21 @@ impl World {
                 }
             }
         }
-        for patch in patches.list {
+        for patch in patches.list.drain(..) {
+            patches.lookup[patch.key] = 0;
             let normal = FACES[patch.face].0.as_vec3().to_array();
             patch.rectangles(|p, u, v, tile, h, w| {
                 let start = positions.len() as u32;
                 positions.extend([p, p + u, p + u + v, p + v].map(|q| q.to_array()));
                 normals.extend([normal; 4]);
-                colors.extend([[255; 4]; 4]);
+                colors.extend([p, p + u, p + u + v, p + v].map(|q| pigment(tile, q, 255)));
                 uvs.extend([0, 1, 2, 3].map(|i| tile.repeated(i, h, w)));
                 indices.extend([0, 1, 2, 0, 2, 3].map(|i| start + i));
             });
+        }
+        // Avoid retaining a huge list on every worker after a dense build.
+        if patches.list.capacity() > 4096 {
+            patches.list = Vec::new();
         }
         let indices = compact_indices(indices, positions.len());
         Mesh::new(
@@ -393,8 +743,8 @@ pub(super) fn compact_indices(indices: Vec<u32>, vertices: usize) -> Indices {
 }
 
 // Each axial neighbor contributes to two corners. Sample it only once.
-fn face_light(get: impl Fn(IVec3) -> Option<Block>, center: IVec3, u: IVec3, v: IVec3) -> [f32; 4] {
-    let opaque = |offset| get(center + offset).is_some_and(|b| b.placeable() && b != Block::Leaves);
+fn face_light(is_opaque: impl Fn(IVec3) -> bool, center: IVec3, u: IVec3, v: IVec3) -> [f32; 4] {
+    let opaque = |offset| is_opaque(center + offset);
     let [l, r, d, t] = [-u, u, -v, v].map(opaque);
     let shade = |a: bool, b: bool, offset: IVec3| {
         if a && b {
@@ -424,7 +774,50 @@ fn shared_samples_match_individual_corners() {
         };
         let expected = [(-1, -1), (1, -1), (1, 1), (-1, 1)]
             .map(|(a, b)| corner_light(get, IVec3::ZERO, IVec3::ZERO, u * a, v * b));
-        assert_eq!(face_light(get, IVec3::ZERO, u, v), expected);
+        assert_eq!(
+            face_light(|p| get(p).is_some(), IVec3::ZERO, u, v),
+            expected
+        );
+    }
+}
+#[test]
+fn occlusion_matches_column_and_edit_precedence() {
+    let edits = std::collections::BTreeMap::from([
+        (MIN_Y + 1, None),
+        (-64, Some(Block::Leaves)),
+        (1, None),
+        (63, Some(Block::Bricks)),
+        (64, Some(Block::Tuft)),
+        (MAX_Y, Some(Block::Stone)),
+    ]);
+    for height in [None, Some(-65), Some(0), Some(63), Some(MAX_Y)] {
+        let c = Column {
+            height,
+            features: vec![
+                (0, Block::Leaves),
+                (1, Block::Wood),
+                (2, Block::Wood),
+                (2, Block::Leaves),
+                (3, Block::Leaves),
+                (3, Block::Wood),
+            ],
+            ..default()
+        };
+        for changes in [None, Some(&edits)] {
+            let mask = Occlusion::new(&c, changes);
+            for y in MIN_Y - 1..=MAX_Y + 1 {
+                let block = changes
+                    .and_then(|m| m.get(&y))
+                    .copied()
+                    .unwrap_or_else(|| c.block(y));
+                assert_eq!(
+                    mask.contains(y),
+                    (MIN_Y..=MAX_Y).contains(&y)
+                        && block.is_some_and(|b| b.placeable() && !b.leaf()),
+                    "height={height:?} y={y}"
+                );
+            }
+        }
     }
 }
 #[cfg(test)]
@@ -435,7 +828,7 @@ pub(super) fn corner_light(
     u: IVec3,
     v: IVec3,
 ) -> f32 {
-    let opaque = |d| get(p + normal + d).is_some_and(|b| b.placeable() && b != Block::Leaves);
+    let opaque = |d| get(p + normal + d).is_some_and(|b| b.placeable() && !b.leaf());
     let a = opaque(u);
     let b = opaque(v);
     let occlusion = if a && b {

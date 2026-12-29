@@ -42,6 +42,7 @@ impl Stats {
             return Err("crop.boundary");
         };
         if !world.editable(p)
+            || world.submerged(p.as_vec3())
             || world.block(p).is_some()
             || !matches!(world.block(p - IVec3::Y), Some(Block::Grass | Block::Dirt))
         {

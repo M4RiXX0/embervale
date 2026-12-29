@@ -12,7 +12,7 @@ pub(crate) const REPEAT: usize = 4;
 const PAD: usize = 8;
 const STRIDE: usize = SIZE * REPEAT + 2 * PAD;
 const MIPS: u32 = 5;
-const COUNT: usize = Tile::Sprigs as usize + 1;
+const COUNT: usize = Tile::Blueberry as usize + 1;
 const FILES: [&str; COUNT + 1] = [
     "textures/blocks/dirt",
     "textures/blocks/grass_block_top",
@@ -46,6 +46,30 @@ const FILES: [&str; COUNT + 1] = [
     "textures/items/wear10",
     "textures/items/wear11",
     "textures/blocks/oak_sprigs",
+    "textures/blocks/birch",
+    "textures/blocks/spruce",
+    "textures/blocks/birch_leaves",
+    "textures/blocks/spruce_leaves",
+    "textures/blocks/oak_sapling",
+    "textures/blocks/birch_sapling",
+    "textures/blocks/spruce_sapling",
+    "textures/items/bark",
+    "textures/blocks/birch_sprigs",
+    "textures/blocks/spruce_sprigs",
+    "textures/blocks/sand",
+    "textures/blocks/sandstone",
+    "textures/blocks/snow",
+    "textures/blocks/poppy",
+    "textures/blocks/daisy",
+    "textures/blocks/cornflower",
+    "textures/blocks/fern",
+    "textures/blocks/reed",
+    "textures/blocks/bush",
+    "textures/blocks/raspberry_bush",
+    "textures/blocks/blueberry_bush",
+    "textures/blocks/mushroom",
+    "textures/items/raspberry",
+    "textures/items/blueberry",
     "textures/blocks/grass_block_side_overlay",
 ];
 const GRASS: [u8; 3] = [244, 237, 248];
@@ -86,6 +110,30 @@ pub enum Tile {
     Wear10,
     Wear11,
     Sprigs,
+    Birch,
+    Spruce,
+    BirchLeaves,
+    SpruceLeaves,
+    OakSapling,
+    BirchSapling,
+    SpruceSapling,
+    Bark,
+    BirchSprigs,
+    SpruceSprigs,
+    Sand,
+    Sandstone,
+    Snow,
+    Poppy,
+    Daisy,
+    Cornflower,
+    Fern,
+    Reed,
+    Bush,
+    RaspberryBush,
+    BlueberryBush,
+    Mushroom,
+    Raspberry,
+    Blueberry,
 }
 pub const WEAR: [Tile; 12] = [
     Tile::Wear0,
@@ -107,9 +155,7 @@ pub const WEAR: [Tile; 12] = [
 impl Tile {
     pub fn extent(self) -> [usize; 2] {
         match self {
-            Tile::Stick => [30, 22],
             Tile::Tuft => [32, 19],
-            Tile::Pebble => [13, 13],
             _ => [SIZE, SIZE],
         }
     }
@@ -130,6 +176,20 @@ impl Tile {
     pub fn repeated(self, corner: usize, along_u: usize, along_v: usize) -> [f32; 2] {
         // The first edge of the face goes up in texture space.
         self.region(corner, along_v * SIZE, along_u * SIZE)
+    }
+    pub fn beam_uv(self, width: f32, length: f32) -> [[f32; 2]; 4] {
+        // Crop bark across the grain and repeat it along long branches.
+        // Keep the entire concentric pattern on cut ends.
+        if self == Tile::LogTop {
+            return std::array::from_fn(|i| self.uv(i));
+        }
+        let left = -width * 0.5;
+        [
+            self.project(left, 0.5 - length),
+            self.project(left, 0.5),
+            self.project(-left, 0.5),
+            self.project(-left, 0.5 - length),
+        ]
     }
     pub fn uv(self, corner: usize) -> [f32; 2] {
         let [w, h] = self.extent();
@@ -221,7 +281,8 @@ fn build(files: &[Vec<u8>]) -> Vec<u8> {
     overlay(&mut tiles[Tile::GrassSide as usize], &layer);
     tint(&mut tiles[Tile::Leaves as usize], FOLIAGE);
     tint(&mut tiles[Tile::Sprigs as usize], FOLIAGE);
-    for tile in [Tile::Stick, Tile::Tuft, Tile::Pebble] {
+    {
+        let tile = Tile::Tuft;
         let [w, h] = tile.extent();
         let pixels = &mut tiles[tile as usize];
         let source =
@@ -301,7 +362,7 @@ pub fn atlas() -> Image {
         })
         .into();
     let mut hash = DefaultHasher::new();
-    (5u8, FILES, SIZE, GRASS, FOLIAGE, &files).hash(&mut hash);
+    (6u8, FILES, SIZE, GRASS, FOLIAGE, &files).hash(&mut hash);
     let key = hash.finish().to_string();
     let width = STRIDE * COUNT;
     let dir = crate::paths::data().join(".cache");
@@ -404,10 +465,10 @@ mod tests {
     #[test]
     fn ground_texel_density() {
         for (tile, w, h) in [
-            (Tile::Stick, 30, 22),
+            (Tile::Stick, 32, 32),
             (Tile::Tuft, 32, 19),
             (Tile::Stone, 32, 32),
-            (Tile::Pebble, 13, 13),
+            (Tile::Pebble, 32, 32),
         ] {
             let a = tile.uv(0);
             let b = tile.uv(2);
@@ -432,6 +493,20 @@ mod tests {
         }))
     }
     #[test]
+    fn shadow_fast_path_covers_only_opaque_tiles() {
+        // Keep the UV cutoff in terrain_depth.wgsl in sync with the atlas.
+        assert_eq!((Tile::Leaves as usize, COUNT), (6, 56));
+        for row in pixels().as_chunks::<{ STRIDE * COUNT * 4 }>().0 {
+            assert!(
+                row[..6 * STRIDE * 4]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|p| p[3] == 255)
+            );
+        }
+    }
+    #[test]
     fn atlas_preserves_leaf_cutouts_and_tints_grass() {
         let data = pixels();
         let width = STRIDE * COUNT;
@@ -448,16 +523,30 @@ mod tests {
         assert!(holes > 0 && holes < SIZE * SIZE);
     }
     #[test]
+    fn narrow_beams_use_block_scale_bark() {
+        let [a, b, c, _] = Tile::Birch.beam_uv(0.25, 1.5);
+        assert_eq!(((c[0] - b[0]) * (STRIDE * COUNT) as f32).round(), 8.);
+        assert_eq!(((a[1] - b[1]) * STRIDE as f32).round(), 48.);
+    }
+    #[test]
     fn sprigs_have_both_shadow_casters_and_gaps_at_mask_cutoff() {
         let data = pixels();
-        let mut covered = 0;
-        for y in PAD..PAD + SIZE {
-            for x in PAD..PAD + SIZE {
-                let i = (y * STRIDE * COUNT + Tile::Sprigs as usize * STRIDE + x) * 4;
-                covered += usize::from(data[i + 3] >= 128);
+        for tile in [
+            Tile::Sprigs,
+            Tile::BirchSprigs,
+            Tile::SpruceSprigs,
+            Tile::BirchLeaves,
+            Tile::SpruceLeaves,
+        ] {
+            let mut covered = 0;
+            for y in PAD..PAD + SIZE {
+                for x in PAD..PAD + SIZE {
+                    let i = (y * STRIDE * COUNT + tile as usize * STRIDE + x) * 4;
+                    covered += usize::from(data[i + 3] >= 128);
+                }
             }
+            assert!((1..SIZE * SIZE).contains(&covered));
         }
-        assert!((1..SIZE * SIZE).contains(&covered));
     }
     #[test]
     fn mip_cells_stay_separate_and_transparent_rgb_does_not_bleed() {

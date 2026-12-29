@@ -1,26 +1,39 @@
-use super::save::backup;
+use super::save::SAVE_VERSION;
 use super::*;
 use crate::world::MIN_Y;
-use std::{fs, path::Path};
+use std::fs;
 
-#[test]
-#[ignore = "requires BLOCKCRAFT_LEGACY pointing to a v1 save"]
-fn read_legacy_fixture() {
-    let file = std::env::var("BLOCKCRAFT_LEGACY").unwrap();
-    let (save, world) = Save::read(Path::new(&file)).unwrap();
-    assert_eq!(save.version, 1);
-    assert_eq!(
-        world.settings,
+fn fixture() -> (Save, World) {
+    let w = World::generate(
+        123,
         Settings {
-            radius: 32,
-            wrap: false
-        }
+            radius: 16,
+            wrap: true,
+        },
     );
-    assert!(world.solid(IVec3::Y * MIN_Y));
-    let original: Save = ron::from_str(&fs::read_to_string(file).unwrap()).unwrap();
-    for (xyz, b) in original.blocks {
-        assert_eq!(world.block(IVec3::from_array(xyz)), Some(b));
+    let session = Session {
+        stats: Stats {
+            hp: 19,
+            seed: 123,
+            ..default()
+        },
+        ..default()
+    };
+    let save = session.snapshot(&w, w.spawn(), &Player::default(), &SolarTime::default());
+    (save, w)
+}
+#[test]
+fn rejects_other_versions_without_rewriting() {
+    let path = std::env::temp_dir().join(format!("ev-version-{}.ron", std::process::id()));
+    let (mut data, _) = fixture();
+    for version in [0, 1, SAVE_VERSION - 1, SAVE_VERSION + 1] {
+        data.version = version;
+        data.write(&path).unwrap();
+        let before = fs::read(&path).unwrap();
+        assert!(Save::read(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
     }
+    fs::remove_file(path).unwrap();
 }
 #[test]
 fn tool_catalog_matches_equipment_and_has_valid_durability() {
@@ -33,20 +46,6 @@ fn tool_catalog_matches_equipment_and_has_valid_durability() {
     }
 }
 
-#[test]
-fn migrate_survival_and_preserve_excess() {
-    let mut s:Stats=ron::from_str("(belt:((Stone,Dirt,Grass,Wood,Leaves,Planks,Bricks)),creative:false,hp:20,selected:0,bag:(1,2,3000,4,5,6,7),seed:123)").unwrap();
-    s.migrate();
-    assert_eq!(s.at(0), Some(Block::Stone));
-    assert_eq!(s.at(2), Some(Block::Grass));
-    assert!(s.pack.valid());
-    let total = |s: &Stats| s.pack.count(Block::Stone) + s.bag[Block::Stone as usize];
-    assert_eq!(total(&s), 3000);
-    s.pack.remove(0, 64);
-    s.refill();
-    assert_eq!(total(&s), 2936);
-    assert_eq!(s.at(0), Some(Block::Stone));
-}
 #[test]
 fn tools_charge_once_and_match_material() {
     let mut s = Stats::default();
@@ -67,7 +66,7 @@ fn tools_charge_once_and_match_material() {
     s.wear(0);
     assert_eq!(s.uses(0), max_tool_durability(true) - 1);
     s.pack.insert(Stone, 1);
-    s.pack.craft(4).unwrap();
+    s.pack.craft(5).unwrap();
     s.forge(0, false).unwrap();
     assert!(s.forge(0, false).is_err());
     assert_eq!(s.pack.count(Pickaxe), 2);
@@ -85,7 +84,7 @@ fn all_heads_assemble_and_wear_out() {
     let mut s = Stats::default();
     for (i, b) in [Stone, Wood, Dirt, Leaves, Tuft].into_iter().enumerate() {
         s.pack.insert(Stone, 1);
-        assert_eq!(s.pack.craft(4 + i), Ok(tool(i).head));
+        assert_eq!(s.pack.craft(5 + i), Ok(tool(i).head));
         s.pack.insert(Stick, 1);
         let before = s.pack;
         assert!(s.forge(i, false).is_err());
@@ -106,17 +105,9 @@ fn all_heads_assemble_and_wear_out() {
     assert!(s.can_mine(Stone) && s.can_mine(Wood));
 }
 #[test]
-fn v4_tools_and_wrapped_harvest_survive_upgrade() {
-    let path = std::env::temp_dir().join(format!("embervale-v4-{}.ron", std::process::id()));
-    let fixture = "(version:4,stats:(tools:(42,2,0),creative:false,hp:20,selected:0,bag:(0,0,0,0,0,0,0),seed:123),pos:(0.5,50.,0.5),player:(velocity:0.,grounded:false,yaw:0.,pitch:0.,flying:false,crouched:false),sun:(angle:0.65,moving:false),settings:Some((radius:16,wrap:true)))";
-    fs::write(&path, fixture).unwrap();
-    let (mut data, mut world) = Save::read(&path).unwrap();
-    assert_eq!(data.stats.tools, [0; 3]);
-    assert_eq!(data.stats.pack.get(0), Some(Stack::tool(0, false, 42)));
-    assert_eq!(data.stats.pack.get(1), Some(Stack::tool(1, false, 2)));
-    assert_eq!(data.stats.level(), 1);
-    assert_eq!(data.stats.mana.0, 100.);
-    assert_eq!(data.stats.blades, [0; 2]);
+fn wrapped_harvest_roundtrip() {
+    let path = std::env::temp_dir().join(format!("ev-wrap-{}.ron", std::process::id()));
+    let (mut data, mut world) = fixture();
     let p = (-10..50)
         .map(|y| IVec3::new(1, y, -1))
         .find(|&p| world.block(p) == Some(Block::Stick))
@@ -127,24 +118,17 @@ fn v4_tools_and_wrapped_harvest_survive_upgrade() {
     assert_eq!(world.raycast(eye, Vec3::NEG_Y, 4.).unwrap().0, alias);
     world.set(alias, None);
     assert_eq!(world.block(p), None);
-    data.version = 5;
     data.edits = world
         .edits
         .iter()
         .flat_map(|(q, col)| col.iter().map(move |(&y, &b)| ([q.x, y, q.y], b)))
         .collect();
     data.stats.pack.insert(Block::Stick, 1);
-    data.stats.blades[1] = 8;
-    data.stats.crude[4] = true;
     data.write(&path).unwrap();
     let (loaded, restored) = Save::read(&path).unwrap();
     assert_eq!(restored.block(alias), None);
     assert_eq!(restored.block(p), None);
     assert_eq!(loaded.stats.pack.count(Block::Stick), 1);
-    assert_eq!(loaded.stats.pack.get(3), Some(Stack::tool(4, true, 8)));
-    data.stats.blades[1] = max_tool_durability(true) + 1;
-    data.write(&path).unwrap();
-    assert!(Save::read(&path).is_err());
     fs::remove_file(path).unwrap();
 }
 #[test]
@@ -160,16 +144,18 @@ fn mana_and_level_progress_roundtrip() {
     assert_eq!(s.heal(), Err("error.heal_locked"));
     assert_eq!(s.mana.0, 12.);
     assert!(s.gain(100));
+    assert_eq!(s.heal(), Err("error.heal_locked"));
+    s.training.attributes[4..].copy_from_slice(&[2, 2]);
     assert!(s.heal().is_ok());
     assert_eq!(s.hp, 24);
     assert!(s.heal().is_err());
     assert_eq!(s.mana.0, 9.);
     s.regenerate(3.);
     let mut s: Stats = ron::from_str(&ron::to_string(&s).unwrap()).unwrap();
-    assert_eq!(s.mana.0, 10.);
+    assert!((s.mana.0 - 10.2).abs() < 0.001);
     assert_eq!(s.xp, 203);
     s.regenerate(40.);
-    assert_eq!(s.mana.0, 14.);
+    assert_eq!(s.mana.0, 20.);
     s.mana.0 = 4.;
     s.hp = 10;
     assert!(s.heal().is_err());
@@ -179,23 +165,23 @@ fn mana_and_level_progress_roundtrip() {
     assert_eq!(s.xp, 203);
 }
 #[test]
-fn creative_migration_keeps_gaps() {
-    let mut s = Stats {
-        creative: true,
-        gaps: Gaps([0, 5]),
-        ..default()
-    };
-    s.migrate();
-    assert_eq!(s.at(0), None);
-    assert_eq!(s.at(1), Some(Block::Grass));
-    assert_eq!(s.at(8), Some(Block::Bricks));
+fn starting_hotbar_depends_on_mode() {
+    let mut s = Stats::default();
+    s.init_hotbar();
+    assert_eq!(s.pack, Pack::default());
+    s.creative = true;
+    s.init_hotbar();
+    assert_eq!(s.at(0), Some(Block::Grass));
+    assert_eq!(s.at(6), Some(Block::Bricks));
+    assert_eq!(s.at(7), None);
+    assert_eq!(s.at(8), None);
 }
 #[test]
-fn upgrade_v6_then_restore_crop() {
+fn crop_roundtrip() {
     let path = std::env::temp_dir().join(format!("ember-crop-{}.ron", std::process::id()));
-    let old = "(version:6,stats:(tools:(0,0,0),creative:false,hp:20,xp:115,mana:53.,selected:0,bag:(0,0,0,0,0,0,0),seed:123),pos:(0.5,50.,0.5),player:(velocity:0.,grounded:false,yaw:0.,pitch:0.,flying:false,crouched:false),sun:(angle:0.65,moving:false),settings:Some((radius:16,wrap:true)))";
-    fs::write(&path, old).unwrap();
-    let (mut data, mut world) = Save::read(&path).unwrap();
+    let (mut data, mut world) = fixture();
+    data.stats.xp = 115;
+    data.stats.mana.0 = 6.5;
     assert!(data.stats.crops.is_empty());
     data.stats.pack.insert(Block::Tuft, 1);
     world.set(IVec3::new(16, 54, 1), Some(Block::Dirt));
@@ -204,23 +190,19 @@ fn upgrade_v6_then_restore_crop() {
         ([-16, 54, 1], Some(Block::Dirt)),
         ([-16, 55, 1], Some(Block::Tuft)),
     ];
-    data.stats.adapt(crate::avatar::Race::Human, true);
-    data.version = SAVE_VERSION;
     data.write(&path).unwrap();
     let (restored, _) = Save::read(&path).unwrap();
     assert_eq!(restored.stats.remaining(IVec3::new(-16, 55, 1)), Some(45));
-    assert_eq!(
-        (restored.stats.xp, restored.stats.mana.0),
-        (115, 53.0_f32 / 100. * 12.)
-    );
+    assert_eq!((restored.stats.xp, restored.stats.mana.0), (115, 6.5));
     fs::remove_file(path).unwrap();
 }
 #[test]
-fn upgraded_wardrobe_and_depleted_iron_roundtrip() {
+fn wardrobe_and_depleted_iron_roundtrip() {
     let path = std::env::temp_dir().join(format!("ember-wardrobe-{}.ron", std::process::id()));
-    fs::write(&path,"(version:8,stats:(armor:(true,false,true,false),race:Gnome,creative:false,hp:19,xp:115,mana:18.,selected:0,bag:(0,0,0,0,0,0,0),seed:42),pos:(0.5,50.,0.5),player:(velocity:0.,grounded:false,yaw:0.,pitch:0.,flying:false,crouched:false),sun:(angle:0.65,moving:false),settings:Some((radius:16,wrap:true)))").unwrap();
-    let (mut data, world) = Save::read(&path).unwrap();
-    assert_eq!(data.stats.race, crate::avatar::Race::HalfDusk);
+    let (mut data, world) = fixture();
+    data.stats.xp = 115;
+    data.stats.mana.0 = 8.;
+    data.stats.gear.outer = [Some(Layer::Wood), None, Some(Layer::Wood), None];
     assert_eq!(data.stats.gear.protection(), 20);
     data.stats.gear.iron = 4;
     data.stats.equip(4, None).unwrap();
@@ -234,16 +216,50 @@ fn upgraded_wardrobe_and_depleted_iron_roundtrip() {
         .find(|&p| world.has_iron(p))
         .unwrap();
     data.depleted.push(p.to_array());
-    data.version = SAVE_VERSION;
     data.write(&path).unwrap();
     let (saved, map) = Save::read(&path).unwrap();
     assert_eq!(
         (saved.stats.hp, saved.stats.mana.0, saved.stats.xp),
-        (19, 18., 115)
+        (19, 8., 115)
     );
     assert_eq!(saved.stats.gear.protection(), 24);
     assert!(!map.has_iron(p));
     fs::remove_file(path).unwrap();
+}
+#[test]
+fn save_preserves_both_height_extremes() {
+    let dir = std::env::temp_dir().join(format!("ev-height-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("world.ron");
+    let mut s = Session {
+        file: path.clone(),
+        stats: Stats {
+            hp: 20,
+            ..default()
+        },
+        ..default()
+    };
+    let mut w = World::generate(s.stats.seed, default());
+    let player = Player::default();
+    let sun = SolarTime::default();
+    w.set(IVec3::new(1, 256, 1), Some(Block::Bricks));
+    assert!(s.save(&w, w.spawn(), &player, &sun));
+
+    for y in [-255, -128] {
+        w.set(IVec3::Y * y, None);
+    }
+    w.set(IVec3::Y * 512, Some(Block::Bricks));
+    assert_eq!(w.spawn().y, 514.65);
+    assert!(s.save(&w, w.spawn(), &player, &sun));
+
+    let (new, restored) = Save::read(&path).unwrap();
+    assert_eq!(new.version, SAVE_VERSION);
+
+    assert_eq!(restored.edits, w.edits);
+    assert!(restored.solid(IVec3::Y * -256));
+    assert!(!restored.solid(IVec3::Y * -255));
+    assert_eq!(restored.block(IVec3::Y * 512), Some(Block::Bricks));
+    fs::remove_dir_all(dir).unwrap();
 }
 #[test]
 fn save_roundtrip_and_reject_floor_edit() {
@@ -258,11 +274,12 @@ fn save_roundtrip_and_reject_floor_edit() {
     world.set(IVec3::new(1, 30, 1), Some(Block::Bricks));
     let path = std::env::temp_dir().join(format!("blockcraft-{}.ron", std::process::id()));
     let mut data = Save {
+        forest: default(),
         depleted: vec![],
-        version: 4,
+        version: SAVE_VERSION,
+        biomes: world.biomes,
         chests: vec![],
-        settings: Some(world.settings),
-        blocks: vec![],
+        settings: world.settings,
         stats: Stats {
             hp: 17,
             seed: 123,
@@ -288,7 +305,7 @@ fn save_roundtrip_and_reject_floor_edit() {
     world.set(IVec3::new(2, 30, 1), Some(Block::Chest));
     data.chests.push(([2, 30, 1], chest));
     data.stats.pack.quick(1);
-    data.stats.armor[0] = true;
+    data.stats.gear.outer[0] = Some(Layer::Wood);
     assert!(crate::loot::spill(
         &mut data.stats,
         &world,
@@ -296,10 +313,6 @@ fn save_roundtrip_and_reject_floor_edit() {
         Block::Grass
     ));
     data.write(&path).unwrap();
-    backup(&path, 2).unwrap();
-    let copy = path.with_extension("v2-0.bak");
-    assert_eq!(fs::read(&path).unwrap(), fs::read(&copy).unwrap());
-    fs::remove_file(copy).unwrap();
     let (save, restored) = Save::read(&path).unwrap();
     assert_eq!(save.stats.drops.len(), 1);
     assert_eq!(save.chests, data.chests);
@@ -453,7 +466,7 @@ fn axe_only_works_in_selected_slot_and_survives_storage() {
     assert_eq!(s.pack.get(1), Some(Stack::tool(1, true, 11)));
 }
 #[test]
-fn full_pack_preserves_materials_and_legacy_tool() {
+fn full_pack_preserves_materials_on_failed_forge() {
     let mut s = Stats::default();
     for b in [Block::Stick, Block::Rope, Block::Pebble] {
         s.pack.insert(b, 64);
@@ -462,50 +475,6 @@ fn full_pack_preserves_materials_and_legacy_tool() {
     let old = s.pack;
     assert_eq!(s.forge(1, true), Err("error.result_space"));
     assert_eq!(s.pack, old);
-    s.tools[1] = 7;
-    s.refill_tools();
-    assert_eq!(s.tools[1], 7);
-    s.pack.set(4, None);
-    s.refill_tools();
-    s.refill_tools();
-    assert_eq!(s.pack.get(4), Some(Stack::tool(1, false, 7)));
-    assert_eq!(s.tools[1], 0);
-}
-#[test]
-fn wardrobe_v10_overflow_is_recovered_exactly_once() {
-    let path = std::env::temp_dir().join(format!("ev-outfit-{}.ron", std::process::id()));
-    let w = World::generate(0, default());
-    let mut s = Session {
-        file: path.clone(),
-        stats: Stats {
-            hp: 20,
-            ..default()
-        },
-        ..default()
-    };
-    s.stats.pack.insert(Block::Stone, 64 * SLOTS as u32);
-    assert!(s.save(&w, w.spawn(), &Player::default(), &SolarTime::default()));
-    let (mut data, _) = Save::read(&path).unwrap();
-    data.version = 10;
-    data.stats.gear.owned[0][1] = true;
-    data.stats.gear.clothes[1] = true;
-    data.stats.gear.owned[1][2] = true;
-    data.write(&path).unwrap();
-    let (mut data, _) = Save::read(&path).unwrap();
-    assert_eq!(data.stats.gear.equipped(1), Some(Block::Tunic));
-    assert_eq!(data.stats.equip(1, None), Err("error.result_space"));
-    assert_eq!(data.stats.gear.protection(), 3);
-    data.version = SAVE_VERSION;
-    data.stats.pack.set(4, None);
-    data.stats.pack.set(5, None);
-    data.write(&path).unwrap();
-    let (mut data, _) = Save::read(&path).unwrap();
-    data.stats.refill_gear();
-    assert_eq!(data.stats.pack.count(Block::Tunic), 0);
-    assert_eq!(data.stats.pack.count(Block::WoodLegs), 1);
-    data.stats.equip(1, None).unwrap();
-    assert_eq!(data.stats.pack.count(Block::Tunic), 1);
-    fs::remove_file(path).unwrap();
 }
 #[test]
 fn outfit_crafting_and_chest_transfer_are_lossless() {
@@ -582,19 +551,17 @@ fn tools_roundtrip_and_invalid_condition_is_rejected() {
 }
 
 #[test]
-fn v12_training_upgrade_preserves_xp_and_rejects_overspending() {
+fn training_preserves_xp_and_rejects_overspending() {
     let path = std::env::temp_dir().join(format!("ember-rpg-{}.ron", std::process::id()));
-    let old = "(version:12,stats:(creative:false,hp:19,xp:235,mana:8.,selected:0,bag:(0,0,0,0,0,0,0),seed:123),pos:(0.5,50.,0.5),player:(velocity:0.,grounded:false,yaw:0.,pitch:0.,flying:false,crouched:false),sun:(angle:0.65,moving:false),settings:Some((radius:16,wrap:true)))";
-    fs::write(&path, old).unwrap();
-    let (mut data, _) = Save::read(&path).unwrap();
+    let (mut data, _) = fixture();
+    data.stats.xp = 235;
+    data.stats.mana.0 = 8.;
     assert_eq!(data.stats.available(), 4);
-    assert_eq!(data.stats.spell, crate::magic::Spell::Heal);
     data.stats.spell = crate::magic::Spell::Ward;
-    data.version = SAVE_VERSION;
     data.stats.invest(2);
     data.stats.invest(4);
     data.stats.specialize(0);
-    data.stats.sprint(true, 1.);
+    data.stats.sprint(true, 1., 1.);
     data.stats.practice(Discipline::Combat, 30);
     data.write(&path).unwrap();
     let (restored, _) = Save::read(&path).unwrap();
@@ -604,9 +571,138 @@ fn v12_training_upgrade_preserves_xp_and_rejects_overspending() {
         (restored.stats.hp, restored.stats.mana.0, restored.stats.xp),
         (22, 11., 235)
     );
-    assert_eq!(restored.stats.training.stamina, 88.);
+    assert_eq!(restored.stats.training.stamina, 9.3);
     data.stats.training.attributes[0] = 3;
     data.write(&path).unwrap();
     assert!(Save::read(&path).is_err());
     fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn forest_roundtrip_keeps_partial_growth_and_creative_decorations() {
+    let path = std::env::temp_dir().join(format!("ev-forest-{}.ron", std::process::id()));
+    let mut s = Session {
+        file: path.clone(),
+        stats: Stats {
+            creative: true,
+            hp: 20,
+            ..default()
+        },
+        ..default()
+    };
+    let mut w = World::generate(0, default());
+    let p = IVec3::new(8, 80, 0);
+    w.set(p - IVec3::Y, Some(Block::Grass));
+    w.plant_tree(p, Block::BirchSapling).unwrap();
+    w.set(p + IVec3::X - IVec3::Y, Some(Block::Stone));
+    w.set(p + IVec3::X, Some(Block::Stick));
+    let eye = w.spawn();
+    for (dt, logs) in [(12., 0), (8., 2), (20., 3), (20., 8)] {
+        w.advance_forest(dt, eye);
+        assert!(s.save(&w, eye, &Player::default(), &SolarTime::default()));
+        let (_, loaded) = Save::read(&path).unwrap();
+        w = loaded;
+        assert_eq!(w.block(p + IVec3::X), Some(Block::Stick));
+        if logs < 8 {
+            assert_eq!(w.timber(p).unwrap_or_default(), logs)
+        } else {
+            assert!(w.timber(p).unwrap() >= logs)
+        }
+    }
+    assert!(w.fell(p, Vec3::X).is_some());
+    let tree = &mut w.forest.down[0];
+    let logs = tree.logs();
+    tree.split(0);
+    let parts = tree.parts.clone();
+    assert!(s.save(&w, eye, &Player::default(), &SolarTime::default()));
+    let (_, loaded) = Save::read(&path).unwrap();
+    assert_eq!(loaded.forest.down[0].parts, parts);
+    assert!(loaded.forest.down[0].logs() < logs);
+    assert_eq!(loaded.block(p), None);
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn berries_require_space_and_are_kept_when_full() {
+    use crate::pack::{LIMIT, SLOTS};
+    let (save, mut w) = fixture();
+    let mut s = save.stats;
+    let p = IVec3::new(1, 51, -1);
+    w.set(p - IVec3::Y, Some(Block::Grass));
+    w.set(p, Some(Block::BlueberryBush));
+    s.pack
+        .insert(Block::Blueberry, (SLOTS as u32 * LIMIT as u32) - 2);
+    let before = s.pack;
+    assert_eq!(w.pick_berries(p, &mut s.pack), Err("crop.space"));
+    assert_eq!(s.pack, before);
+    assert_eq!(w.block(p), Some(Block::BlueberryBush));
+    s.hp = s.pools().hp;
+    s.training.stamina = s.max_stamina();
+    assert_eq!(s.eat_berries(), "biome.full");
+    assert_eq!(s.pack, before);
+    s.training.stamina = 0.;
+    assert_eq!(s.eat_berries(), "biome.snack");
+    assert_eq!(s.training.stamina, 5.);
+    w.pick_berries(p, &mut s.pack).unwrap();
+    assert_eq!(w.block(p), Some(Block::Bush));
+}
+#[test]
+fn berry_harvest_persists_regrows_and_restores_pools() {
+    let path = std::env::temp_dir().join(format!("ev-berries-{}.ron", std::process::id()));
+    let (save, mut w) = fixture();
+    let mut session = Session {
+        stats: save.stats,
+        ..default()
+    };
+    let p = IVec3::new(1, 51, -1);
+    w.set(p - IVec3::Y, Some(Block::Grass));
+    w.set(p, Some(Block::RaspberryBush));
+    w.pick_berries(p, &mut session.stats.pack).unwrap();
+    assert!(w.pick_berries(p, &mut session.stats.pack).is_err());
+    assert_eq!(session.stats.pack.count(Block::Raspberry), 3);
+    w.advance_forest(74., Vec3::ZERO);
+    session
+        .snapshot(&w, w.spawn(), &Player::default(), &SolarTime::default())
+        .write(&path)
+        .unwrap();
+    let (mut loaded, mut w) = Save::read(&path).unwrap();
+    fs::remove_file(path).unwrap();
+    assert!(w.biomes);
+    assert_eq!(w.block(p), Some(Block::Bush));
+    w.advance_forest(1.1, Vec3::ZERO);
+    assert_eq!(w.block(p), Some(Block::RaspberryBush));
+    let s = &mut loaded.stats;
+    s.selected = (0..WIDTH)
+        .find(|&i| s.at(i) == Some(Block::Raspberry))
+        .unwrap();
+    s.hp = 10;
+    s.training.stamina = 1.;
+    assert_eq!(s.eat_berries(), "biome.snack");
+    assert_eq!((s.hp, s.training.stamina), (13, 3.));
+    assert_eq!(s.pack.count(Block::Raspberry), 2);
+    w.pick_berries(p, &mut s.pack).unwrap();
+    w.set(p - IVec3::Y, None);
+    w.advance_forest(80., Vec3::ZERO);
+    assert_eq!(w.block(p), None);
+}
+#[test]
+fn old_world_without_biome_fields_keeps_its_generator() {
+    let path = std::env::temp_dir().join(format!("ev-oldgen-{}.ron", std::process::id()));
+    let (save, mut w) = fixture();
+    w.biomes = false;
+    let s = Session {
+        stats: save.stats,
+        ..default()
+    };
+    let snapshot = s.snapshot(&w, w.spawn(), &Player::default(), &SolarTime::default());
+    let old = ron::to_string(&snapshot)
+        .unwrap()
+        .replace("biomes:false,", "")
+        .replace("berries:{},", "");
+    assert!(!old.contains("biomes:"));
+    fs::write(&path, old).unwrap();
+    let (_, loaded) = Save::read(&path).unwrap();
+    fs::remove_file(path).unwrap();
+    assert!(!loaded.biomes);
+    assert_eq!(loaded.spawn(), w.spawn());
 }

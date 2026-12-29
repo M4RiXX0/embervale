@@ -2,6 +2,8 @@
 use crate::{game::Session, world::World};
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
+mod wheel;
+pub use wheel::{Wheel, free_input, hud, move_pointer, select};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Spell {
@@ -17,6 +19,8 @@ struct SpellDefinition {
     key: String,
     cost: u32,
     level: u32,
+    intellect: u32,
+    magic: u32,
     color: [u8; 3],
 }
 
@@ -36,7 +40,11 @@ fn spell_definitions() -> &'static [SpellDefinition] {
                         == 1
                 })
                 && definitions.iter().all(|definition| {
-                    !definition.key.is_empty() && definition.cost > 0 && definition.level > 0
+                    !definition.key.is_empty()
+                        && definition.cost > 0
+                        && definition.level > 0
+                        && (1..=20).contains(&definition.intellect)
+                        && (1..=20).contains(&definition.magic)
                 }),
             "Nieprawidłowe definicje zaklęć"
         );
@@ -61,9 +69,28 @@ impl Spell {
     pub fn cost(self) -> u32 {
         self.definition().cost
     }
+    fn cooldown(self) -> f32 {
+        match self {
+            Self::Spark => 0.6,
+            Self::Lantern => 1.,
+            Self::Ward => 4.,
+            Self::Heal => 5.,
+        }
+    }
 
     pub fn level(self) -> u32 {
         self.definition().level
+    }
+
+    pub fn unlocked(self, stats: &crate::game::Stats) -> bool {
+        let d = self.definition();
+        stats.level() >= d.level
+            && stats.attribute(4) >= d.intellect
+            && stats.attribute(5) >= d.magic
+    }
+    pub fn requirements(self) -> String {
+        let d = self.definition();
+        format!("INT {} · MAG {}", d.intellect, d.magic)
     }
 
     pub fn color(self) -> Color {
@@ -75,7 +102,8 @@ impl Spell {
 pub struct Magic {
     pub ward: f32,
     pub light: f32,
-    pub cooldown: f32,
+    cooldowns: [f32; 4],
+    pub pulse: f32,
     bolt: Option<Bolt>,
 }
 #[derive(Clone, Copy)]
@@ -89,10 +117,10 @@ impl Session {
     pub fn cast(&mut self, camera: &Transform) -> Result<(), &'static str> {
         let spell = self.stats.spell;
         let m = &mut self.encounter.magic;
-        if self.stats.creative || self.stats.level() < spell.level() {
+        if self.stats.creative || !spell.unlocked(&self.stats) {
             return Err("magic.locked");
         }
-        if m.cooldown > 0. {
+        if m.cooldowns[spell as usize] > 0. {
             return Err("magic.wait");
         }
         if spell == Spell::Heal {
@@ -119,12 +147,16 @@ impl Session {
             }
             self.stats.mana.0 -= spell.cost() as f32;
         }
-        m.cooldown = 0.6;
+        m.cooldowns[spell as usize] = spell.cooldown();
+        m.pulse = 0.6;
         Ok(())
     }
     pub fn tick_magic(&mut self, world: &World, dt: f32) {
         let m = &mut self.encounter.magic;
-        for timer in [&mut m.light, &mut m.ward, &mut m.cooldown] {
+        for timer in [&mut m.light, &mut m.ward, &mut m.pulse]
+            .into_iter()
+            .chain(&mut m.cooldowns)
+        {
             *timer = (*timer - dt).max(0.);
         }
         let Some(mut bolt) = m.bolt.take() else {
@@ -157,12 +189,9 @@ impl Session {
 }
 #[derive(Component)]
 pub struct Mote(usize);
-#[derive(Component)]
-pub struct Readout;
 
 pub fn setup(
     mut commands: Commands,
-    assets: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -184,26 +213,6 @@ pub fn setup(
             ));
         }
     }
-    commands.spawn((
-        Readout,
-        Text::new(""),
-        TextFont {
-            font: assets.load("ui/menu/Lato-Bold.ttf"),
-            font_size: 17.,
-            ..default()
-        },
-        TextColor(Color::WHITE),
-        Visibility::Hidden,
-        Node {
-            position_type: PositionType::Absolute,
-            right: px(20),
-            top: px(18),
-            padding: UiRect::axes(px(14), px(9)),
-            ..default()
-        },
-        BackgroundColor(Color::srgba(0.025, 0.055, 0.095, 0.88)),
-        BorderRadius::all(px(8)),
-    ));
 }
 
 pub fn display(
@@ -257,52 +266,5 @@ pub fn display(
             .with_rotation(Quat::from_rotation_z(angle + 0.7));
     }
 }
-#[derive(Default)]
-pub struct Status(Option<(Spell, u32, u32, bool, bool)>);
-pub fn hud(
-    s: Res<Session>,
-    cursor: Single<&bevy::window::CursorOptions>,
-    controls: Res<crate::Controls>,
-    locale: Res<crate::i18n::Locale>,
-    mut cache: Local<Status>,
-    mut readout: Single<(&mut Text, &mut TextColor, &mut Visibility), With<Readout>>,
-) {
-    let (text, color, vis) = &mut *readout;
-    if s.menu || cursor.visible || s.stats.creative {
-        vis.set_if_neq(Visibility::Hidden);
-        cache.0 = None;
-        return;
-    }
-    let spell = s.stats.spell;
-    let m = &s.encounter.magic;
-    let light = m.light.ceil() as u32;
-    let ward = m.ward.ceil() as u32;
-    let ready = s.stats.mana.0 >= spell.cost() as f32;
-    let state = Some((spell, light, ward, ready, m.cooldown > 0.));
-    if state == cache.0 && !locale.is_changed() && !controls.is_changed() {
-        return;
-    }
-    cache.0 = state;
-    vis.set_if_neq(Visibility::Inherited);
-    color.0 = if ready {
-        spell.color()
-    } else {
-        Color::srgb_u8(182, 185, 196)
-    };
-    let key = controls.label(crate::Key::Heal, &locale);
-    text.0 = format!(
-        "[{}]  {}  ·  {} MP",
-        if m.cooldown > 0. { "…" } else { &key },
-        locale.text(spell.key()),
-        spell.cost()
-    );
-    for (effect, n) in [(Spell::Lantern, light), (Spell::Ward, ward)] {
-        if n > 0 {
-            text.0
-                .push_str(&format!("\n{}  ·  {n} s", locale.text(effect.key())));
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests;

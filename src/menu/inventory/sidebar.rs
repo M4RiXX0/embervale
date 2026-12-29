@@ -2,7 +2,7 @@
 use super::*;
 use crate::game::{Layer, tool, tool_count};
 
-const PAGES: [std::ops::Range<usize>; 7] = [0..4, 4..9, 9..14, 14..19, 0..4, 0..4, 0..4];
+const PAGES: [std::ops::Range<usize>; 7] = [0..5, 5..10, 10..15, 15..20, 0..4, 0..4, 0..4];
 impl Style<'_> {
     pub(super) fn sidebar(
         &self,
@@ -15,8 +15,7 @@ impl Style<'_> {
             .workshop
             .map(|i| if stats.creative { i.max(4) } else { i });
         let training = m.training && !stats.creative;
-        let book = m.spellbook && !stats.creative;
-        let width = if stats.creative { 185. } else { 90. };
+        let width = if stats.creative { 185. } else { 122. };
         p.spawn(Node {
             column_gap: px(7),
             ..row()
@@ -26,7 +25,7 @@ impl Style<'_> {
                 q,
                 self.locale.text("inventory.armor"),
                 Action::Workshop(None),
-                page.is_none() && !training && !book,
+                page.is_none() && !training,
                 width,
             );
             if !stats.creative {
@@ -35,13 +34,6 @@ impl Style<'_> {
                     self.locale.text("rpg.title"),
                     Action::Training,
                     training,
-                    width,
-                );
-                self.button(
-                    q,
-                    self.locale.text("magic.tab"),
-                    Action::Spellbook,
-                    book,
                     width,
                 );
             }
@@ -55,59 +47,13 @@ impl Style<'_> {
                 );
             }
         });
-        if book {
-            self.spellbook(p, stats);
-        } else if training {
+        if training {
             self.training_panel(p, stats);
         } else if let Some(page) = page {
             self.workshop(p, stats, page, icons);
         } else {
             self.armor(p, stats, m, icons);
         }
-    }
-    fn spellbook(&self, p: &mut ChildSpawnerCommands, s: &Stats) {
-        self.text(
-            p,
-            format!(
-                "{}   ·   {} / {} MP",
-                self.locale.text("magic.title"),
-                s.mana.0 as u32,
-                s.pools().mp
-            ),
-            21.,
-            GOLD,
-        );
-        for spell in crate::magic::Spell::ALL {
-            let known = s.level() >= spell.level();
-            let active = s.spell == spell;
-            self.list_entry(p, Action::Prepare(spell), active, |r| {
-                let tint = if known {
-                    spell.color()
-                } else {
-                    Color::srgb_u8(149, 162, 183)
-                };
-                r.spawn(Node {
-                    align_items: AlignItems::Start,
-                    ..column(2.)
-                })
-                .with_children(|col| {
-                    self.text(col, self.locale.text(spell.key()), 18., tint);
-                    self.text(
-                        col,
-                        self.locale.text(&format!("{}_hint", spell.key())),
-                        14.,
-                        CREAM,
-                    );
-                });
-                let cost = if known {
-                    format!("{} MP", spell.cost())
-                } else {
-                    format!("{} {}", self.locale.text("hud.level"), spell.level())
-                };
-                self.text(r, cost, 16., tint);
-            });
-        }
-        self.text(p, self.locale.text("magic.choose"), 15., GOLD);
     }
     fn list_entry(
         &self,
@@ -123,7 +69,10 @@ impl Style<'_> {
             Node {
                 width: px(380),
                 height: px(56),
-                border: UiRect::all(px(1)),
+                border: UiRect {
+                    left: px(4),
+                    ..UiRect::all(px(1))
+                },
                 padding: UiRect::horizontal(px(9)),
                 justify_content: JustifyContent::SpaceBetween,
                 ..row()
@@ -186,11 +135,15 @@ impl Style<'_> {
                     "MP  {}/{}    ·    {}",
                     s.mana.0 as u32,
                     pools.mp,
-                    format_args!(
-                        "{}  ·  {} MP",
-                        self.locale.text(s.spell.key()),
-                        s.spell.cost()
-                    )
+                    if s.spell.unlocked(s) {
+                        format!(
+                            "{}  ·  {} MP",
+                            self.locale.text(s.spell.key()),
+                            s.spell.cost()
+                        )
+                    } else {
+                        self.locale.text("magic.none").to_string()
+                    }
                 ),
                 15.,
                 Color::srgb_u8(138, 208, 255),
@@ -233,7 +186,29 @@ impl Style<'_> {
                     ),
                     17.,
                     GOLD,
-                )
+                );
+                t.spawn(Node {
+                    column_gap: px(4),
+                    margin: UiRect::top(px(6)),
+                    ..row()
+                })
+                .with_children(|tabs| {
+                    for j in first..PAGES.len() {
+                        tabs.spawn((
+                            Node {
+                                width: px(22),
+                                height: px(4),
+                                ..default()
+                            },
+                            BorderRadius::MAX,
+                            BackgroundColor(if j == page {
+                                GOLD
+                            } else {
+                                Color::srgb_u8(52, 82, 117)
+                            }),
+                        ));
+                    }
+                });
             });
             self.button(
                 q,
@@ -243,6 +218,13 @@ impl Style<'_> {
                 54.,
             );
         });
+        let amount = |n: u32, need: u32| {
+            if n >= need {
+                Color::srgb_u8(119, 240, 190)
+            } else {
+                Color::srgb_u8(255, 154, 124)
+            }
+        };
         p.spawn(column(7.)).with_children(|list| {
             for id in PAGES[page].clone() {
                 if page >= 4 {
@@ -272,16 +254,26 @@ impl Style<'_> {
                                         Layer::Wood => (Block::Planks, n),
                                     };
                                     self.sprite(t, icons, b, 24.);
-                                    self.text(t, format!("{}/{need}", s.pack.count(b)), 14., GOLD);
+                                    self.text(
+                                        t,
+                                        format!("{}/{need}", s.pack.material_count(b)),
+                                        14.,
+                                        amount(s.pack.material_count(b), need as u32),
+                                    );
                                     if layer == Layer::Iron {
-                                        self.text(t, format!("Fe {}/{n}", s.gear.iron), 14., GOLD);
+                                        self.text(
+                                            t,
+                                            format!("Fe {}/{n}", s.gear.iron),
+                                            14.,
+                                            amount(s.gear.iron, n as u32),
+                                        );
                                     } else {
                                         self.sprite(t, icons, Block::Rope, 24.);
                                         self.text(
                                             t,
                                             format!("{}/{rope}", s.pack.count(Block::Rope)),
                                             14.,
-                                            GOLD,
+                                            amount(s.pack.count(Block::Rope), rope as u32),
                                         );
                                     }
                                 });
@@ -304,11 +296,15 @@ impl Style<'_> {
                             q,
                             format!(
                                 "{}  {}/{n}",
-                                self.locale.text(input.name_key()),
-                                s.pack.count(input)
+                                self.locale.text(if input == Block::Wood {
+                                    "gear.wood"
+                                } else {
+                                    input.name_key()
+                                }),
+                                s.pack.material_count(input)
                             ),
                             15.,
-                            GOLD,
+                            amount(s.pack.material_count(input), n as u32),
                         );
                     });
                 } else {
@@ -334,9 +330,9 @@ impl Style<'_> {
                                     self.sprite(t, icons, b, 22.);
                                     self.text(
                                         t,
-                                        format!("{}/{}", s.pack.count(b), need),
+                                        format!("{}/{}", s.pack.material_count(b), need),
                                         13.,
-                                        GOLD,
+                                        amount(s.pack.material_count(b), need as u32),
                                     );
                                 }
                             });

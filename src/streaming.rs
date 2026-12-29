@@ -3,17 +3,47 @@ use bevy::{
     prelude::*,
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
+
+struct Upload {
+    key: IVec2,
+    mesh: Mesh,
+    water: Option<Mesh>,
+    bytes: usize,
+}
+
+// CPU-side geometry submitted to Bevy; this is not GPU timing or VRAM.
+fn upload_budget(frame_ms: f32, loading: bool) -> usize {
+    if loading {
+        usize::MAX
+    } else if frame_ms > 1000. / 60. {
+        1024 * 1024
+    } else if frame_ms < 1000. / 90. {
+        2 * 1024 * 1024
+    } else {
+        1536 * 1024
+    }
+}
+
+fn fits_budget(used: usize, next: usize, budget: usize) -> bool {
+    // A single large build must make progress even under sustained load.
+    used == 0 || used.saturating_add(next) <= budget
+}
 
 #[derive(Resource, Default)]
 pub struct ChunkEntities {
     instances: HashMap<(IVec2, IVec2), Entity>,
     meshes: HashMap<IVec2, Handle<Mesh>>,
+    water: HashMap<IVec2, Handle<Mesh>>,
     copies: HashMap<IVec2, Vec<IVec2>>,
     visible: HashSet<(IVec2, IVec2)>,
-    last: Option<(IVec2, i32)>,
+    last: Option<(IVec2, i32, bool)>,
     queue: Vec<IVec2>,
-    running: HashMap<IVec2, Task<Mesh>>,
+    running: HashMap<IVec2, Task<(Mesh, Option<Mesh>)>>,
+    pending: VecDeque<Upload>,
+    uploaded: usize,
+    initial_load_done: bool,
+    forward: Vec2,
     stale: HashSet<IVec2>,
     distant: HashSet<IVec2>,
     bytes: HashMap<IVec2, usize>,
@@ -129,6 +159,8 @@ impl ChunkEntities {
                 ("visible", &visible.map_or(0, |v| self.in_camera(v).0)),
                 ("tasks", &(self.running.len())),
                 ("queue", &(self.queue.len())),
+                ("pending", &self.pending.len()),
+                ("uploaded", &self.uploaded.div_ceil(1024)),
                 (
                     "memory",
                     &(format_args!("{:.1}", self.geometry_bytes() as f64 / 1048576.)),
@@ -140,12 +172,14 @@ impl ChunkEntities {
         &mut self,
         center: IVec2,
         distance: i32,
+        quality: bool,
         settings: world::Settings,
         dirty: &HashSet<IVec2>,
     ) {
         // Edits without camera movement only invalidate affected tasks. Keep the
         // previous distance order and prioritize the replacement meshes.
-        if self.last == Some((center, distance)) {
+        if self.last == Some((center, distance, quality)) {
+            self.pending.retain(|u| !dirty.contains(&u.key));
             self.queue.retain(|k| {
                 !dirty.contains(k) && (!self.meshes.contains_key(k) || self.stale.contains(k))
             });
@@ -161,6 +195,7 @@ impl ChunkEntities {
             }
             return;
         }
+        let reset_detail = self.last.is_none_or(|(_, _, q)| q != quality);
         {
             self.copies.clear();
             self.visible.clear();
@@ -175,14 +210,18 @@ impl ChunkEntities {
                     }
                 }
             }
-            self.last = Some((center, distance));
+            self.last = Some((center, distance, quality));
         }
         // A shared mesh must be detailed for the closest wrapped instance.
         // Hysteresis prevents rebuilding the same ring on every border crossing.
         self.distant.retain(|k| self.copies.contains_key(k));
         for (&k, offsets) in &self.copies {
             let was_far = self.distant.contains(&k);
-            let cutoff = if was_far { 7 } else { 9 };
+            let cutoff = match (quality, was_far && !reset_detail) {
+                (true, false) => 6,
+                (true, true) | (false, false) => 4,
+                (false, true) => 3,
+            };
             let far = offsets
                 .iter()
                 .all(|shift| !in_view((k - center) * world::CHUNK + *shift, cutoff));
@@ -193,6 +232,7 @@ impl ChunkEntities {
                     self.distant.remove(&k);
                 }
                 self.running.remove(&k);
+                self.pending.retain(|u| u.key != k);
                 if self.meshes.contains_key(&k) {
                     self.stale.insert(k);
                 }
@@ -202,6 +242,9 @@ impl ChunkEntities {
         // to publish an obsolete result, even if it is already finished.
         self.running
             .retain(|k, _| self.copies.contains_key(k) && !dirty.contains(k));
+        self.pending
+            .retain(|u| self.copies.contains_key(&u.key) && !dirty.contains(&u.key));
+        self.water.retain(|k, _| self.copies.contains_key(k));
         self.meshes.retain(|k, _| self.copies.contains_key(k));
         self.bytes.retain(|k, _| self.copies.contains_key(k));
         self.stale.retain(|k| self.meshes.contains_key(k));
@@ -217,15 +260,23 @@ impl ChunkEntities {
                 .keys()
                 .filter(|k| {
                     !self.running.contains_key(k)
+                        && !self.pending.iter().any(|u| u.key == **k)
                         && (!self.meshes.contains_key(k) || self.stale.contains(k))
                 })
                 .copied(),
         );
-        // Nearest copy wins, including at a seam. Pop from the back.
+        let forward = self.forward;
+        // Prioritize edits and nearby chunks. Bias equal-distance rings towards the view.
         self.queue.sort_by_cached_key(|k| {
             let d = self.copies[k]
                 .iter()
-                .map(|offset| ((*k - center) * world::CHUNK + *offset).length_squared())
+                .map(|offset| {
+                    let delta = (*k - center) * world::CHUNK + *offset;
+                    (
+                        delta.length_squared(),
+                        -(delta.as_vec2().dot(forward) * 100.) as i32,
+                    )
+                })
                 .min()
                 .unwrap();
             std::cmp::Reverse((!self.stale.contains(k), d))
@@ -240,14 +291,17 @@ impl ChunkEntities {
     ) {
         let mesh = &self.meshes[&k];
         for &shift in &self.copies[&k] {
-            if let Some(&id) = self.instances.get(&(k, shift)) {
-                if replace {
-                    // A new mesh may extend beyond the previous culling bounds.
-                    commands
-                        .entity(id)
-                        .insert(Mesh3d(mesh.clone()))
-                        .remove::<bevy::camera::primitives::Aabb>();
+            let id = if let Some(&id) = self.instances.get(&(k, shift)) {
+                if !replace {
+                    continue;
                 }
+                // A new mesh may extend beyond the previous culling bounds.
+                commands
+                    .entity(id)
+                    .despawn_related::<Children>()
+                    .insert(Mesh3d(mesh.clone()))
+                    .remove::<bevy::camera::primitives::Aabb>();
+                id
             } else {
                 let id = commands
                     .spawn((
@@ -257,6 +311,14 @@ impl ChunkEntities {
                     ))
                     .id();
                 self.instances.insert((k, shift), id);
+                id
+            };
+            if let Some(water) = self.water.get(&k) {
+                commands.entity(id).with_child((
+                    Mesh3d(water.clone()),
+                    MeshMaterial3d(material.2.clone()),
+                    bevy::light::NotShadowCaster,
+                ));
             }
         }
     }
@@ -264,6 +326,7 @@ impl ChunkEntities {
 
 #[allow(clippy::too_many_arguments)]
 pub fn rebuild_chunks(
+    time: Res<Time<Real>>,
     graphics: Res<graphics::Graphics>,
     mut commands: Commands,
     mut world: ResMut<world::World>,
@@ -284,12 +347,29 @@ pub fn rebuild_chunks(
         return;
     }
     let center = world::chunk_of(camera.translation.floor().as_ivec3());
-    let moved = cache.last != Some((center, graphics.distance));
+    let moved = cache.last != Some((center, graphics.distance, graphics.quality));
+    if !moved
+        && world.dirty.is_empty()
+        && cache.pending.is_empty()
+        && cache.queue.is_empty()
+        && cache.running.is_empty()
+        && cache.uploaded == 0
+    {
+        return;
+    }
+    cache.uploaded = 0;
     if moved || !world.dirty.is_empty() {
-        let shift = cache.last.map_or(IVec2::ZERO, |(old, _)| {
+        let shift = cache.last.map_or(IVec2::ZERO, |(old, _, _)| {
             loop_shift(old, center, world.settings)
         });
-        cache.plan(center, graphics.distance, world.settings, &world.dirty);
+        cache.forward = camera.forward().xz();
+        cache.plan(
+            center,
+            graphics.distance,
+            graphics.quality,
+            world.settings,
+            &world.dirty,
+        );
         world.dirty.clear();
         if moved {
             let cache = &mut *cache;
@@ -319,43 +399,79 @@ pub fn rebuild_chunks(
                 commands.entity(*id).despawn();
                 false
             });
-            for k in cache.meshes.keys().copied().collect::<Vec<_>>() {
-                cache.place(k, &mut commands, &material, false);
+            // Only wrapped copies can need additional instances for retained meshes.
+            if world.settings.wrap {
+                let missing: Vec<_> = cache
+                    .copies
+                    .iter()
+                    .filter_map(|(&k, offsets)| {
+                        (cache.meshes.contains_key(&k)
+                            && offsets
+                                .iter()
+                                .any(|&offset| !cache.instances.contains_key(&(k, offset))))
+                        .then_some(k)
+                    })
+                    .collect();
+                for k in missing {
+                    cache.place(k, &mut commands, &material, false);
+                }
             }
         }
     }
-    if cache.running.is_empty() && cache.queue.is_empty() {
+    if cache.running.is_empty() && cache.queue.is_empty() && cache.pending.is_empty() {
         return;
     }
     let pool = AsyncComputeTaskPool::get();
-    let limit = (pool.thread_num() * 2).clamp(2, 8);
-    // Keep loading fast, but spread uploads across frames during exploration.
-    let budget = if menu.page == crate::menu::Page::Loading || cache.meshes.is_empty() {
-        limit
+    let loading = menu.page == crate::menu::Page::Loading || !cache.initial_load_done;
+    let limit = if loading {
+        (pool.thread_num() * 4).clamp(4, 16)
     } else {
-        4
+        (pool.thread_num() * 2).clamp(2, 8)
     };
-    let mut finished = Vec::with_capacity(budget);
-    cache.running.retain(|&k, task| {
-        if finished.len() < budget
-            && let Some(mesh) = check_ready(task)
-        {
-            finished.push((k, mesh));
+    let budget = upload_budget(time.delta_secs() * 1000., loading);
+    let cache = &mut *cache;
+    cache.running.retain(|&key, task| {
+        if let Some((mesh, water)) = check_ready(task) {
+            let bytes = water.as_ref().map_or(0, |w| {
+                w.get_vertex_buffer_size() + w.get_index_buffer_bytes().map_or(0, <[u8]>::len)
+            }) + mesh.get_vertex_buffer_size()
+                + mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len);
+            cache.pending.push_back(Upload {
+                key,
+                mesh,
+                water,
+                bytes,
+            });
             false
         } else {
             true
         }
     });
-    for (k, mesh) in finished {
-        cache.bytes.insert(
-            k,
-            mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len),
-        );
-        cache.meshes.insert(k, meshes.add(mesh));
-        cache.stale.remove(&k);
-        cache.place(k, &mut commands, &material, true);
+    while let Some(next) = cache.pending.front() {
+        if !fits_budget(cache.uploaded, next.bytes, budget) {
+            break;
+        }
+        let Upload {
+            key,
+            mesh,
+            water,
+            bytes,
+        } = cache.pending.pop_front().unwrap();
+        cache.uploaded += bytes;
+        cache.bytes.insert(key, bytes);
+        cache.meshes.insert(key, meshes.add(mesh));
+        if let Some(water) = water {
+            cache.water.insert(key, meshes.add(water));
+        } else {
+            cache.water.remove(&key);
+        }
+        cache.stale.remove(&key);
+        cache.place(key, &mut commands, &material, true);
     }
-    while cache.running.len() < limit {
+    if !cache.initial_load_done && cache.ready() {
+        cache.initial_load_done = true;
+    }
+    while cache.running.len() + cache.pending.len() < limit {
         let Some(k) = cache.queue.pop() else {
             break;
         };
@@ -363,7 +479,12 @@ pub fn rebuild_chunks(
         let far = cache.distant.contains(&k);
         cache.running.insert(
             k,
-            pool.spawn(async move { snapshot.build_mesh::<{ world::CHUNK }>(k, far) }),
+            pool.spawn(async move {
+                (
+                    snapshot.build_mesh::<{ world::CHUNK }>(k, far),
+                    snapshot.water_mesh(k),
+                )
+            }),
         );
     }
 }
@@ -371,6 +492,52 @@ pub fn rebuild_chunks(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn switching_quality_replans_detail_without_moving() {
+        let mut cache = ChunkEntities::default();
+        for quality in [false, true, false] {
+            cache.plan(IVec2::ZERO, 12, quality, default(), &HashSet::new());
+            assert!(!cache.distant.contains(&IVec2::ZERO));
+            assert_eq!(cache.distant.contains(&(IVec2::X * 5)), !quality);
+            assert!(cache.distant.contains(&(IVec2::X * 9)));
+        }
+    }
+    #[test]
+    fn upload_budget_adapts_and_never_starves_a_large_chunk() {
+        let low = upload_budget(19., false);
+        let mid = upload_budget(13., false);
+        assert!(low < mid && mid < upload_budget(7., false));
+        assert!(fits_budget(0, low * 2, low));
+        assert!(!fits_budget(low, 1, low));
+        assert!(fits_budget(low, 1, upload_budget(30., true)));
+    }
+    #[test]
+    fn waiting_mesh_is_not_duplicated_or_published_after_an_edit_or_lod_change() {
+        let mut c = ChunkEntities {
+            forward: Vec2::X,
+            ..default()
+        };
+        let empty = HashSet::new();
+        let k = IVec2::X;
+        c.plan(IVec2::ZERO, 12, true, default(), &empty);
+        assert_eq!(c.queue.pop(), Some(IVec2::ZERO));
+        assert_eq!(c.queue.pop(), Some(k));
+        let upload = || Upload {
+            key: k,
+            mesh: world::World::default().mesh(k),
+            water: None,
+            bytes: 0,
+        };
+        c.pending.push_back(upload());
+        c.plan(k, 12, true, default(), &empty);
+        assert!(!c.queue.contains(&k));
+        c.plan(k, 12, true, default(), &HashSet::from([k]));
+        assert!(c.pending.is_empty());
+        assert_eq!(c.queue.pop(), Some(k));
+        c.pending.push_back(upload());
+        c.plan(IVec2::new(12, 0), 12, true, default(), &empty);
+        assert!(c.pending.is_empty() && c.distant.contains(&k) && c.queue.contains(&k));
+    }
     #[test]
     fn camera_counter_ignores_non_terrain_and_offscreen_copies() {
         let mut world = bevy::prelude::World::new();
@@ -391,7 +558,7 @@ mod tests {
             let mut cache = ChunkEntities::default();
             let eye = IVec3::new(radius - 1, 0, -radius);
             let center = world::chunk_of(eye);
-            cache.plan(center, 5, settings, &HashSet::new());
+            cache.plan(center, 5, true, settings, &HashSet::new());
             for x in -80..=80 {
                 for z in -80..=80 {
                     if x * x + z * z > 80 * 80 {
@@ -417,12 +584,12 @@ mod tests {
         let mut c = ChunkEntities::default();
         let a = IVec2::new(4095, -4096);
         let b = IVec2::new(-4096, 4095);
-        c.plan(a, 24, s, &HashSet::new());
+        c.plan(a, 24, true, s, &HashSet::new());
         let old = c.visible.clone();
         assert!(old.len() < 2100);
         let shift = loop_shift(a, b, s);
         assert_eq!(shift, IVec2::new(-131072, 131072));
-        c.plan(b, 24, s, &HashSet::new());
+        c.plan(b, 24, true, s, &HashSet::new());
         assert!(
             old.iter()
                 .filter(|(k, o)| c.visible.contains(&(*k, *o + shift)))
@@ -433,15 +600,16 @@ mod tests {
     #[test]
     fn detail_follows_the_nearest_copy_with_hysteresis() {
         let mut c = ChunkEntities::default();
-        let k = IVec2::new(11, 0);
+        let k = IVec2::new(8, 0);
         for (x, far) in [(0, true), (2, true), (5, false), (2, false), (0, true)] {
-            c.plan(IVec2::new(x, 0), 12, default(), &HashSet::new());
+            c.plan(IVec2::new(x, 0), 12, true, default(), &HashSet::new());
             assert_eq!(c.distant.contains(&k), far);
         }
         let mut small = ChunkEntities::default();
         small.plan(
             IVec2::ZERO,
             12,
+            true,
             world::Settings {
                 radius: 19,
                 wrap: true,
@@ -458,7 +626,7 @@ mod tests {
             radius: 16,
             wrap: true,
         };
-        cache.plan(k, 4, settings, &HashSet::new());
+        cache.plan(k, 4, true, settings, &HashSet::new());
         assert_eq!(cache.queue.len(), 4);
         for &key in cache.copies.keys() {
             cache.meshes.insert(key, default());
@@ -467,16 +635,16 @@ mod tests {
         let pool = bevy::tasks::TaskPoolBuilder::new().num_threads(1).build();
         cache.running.insert(
             k,
-            pool.spawn(async { world::World::default().mesh(IVec2::ZERO) }),
+            pool.spawn(async { (world::World::default().mesh(IVec2::ZERO), None) }),
         );
-        cache.plan(k, 4, settings, &HashSet::from([k]));
+        cache.plan(k, 4, true, settings, &HashSet::from([k]));
         assert!(cache.running.is_empty());
         assert_eq!(cache.queue, vec![k]);
         assert!(cache.meshes.contains_key(&k));
         assert_eq!(cache.progress(), (3, 4));
-        cache.plan(k, 4, settings, &HashSet::from([k, IVec2::splat(900)]));
+        cache.plan(k, 4, true, settings, &HashSet::from([k, IVec2::splat(900)]));
         assert_eq!(cache.queue, vec![k]);
-        cache.plan(IVec2::ONE, 2, settings, &HashSet::new());
+        cache.plan(IVec2::ONE, 2, true, settings, &HashSet::new());
         assert_eq!(cache.queue, vec![k]);
     }
 }

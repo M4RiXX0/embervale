@@ -8,14 +8,13 @@ pub enum Race {
     Elf,
     Dusk,
     Dwarf,
-    #[serde(alias = "Wolf")]
     HalfElf,
-    #[serde(alias = "Orc")]
     Halfling,
-    #[serde(alias = "Drake", alias = "Gnome")]
     HalfDusk,
 }
 use Race::*;
+mod head;
+pub use head::FEATURES;
 
 #[derive(Deserialize)]
 pub(crate) struct RaceDefinition {
@@ -113,10 +112,11 @@ pub enum Sex {
 }
 #[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Look {
-    #[serde(default)]
     pub sex: Sex,
     pub race: Race,
     pub colors: [usize; 4],
+    #[serde(default)]
+    pub styles: [usize; 4],
 }
 pub fn color(n: u32) -> Color {
     Color::srgb_u8((n >> 16) as u8, (n >> 8) as u8, n as u8)
@@ -139,7 +139,12 @@ impl Look {
     }
     fn decode(text: &str) -> Option<Self> {
         let v: Self = ron::from_str(text).ok()?;
-        v.colors.iter().all(|&i| i < 6).then_some(v)
+        (v.colors.iter().all(|&i| i < 6)
+            && v.styles
+                .iter()
+                .zip(FEATURES)
+                .all(|(&i, (_, choices))| i < choices.len()))
+        .then_some(v)
     }
     pub fn load() -> Self {
         crate::paths::read_config(crate::paths::data().join("character.ron"))
@@ -158,6 +163,128 @@ impl Look {
 // palette readable independently of the world's sun and exposure.
 #[derive(Default)]
 struct Model(Option<Mesh>);
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub enum Arm {
+    Left,
+    Right,
+}
+impl Arm {
+    pub fn side(self) -> f32 {
+        if self == Self::Left { 1. } else { -1. }
+    }
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    Portrait,
+    Torso,
+    Leg(i8),
+    Arm(Arm),
+}
+#[derive(Clone, Copy)]
+enum Underwear {
+    Briefs(Sex),
+    Bra,
+}
+impl Underwear {
+    // Half a face, from centre to edge, bottom row first. Digits select
+    // weave rows; dots leave skin visible. Mirror for the other half.
+    fn pattern(self, normal: Vec3) -> &'static [&'static [u8; 8]] {
+        match self {
+            Self::Briefs(Sex::Male) if normal.z > 0. => &[
+                b"000.....",
+                b"1110....",
+                b"222310..",
+                b"33324410",
+                b"44424444",
+                b"44434444",
+                b"55555555",
+                b"66666666",
+            ],
+            Self::Briefs(Sex::Male) if normal.z < 0. => &[
+                b"000000..",
+                b"11111110",
+                b"22222222",
+                b"33333333",
+                b"44444444",
+                b"44444444",
+                b"55555555",
+                b"66666666",
+            ],
+            Self::Briefs(Sex::Male) => &[
+                b"........",
+                b"........",
+                b"00000000",
+                b"33333333",
+                b"44444444",
+                b"44444444",
+                b"55555555",
+                b"66666666",
+            ],
+            Self::Briefs(Sex::Female) if normal.z > 0. => &[
+                b"00......",
+                b"111.....",
+                b"2222....",
+                b"333333..",
+                b"44444444",
+                b"55555555",
+                b"66666666",
+            ],
+            Self::Briefs(Sex::Female) if normal.z < 0. => &[
+                b"0000....",
+                b"111111..",
+                b"2222222.",
+                b"33333333",
+                b"44444444",
+                b"55555555",
+                b"66666666",
+            ],
+            Self::Briefs(Sex::Female) => &[
+                b"........",
+                b"........",
+                b"........",
+                b"........",
+                b"44444444",
+                b"55555555",
+                b"66666666",
+            ],
+            Self::Bra if normal.z > 0. => &[
+                b"66666666",
+                b"22222222",
+                b"23333333",
+                b"34444443",
+                b".3444442",
+                b"...3332.",
+                b"....33..",
+                b"....33..",
+            ],
+            Self::Bra => {
+                if normal.z < 0. {
+                    &[
+                        b"66666666",
+                        b"22222222",
+                        b"33333333",
+                        b"33333333",
+                        b"....33..",
+                        b"....33..",
+                        b"....33..",
+                        b"....33..",
+                    ]
+                } else {
+                    &[
+                        b"66666666",
+                        b"22222222",
+                        b"33333333",
+                        b"33333333",
+                        b"........",
+                        b"........",
+                        b"........",
+                        b"........",
+                    ]
+                }
+            }
+        }
+    }
+}
 impl Model {
     fn add(&mut self, c: u32, pos: [f32; 3], size: [f32; 3]) {
         let mut cube = Mesh::from(Cuboid::from_size(size.into()))
@@ -204,6 +331,84 @@ impl Model {
             })
             .collect::<Vec<_>>();
         cube.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+        self.merge(cube);
+    }
+    // Replace the body section, never stack a clothing shell over it.
+    fn underwear(&mut self, skin: u32, base: f32, size: Vec3, garment: Underwear) {
+        let mut points = Vec::new();
+        let mut normals = Vec::new();
+        let mut colors = Vec::new();
+        let mut uvs = Vec::new();
+        let mut quad = |n: Vec3, origin: Vec3, u: Vec3, v: Vec3, cloth: bool, row: usize| {
+            let rgb = color(if cloth { 0xffffff } else { skin }).to_linear();
+            let shade = 0.64 + 0.36 * n.y + 0.24 * n.z - 0.19 * n.x;
+            for (a, b) in [(0., 0.), (1., 0.), (1., 1.), (0., 0.), (1., 1.), (0., 1.)] {
+                let point = origin + u * a + v * b;
+                points.push((point + Vec3::Y * base).to_array());
+                normals.push(n.to_array());
+                colors.push([rgb.red * shade, rgb.green * shade, rgb.blue * shade, 1.]);
+                let x = if n.x != 0. { point.z } else { point.x };
+                let uv = if cloth {
+                    Vec2::new(16. + x * 2., row as f32 + 0.5)
+                } else {
+                    Vec2::splat(32.) + Vec2::new(x, point.y) * 2.
+                };
+                uvs.push((uv / 64.).to_array());
+            }
+        };
+        let half = size * 0.5;
+        for n in [Vec3::Z, Vec3::NEG_Z, Vec3::X, Vec3::NEG_X] {
+            let across = Vec3::Y.cross(n);
+            let width = across.dot(size).abs();
+            let pattern = garment.pattern(n);
+            let dy = Vec3::Y * (size.y / pattern.len() as f32);
+            let dx = across * (width / 16.);
+            for (row, half_row) in pattern.iter().enumerate() {
+                let start = n * half + dy * row as f32 - dx * 8.;
+                // Merge adjacent pixels with the same material into one strip.
+                let pixel = |i: usize| half_row[if i < 8 { 7 - i } else { i - 8 }];
+                let mut left = 0;
+                while left < 16 {
+                    let value = pixel(left);
+                    let mut right = left + 1;
+                    while right < 16 && pixel(right) == value {
+                        right += 1;
+                    }
+                    quad(
+                        n,
+                        start + dx * left as f32,
+                        dx * (right - left) as f32,
+                        dy,
+                        value != b'.',
+                        value.saturating_sub(b'0') as usize,
+                    );
+                    left = right;
+                }
+            }
+        }
+        for n in [Vec3::Y, Vec3::NEG_Y] {
+            let u = Vec3::X * size.x;
+            let v = n.cross(Vec3::X) * size.z;
+            quad(
+                n,
+                Vec3::Y * half.y + n * half - (u + v) * 0.5,
+                u,
+                v,
+                matches!(garment, Underwear::Briefs(_)),
+                1,
+            );
+        }
+        let normals_count = points.len() as u32;
+        self.merge(
+            Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, default())
+                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points)
+                .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+                .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+                .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+                .with_inserted_indices(bevy::mesh::Indices::U32((0..normals_count).collect())),
+        );
+    }
+    fn merge(&mut self, cube: Mesh) {
         if let Some(mesh) = &mut self.0 {
             mesh.merge(&cube).unwrap()
         } else {
@@ -238,72 +443,104 @@ const IRON: u32 = 0x899bb5;
 const EDGE: u32 = 0xc4d1db;
 const INK: u32 = 0x202136;
 impl Look {
-    pub fn mesh(self, gear: crate::game::Gear, hand: bool) -> Mesh {
+    fn dimensions(self) -> (f32, f32) {
+        match self.race {
+            Dwarf => (10., 8.),
+            Halfling => (7.5, 8.5),
+            Elf | Dusk => (7.5, 13.),
+            HalfElf | HalfDusk => (7.75, 12.5),
+            Human => (8., 12.),
+        }
+    }
+    pub fn legs(self) -> f32 {
+        self.dimensions().1
+    }
+    fn arm_width(self) -> f32 {
+        match self.race {
+            Dwarf => 4.25,
+            Halfling => 3.25,
+            _ if self.sex == Sex::Female => 3.5,
+            _ => 4.,
+        }
+    }
+    pub fn shoulder(self, arm: Arm) -> Vec3 {
+        let width = self.dimensions().0 - if self.sex == Sex::Female { 0.5 } else { 0. };
+        Vec3::new(
+            arm.side() * (width + self.arm_width()) * 0.5,
+            self.legs() + 9.,
+            -0.22,
+        )
+    }
+    pub fn mesh(self, gear: crate::game::Gear) -> Mesh {
+        self.build(gear, Part::Portrait)
+    }
+    pub fn body(self, gear: crate::game::Gear, part: i8) -> Mesh {
+        self.build(
+            gear,
+            if part == 0 {
+                Part::Torso
+            } else {
+                Part::Leg(part)
+            },
+        )
+    }
+    pub fn arm(self, gear: crate::game::Gear, arm: Arm) -> Mesh {
+        self.build(gear, Part::Arm(arm))
+            .transformed_by(Transform::from_translation(-self.shoulder(arm)))
+    }
+    fn build(self, gear: crate::game::Gear, part: Part) -> Mesh {
         let palettes = self.palettes();
-        let [skin, hair, eye, cloth] = std::array::from_fn(|i| palettes[i].1[self.colors[i]]);
-        let race = self.race;
+        let [skin, _, _, cloth] = std::array::from_fn(|i| palettes[i].1[self.colors[i]]);
         let mut m = Model::default();
         use crate::game::Layer;
         let female = self.sex == Sex::Female;
         let [hat, shirt, pants, shoes] = gear.clothes;
         let plate =
             |i: usize| gear.outer[i].map(|l| if l == Layer::Iron { IRON } else { 0x976039 });
-        let helm = hat || plate(0).is_some();
-        let cap = plate(0).unwrap_or(cloth);
-        let (width, leg) = match race {
-            Dwarf => (10., 8.),
-            Halfling => (7.5, 8.5),
-            Elf | Dusk => (7.5, 13.),
-            HalfElf | HalfDusk => (7.75, 12.5),
-            Human => (8., 12.),
-        };
+        let helmet = plate(0)
+            .map(|c| (c, EDGE))
+            .or(hat.then_some((cloth, cloth)));
+        let (width, leg) = self.dimensions();
         let w = width - if female { 0.5 } else { 0. };
-        let arm = match race {
-            Dwarf => 4.25,
-            Halfling => 3.25,
-            _ if female => 3.5,
-            _ => 4.,
-        };
-        let white = 0xfffdfb;
-        let seam = 0xc6d4e4;
+        let arm = self.arm_width();
         let shadow = |rgb: u32| ((rgb & 0xfefefe) >> 1) + ((rgb & 0xfcfcfc) >> 2);
-        for side in [-1., 1.] {
-            // Keep the grip at the origin. One straight prism from shoulder
-            // to fist, extended off screen in the first-person view.
-            let x = if hand { 0. } else { side * (w + arm) * 0.5 };
-            let y = if hand { 0. } else { leg + 1. };
-            let d = if hand { -1. } else { 1. };
-            let end = if hand { 26. } else { 9. };
-            let z = if hand { 0. } else { -0.22 };
-            // End the skin inside the cuff. A second cap at the shoulder
-            // would be coplanar with the sleeve in both projections.
-            let bare_end = if shirt { 3.12 } else { end };
-            m.add(
-                skin,
-                [x, y + d * (bare_end - 2.) / 2., z],
-                [arm, bare_end + 2., 4.],
-            );
-            if shirt && plate(1).is_none() {
-                m.add(shadow(cloth), [x, y + d * 3., z], [arm + 0.24, 0.48, 4.14]);
-                m.add(GOLD, [x, y + d * 3.35, z], [arm + 0.23, 0.18, 4.13]);
-            }
-            if shirt {
+        for joint in [Arm::Right, Arm::Left] {
+            let side = joint.side();
+            if part == Part::Portrait || part == Part::Arm(joint) {
+                let x = side * (w + arm) * 0.5;
+                let y = leg + 1.;
+                let end = 9.;
+                let z = -0.22;
+                // End the skin inside the cuff. A second cap at the shoulder
+                // would be coplanar with the sleeve in both projections.
+                let bare_end = if shirt { 3.12 } else { end };
                 m.add(
-                    cloth,
-                    [x, y + d * (end + 3.) / 2., z],
-                    [arm + 0.12, end - 3., 4.08],
+                    skin,
+                    [x, y + (bare_end - 1.) / 2., z],
+                    [arm, bare_end + 1., 4.],
                 );
-            }
-            if let Some(c) = plate(1) {
-                m.add(c, [x, y + d * 7., z], [arm + 0.65, 3., 4.6]);
-                m.add(c, [x, y + d * 2.7, z], [arm + 0.4, 2., 4.2]);
-                m.add(GOLD, [x, y + d * 2., z], [arm + 0.5, 0.28, 4.3]);
-            }
-            if hand {
-                if let Some(c) = plate(1) {
-                    m.add(c, [0., -17., 0.], [arm + 0.25, 18., 4.15]);
+                if shirt && plate(1).is_none() {
+                    m.add(shadow(cloth), [x, y + 3., z], [arm + 0.24, 0.48, 4.14]);
+                    m.add(GOLD, [x, y + 3.35, z], [arm + 0.23, 0.18, 4.13]);
                 }
-                return m.0.unwrap();
+                if shirt {
+                    m.add(
+                        cloth,
+                        [x, y + (end + 3.) / 2., z],
+                        [arm + 0.12, end - 3., 4.08],
+                    );
+                }
+                if let Some(c) = plate(1) {
+                    m.add(c, [x, y + 7., z], [arm + 0.65, 3., 4.6]);
+                    m.add(c, [x, y + 2.7, z], [arm + 0.4, 2., 4.2]);
+                    m.add(GOLD, [x, y + 2., z], [arm + 0.5, 0.28, 4.3]);
+                }
+                if part == Part::Arm(joint) {
+                    return m.0.unwrap();
+                }
+            }
+            if part != Part::Portrait && part != Part::Leg(side as i8) {
+                continue;
             }
             let x = side * w * 0.25;
             m.add(skin, [x, leg / 2., 0.], [w / 2. - 0.08, leg, 4.]);
@@ -326,53 +563,30 @@ impl Look {
                 m.add(foot, [x, 2.55, 0.], [w / 2., 1.5, 4.6]);
             }
         }
+        if matches!(part, Part::Leg(_)) {
+            return m.0.unwrap();
+        }
         let waist = w - if female { 0.5 } else { 0. };
-        m.add(skin, [0., leg + 5., 0.], [waist, 10., 4.2]);
-        if female {
-            m.add(skin, [0., leg + 1., 0.], [w, 2., 4.3]);
-            m.add(skin, [0., leg + 8., 0.], [w, 4., 4.3]);
-        }
-        // Stepped leg openings rather than a rectangular pair of shorts.
+        // Contiguous sections of the torso, not clothing shells over the skin.
+        let rise = if female { 3.5 } else { 4. };
+        let hips = Vec3::new(w, rise, if female { 4.3 } else { 4.2 });
         if !pants && plate(2).is_none() {
-            if female {
-                m.add(seam, [0., leg + 1.96, 0.], [w + 0.16, 0.34, 4.76]);
-                for (j, fraction) in [1., 0.83, 0.65, 0.46, 0.32].into_iter().enumerate() {
-                    let y = leg + 1.58 - j as f32 * 0.45;
-                    m.add(white, [0., y, 0.], [(w + 0.1) * fraction, 0.45, 4.64]);
-                }
-            } else {
-                // High rise, broad hip panels and a contoured front. The top
-                // tucks under a worn tunic rather than clipping through its belt.
-                let top = if shirt || plate(1).is_some() {
-                    1.98
-                } else {
-                    2.64
-                };
-                m.add(seam, [0., leg + top - 0.18, 0.], [w + 0.16, 0.36, 4.76]);
-                m.add(
-                    white,
-                    [0., leg + (top + 0.24) / 2., 0.],
-                    [w + 0.1, top - 0.96, 4.64],
-                );
-                // Shape the cloth itself: a shallow fold across the whole
-                // front, with a flat back and no separate central plates.
-                for (j, (width, fold)) in [(0.88, 0.06), (0.66, 0.12), (0.44, 0.05)]
-                    .into_iter()
-                    .enumerate()
-                {
-                    m.add(
-                        white,
-                        [0., leg + 0.39 - j as f32 * 0.42, fold / 2.],
-                        [w * width, 0.42, 4.64 + fold],
-                    );
-                }
-            }
+            m.underwear(skin, leg, hips, Underwear::Briefs(self.sex));
+        } else {
+            m.add(skin, [0., leg + rise * 0.5, 0.], hips.to_array());
         }
-        if female && !shirt && plate(1).is_none() {
-            m.add(white, [0., leg + 7.05, 0.], [w + 0.12, 2.52, 4.66]);
-            m.add(seam, [0., leg + 5.9, 0.], [w + 0.16, 0.34, 4.76]);
-            for side in [-1., 1.] {
-                m.add(white, [side * w * 0.34, leg + 9.12, 0.], [1., 1.84, 4.5]);
+        let waist_top = if female { 6. } else { 10. };
+        m.add(
+            skin,
+            [0., leg + (waist_top + rise) * 0.5, 0.],
+            [waist, waist_top - rise, 4.2],
+        );
+        if female {
+            let chest = Vec3::new(w, 4., 4.3);
+            if shirt || plate(1).is_some() {
+                m.add(skin, [0., leg + 8., 0.], chest.to_array());
+            } else {
+                m.underwear(skin, leg + 6., chest, Underwear::Bra);
             }
         }
         if pants || plate(2).is_some() {
@@ -394,7 +608,21 @@ impl Look {
                         );
                     }
                 }
-                m.add(GOLD, [0., leg + 8.1, 2.59], [0.7, 0.7, 0.22]);
+                m.add(GOLD, [0., leg + 8.1, 2.59], [0.85, 0.85, 0.22]);
+                m.add(INK, [0., leg + 8.1, 2.72], [0.4, 0.4, 0.1]);
+                // Stitched placket, hem and belt pouch.
+                m.add(shadow(cloth), [0., leg + 5.4, 2.53], [0.52, 4.65, 0.1]);
+                for i in 0..3 {
+                    m.add(
+                        GOLD,
+                        [0., leg + 4. + i as f32 * 1.35, 2.62],
+                        [0.32, 0.32, 0.13],
+                    );
+                }
+                m.add(shadow(cloth), [0., leg + 3.1, 0.], [w + 0.3, 0.45, 5.1]);
+                m.add(BOOT, [w * 0.33, leg + 2.05, 2.97], [1.65, 1.9, 0.75]);
+                m.add(0x966340, [w * 0.33, leg + 2.56, 3.36], [1.7, 0.75, 0.18]);
+                m.add(GOLD, [w * 0.33, leg + 2.26, 3.51], [0.36, 0.36, 0.18]);
             }
             m.add(cloth, [0., leg + 5.9, 0.], [w + 0.22, 8.35, 5.]);
         }
@@ -412,178 +640,85 @@ impl Look {
             m.add(BOOT, [0., leg + 2.35, 0.], [w + 0.6, 1., 5.56]);
             m.add(GOLD, [0., leg + 2.35, 2.8], [1.6, 1., 0.3]);
         }
+        if part != Part::Portrait {
+            return m.0.unwrap();
+        }
         let h = leg + 14.;
-        m.add(skin, [0., h, 0.], [8., 8., 7.]);
-        m.add(
-            if helm { cap } else { hair },
-            [0., h + 3.45, 0.],
-            [8.65, 2.3, 7.8],
-        );
-        m.add(hair, [0., h + 0.3, -3.45], [8.3, 7.8, 1.]);
-        // Broad locks read clearly even in the small inventory portrait.
-        for (x, length) in [(-3., 6.5), (-1., 7.), (1., 6.), (3., 7.)] {
-            m.add(
-                shadow(hair),
-                [x, h + 4. - length / 2., -4.],
-                [2., length, 0.35],
-            );
-        }
-        if helm {
-            m.add(
-                if plate(0).is_some() { EDGE } else { cloth },
-                [0., h + 2.35, 0.],
-                [8.9, 0.7, 8.],
-            );
-            m.add(GOLD, [0., h + 2., 4.], [1., 1.7, 0.5]);
-        } else {
-            for (x, width, bottom) in [
-                (-3., 2., 1.5),
-                (-1., 2., 2.),
-                (0.5, 1., 1.),
-                (2.5, 3., 1.75),
-            ] {
-                m.add(
-                    hair,
-                    [x, h + (bottom + 3.) / 2., 3.78],
-                    [width, 3. - bottom, 0.58],
-                );
-            }
-        }
-        for s in [-1., 1.] {
-            m.add(shadow(hair), [s * 2., h + 0.72, 3.55], [2., 0.36, 0.16]);
-            m.add(0xfff8ee, [s * 2., h - 0.65, 3.54], [2., 1.4, 0.12]);
-            m.add(eye, [s * 1.66, h - 0.65, 3.61], [1.32, 1.4, 0.1]);
-            m.add(INK, [s * 2., h + 0.02, 3.65], [2., 0.34, 0.12]);
-            m.add(0xffffff, [s * 1.35, h - 0.37, 3.69], [0.38, 0.38, 0.08]);
-            m.add(
-                if helm { cap } else { hair },
-                [s * 3.86, h + 1., 0.],
-                [1., 3.8, 7.4],
-            );
-            match race {
-                Elf | Dusk => {
-                    for i in 0..4 {
-                        let t = i as f32;
-                        m.add(
-                            skin,
-                            [s * (4.4 + t * 0.85), h + t * 0.8, 0.],
-                            [1., 3. - 0.6 * t, 1.5],
-                        );
-                    }
-                    m.add(GOLD, [s * 5., h - 1., 0.8], [0.6, 1.6, 0.6]);
-                    m.add(hair, [s * 3.9, h - 3., -2.], [1.3, 7., 2.]);
-                }
-                HalfElf | HalfDusk => {
-                    m.add(skin, [s * 4.65, h, 0.], [1.3, 2.4, 1.3]);
-                    m.add(skin, [s * 5.45, h + 0.9, 0.], [0.8, 1., 1.]);
-                    m.add(GOLD, [s * 4.8, h - 1., 0.8], [0.5, 0.9, 0.4]);
-                }
-                Halfling => {
-                    m.add(skin, [s * 4.25, h - 0.8, 0.], [1.45, 2., 1.5]);
-                    if !helm {
-                        m.add(hair, [s * 3.1, h + 3.45, 2.5], [3.3, 3., 3.]);
-                    }
-                }
-                Dwarf if !female => m.add(hair, [s * 3., h - 3., 3.6], [2., 4., 1.]),
-                Dwarf => m.add(GOLD, [s * 4., h - 2., 1.], [1., 1.8, 0.9]),
-                Human => {}
-            }
-        }
-        match race {
-            Dwarf if !female => {
-                m.add(hair, [0., h - 4., 4.], [5., 4., 1.5]);
-                m.add(GOLD, [0., h - 6., 4.], [3.5, 1., 1.8]);
-                m.add(hair, [0., h - 7., 4.], [3., 1., 1.5]);
-            }
-            Dusk | HalfDusk => {
-                for s in [-1., 1.] {
-                    m.add(eye, [s * 2.7, h - 2., 3.55], [0.45, 1.2, 0.2]);
-                }
-            }
-            _ => m.add(BOOT, [0., h - 2.6, 3.55], [1.8, 0.4, 0.2]),
-        }
-        for side in [-1., 1.] {
-            if female {
-                if !helm {
-                    m.add(hair, [side * 3.85, h - 1.4, 3.48], [1.32, 6.8, 1.1]);
-                    m.add(shadow(hair), [side * 3.85, h - 5.2, 3.48], [1., 0.8, 0.95]);
-                }
-                m.add(hair, [side * 3.86, h - 2., -2.6], [1.45, 9., 2.9]);
-                m.add(GOLD, [side * 3.86, h - 5.3, -2.6], [1.6, 0.6, 3.]);
-            }
-            if race == Halfling {
-                for i in 0..3 {
-                    m.add(
-                        shadow(skin),
-                        [
-                            side * (1.9 + i as f32 * 0.55),
-                            h - 1.83 - (i % 2) as f32 * 0.34,
-                            3.55,
-                        ],
-                        [0.35, 0.34, 0.12],
-                    );
-                }
-            }
-        }
+        self.head(helmet, |rgb, [x, y, z], size| {
+            m.add(rgb, [x, y + h, z], size)
+        });
         m.0.unwrap()
     }
 }
 pub fn tool(i: usize) -> Mesh {
-    let mut m = Model::default();
-    m.add(BOOT, [0., 0., 0.], [0.85, 10., 0.85]);
-    m.add(GOLD, [0., 3., 0.], [1., 0.6, 1.]);
-    for y in [1.9, 2.4, 2.9] {
-        m.add(
-            if i >= 5 { 0xb77b46 } else { GOLD },
-            [0., y, 0.],
-            [1.14, 0.35, 1.14],
-        );
-    }
-    let stone = if i >= 5 { 0x756656 } else { IRON };
-    match i % 5 {
-        3 | 4 => {
-            let len = if i % 5 == 3 { 5. } else { 2.8 };
-            m.add(GOLD, [0., 3.3, 0.], [3.3, 0.5, 1.]);
-            m.add(stone, [0., 3.5 + len / 2., 0.], [1.5, len, 0.7]);
-            m.add(EDGE, [-0.7, 3.5 + len / 2., 0.], [0.35, len, 0.72]);
-            m.add(EDGE, [0., 3.9 + len, 0.], [0.7, 0.8, 0.6]);
+    let kind = if i < 5 { "stone" } else { "basic" };
+    let file = crate::paths::assets().join(format!("textures/items/{kind}{}.png", i % 5));
+    let image = crate::paths::read_limited(&file, 4194304)
+        .ok()
+        .and_then(|b| crate::textures::png(&b, 512, 512).ok())
+        .map(|im| {
+            im.resize_exact(32, 32, image::imageops::FilterType::Nearest)
+                .to_rgba8()
+        })
+        .unwrap_or_else(|| image::RgbaImage::from_pixel(32, 32, image::Rgba([255, 0, 255, 255])));
+    // Extrude the silhouette only: no faces between neighbouring pixels.
+    let mut positions = Vec::new();
+    let mut normals = Vec::new();
+    let mut colors = Vec::new();
+    let solid = |x: i32, y: i32| {
+        (0..32).contains(&x)
+            && (0..32).contains(&y)
+            && image.get_pixel(x as u32, y as u32)[3] >= 128
+    };
+    for (x, y, p) in image.enumerate_pixels() {
+        if p[3] < 128 {
+            continue;
         }
-        0 => {
-            m.add(stone, [0., 4.6, 0.], [6., 1., 1.]);
-            for x in [-3., 3.] {
-                m.add(EDGE, [x, 3.6, 0.], [1., 1.6, 1.]);
+        let c = Color::srgb_u8(p[0], p[1], p[2]).to_linear();
+        let center = Vec3::new(x as f32 - 4., 27. - y as f32, 0.);
+        for (u, v, shade) in [
+            (Vec3::X, Vec3::Y, 1.),
+            (-Vec3::X, Vec3::Y, 0.9),
+            (Vec3::Y, Vec3::Z, 0.55),
+            (-Vec3::Y, Vec3::Z, 0.68),
+            (Vec3::Z, Vec3::X, 0.85),
+            (-Vec3::Z, Vec3::X, 0.42),
+        ] {
+            let normal = u.cross(v);
+            if normal.z == 0. && solid(x as i32 + normal.x as i32, y as i32 - normal.y as i32) {
+                continue;
+            }
+            for corner in [-u - v, u - v, u + v, -u - v, u + v, -u + v] {
+                positions.push(
+                    ((center + (corner + normal) * Vec3::new(0.5, 0.5, 1.25)) * 0.31).to_array(),
+                );
+                normals.push(normal.to_array());
+                colors.push([c.red * shade, c.green * shade, c.blue * shade, 1.]);
             }
         }
-        1 => {
-            m.add(stone, [-1., 4., 0.], [4., 2.6, 1.]);
-            m.add(EDGE, [-3., 4., 0.], [0.8, 3.5, 1.]);
-            m.add(stone, [-2.26, 3.65, 0.], [0.84, 3.1, 1.12]);
-            m.add(EDGE, [-3.47, 3.97, 0.], [0.27, 2.7, 0.76]);
-            m.add(BOOT, [0., 4., 0.], [1.12, 1.85, 1.18]);
-            m.add(GOLD, [0., 4., 0.], [0.5, 0.5, 1.35]);
-        }
-        _ => {
-            m.add(stone, [0., 5., 0.], [3., 3., 0.9]);
-            m.add(EDGE, [0., 6.7, 0.], [2., 0.6, 0.9]);
-        }
     }
-    m.0.unwrap()
+    Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn retired_races_keep_their_swatches() {
-        for (old, new) in [("Wolf", HalfElf), ("Orc", Halfling), ("Drake", HalfDusk)] {
-            let look = Look::decode(&format!("(race:{old},colors:(1,2,3,4))")).unwrap();
-            assert_eq!(
-                look,
-                Look {
-                    race: new,
-                    sex: Sex::Male,
-                    colors: [1, 2, 3, 4]
-                }
-            );
+    fn legacy_style_and_invalid_indices() {
+        let profile = Look::decode("(sex:Female,race:Elf,colors:(0,3,2,1))").unwrap();
+        assert_eq!(profile.styles, [0; 4]);
+        assert_eq!(profile.race, Elf);
+        assert_eq!(profile.colors, [0, 3, 2, 1]);
+        for (i, (_, choices)) in FEATURES.iter().enumerate() {
+            let mut look = profile;
+            look.cycle(i, -1);
+            assert_eq!(look.styles[i], choices.len() - 1);
+            look.cycle(i, 1);
+            assert_eq!(look, profile);
+            look.styles[i] = choices.len();
+            assert!(Look::decode(&ron::to_string(&look).unwrap()).is_none());
         }
     }
     #[test]
@@ -593,6 +728,7 @@ mod tests {
                 race,
                 sex: Sex::Male,
                 colors: [5, 4, 3, 2],
+                styles: [4, 2, 1, 3],
             };
             assert_eq!(Look::decode(&ron::to_string(&look).unwrap()), Some(look));
         }
@@ -623,6 +759,53 @@ mod tests {
         }
     }
     #[test]
+    fn underwear_is_flush_and_arms_mirror_each_other() {
+        for race in Race::ALL {
+            for sex in [Sex::Male, Sex::Female] {
+                let look = Look {
+                    race,
+                    sex,
+                    ..default()
+                };
+                let torso = look.body(default(), 0);
+                let positions = torso
+                    .attribute(Mesh::ATTRIBUTE_POSITION)
+                    .unwrap()
+                    .as_float3()
+                    .unwrap();
+                let half_depth = if sex == Sex::Female { 2.15 } else { 2.1 };
+                for v in positions {
+                    assert!(v[1] <= look.legs() + 10.001);
+                    assert!(
+                        v[0].abs()
+                            <= look.dimensions().0 * 0.5
+                                - if sex == Sex::Female { 0.25 } else { 0. }
+                                + 0.001
+                    );
+                    assert!(v[2].abs() <= half_depth + 0.001);
+                }
+                let left = look.arm(default(), Arm::Left);
+                let right = look.arm(default(), Arm::Right);
+                let bottom = |mesh: &Mesh| {
+                    mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                        .unwrap()
+                        .as_float3()
+                        .unwrap()
+                        .iter()
+                        .map(|p| p[1])
+                        .fold(f32::INFINITY, f32::min)
+                };
+                for (side, mesh) in [(Arm::Left, &left), (Arm::Right, &right)] {
+                    assert!((bottom(mesh) + look.shoulder(side).y - bottom(&torso)).abs() < 0.001);
+                }
+                assert_eq!(left.count_vertices(), 24);
+                assert_eq!(left.count_vertices(), right.count_vertices());
+                let mirror = Vec3::new(-1., 1., 1.);
+                assert_eq!(look.shoulder(Arm::Left) * mirror, look.shoulder(Arm::Right));
+            }
+        }
+    }
+    #[test]
     fn sleeve_covers_skin_at_both_shoulders() {
         let gear = crate::game::Gear {
             clothes: [false, true, false, false],
@@ -636,7 +819,11 @@ mod tests {
                     ..default()
                 };
                 for hand in [false, true] {
-                    let mesh = look.mesh(gear, hand);
+                    let mesh = if hand {
+                        look.arm(gear, Arm::Right)
+                    } else {
+                        look.mesh(gear)
+                    };
                     let positions = mesh
                         .attribute(Mesh::ATTRIBUTE_POSITION)
                         .unwrap()
@@ -646,7 +833,7 @@ mod tests {
                     let end = |part: usize| {
                         positions[24 * part..24 * (part + 1)]
                             .iter()
-                            .map(|p| if hand { -p[1] } else { p[1] })
+                            .map(|p| p[1])
                             .fold(f32::NEG_INFINITY, f32::max)
                     };
                     assert!(end(0) < end(3) - 1.);
@@ -679,8 +866,22 @@ mod tests {
                         ..default()
                     },
                 ] {
-                    let arm = look.mesh(armor, true);
-                    let body = look.mesh(armor, false);
+                    let arm = look.arm(armor, Arm::Right);
+                    let body = look.mesh(armor);
+                    // The equipped arm is the portrait's right arm, relative to its shoulder.
+                    let vertices = |mesh: &Mesh| {
+                        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                            .unwrap()
+                            .as_float3()
+                            .unwrap()
+                            .to_vec()
+                    };
+                    for (local, world) in vertices(&arm).iter().zip(vertices(&body)) {
+                        assert!(
+                            (Vec3::from(*local) + look.shoulder(Arm::Right))
+                                .abs_diff_eq(world.into(), 0.0001)
+                        );
+                    }
                     if armor == crate::game::Gear::default() {
                         assert_eq!(arm.count_vertices(), 24);
                     } else {

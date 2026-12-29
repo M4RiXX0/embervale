@@ -4,6 +4,43 @@ use bevy::prelude::*;
 pub fn scene() -> crate::World {
     use crate::Block;
     let mut w = crate::World::generate(0, default());
+    if std::env::args().any(|s| s == "--hud-view") {
+        w.set(IVec3::new(0, 3, -14), Some(Block::Grass));
+        w.set(IVec3::new(0, 4, -14), Some(Block::RaspberryBush));
+    }
+    let species = std::env::args().any(|s| s == "--species-view");
+    if species || std::env::args().any(|s| s == "--oak-view") {
+        for x in -14..=14 {
+            for z in -14..=14 {
+                w.set(IVec3::new(x, 49, z), Some(Block::Grass));
+            }
+        }
+        w.plant_tree(IVec3::new(0, 50, 0), Block::OakSapling)
+            .unwrap();
+        if species {
+            w.plant_tree(IVec3::new(-8, 50, 0), Block::BirchSapling)
+                .unwrap();
+            w.plant_tree(IVec3::new(8, 50, 0), Block::SpruceSapling)
+                .unwrap();
+        }
+        for _ in 0..3 {
+            w.advance_forest(20., Vec3::ZERO);
+        }
+    }
+    if std::env::args().any(|s| s == "--windfall-view") {
+        let p = IVec3::new(-4, 50, 0);
+        for x in -12..=12 {
+            for z in -10..=10 {
+                w.set(IVec3::new(x, 49, z), Some(Block::Grass));
+            }
+        }
+        w.plant_tree(p, Block::BirchSapling).unwrap();
+        for _ in 0..3 {
+            w.advance_forest(20., Vec3::ZERO);
+        }
+        w.fell(p + IVec3::Y, Vec3::X).unwrap();
+        w.forest.down[0].settle();
+    }
     if std::env::args().any(|s| s == "--grove-view") {
         for y in 0..=7 {
             w.set(IVec3::new(-2, y, 0), Some(Block::Wood));
@@ -28,12 +65,46 @@ pub fn smoke_test(
     mut frames: Local<u32>,
     chunks: Res<crate::ChunkEntities>,
     mut warm: Local<u32>,
+    mut peak_missing: Local<usize>,
     mut exit: MessageWriter<AppExit>,
     mut commands: Commands,
     visible: Single<&bevy::camera::visibility::VisibleEntities, With<player::Player>>,
     diagnostics: Res<bevy::diagnostic::DiagnosticsStore>,
     mut camera: Single<&mut Transform, With<player::Player>>,
+    mut cursor: Single<&mut bevy::window::CursorOptions>,
+    mut session: ResMut<crate::game::Session>,
 ) {
+    for (view, block) in [
+        ("--block-view", crate::Block::Planks),
+        ("--item-view", crate::Block::Rope),
+        ("--tool-view", crate::Block::Axe),
+    ] {
+        if std::env::args().any(|a| a == view) {
+            cursor.visible = false;
+            session.stats.selected = 0;
+            session.stats.pack.set(
+                0,
+                Some(if block == crate::Block::Axe {
+                    crate::pack::Stack::tool(1, false, 96)
+                } else {
+                    crate::pack::Stack {
+                        block,
+                        count: 1,
+                        condition: None,
+                    }
+                }),
+            );
+        }
+    }
+    if std::env::args().any(|a| a == "--energy-view") {
+        cursor.visible = false;
+        let empty = std::env::args().any(|a| a == "--exhausted");
+        session.stats.training.stamina = if empty { 0. } else { 6.2 };
+        session.stats.training.exhaustion = if empty { 3. } else { 0. };
+        if *frames == 170 && std::env::args().any(|a| a == "--cooldown-view") {
+            let _ = session.cast(&camera);
+        }
+    }
     if *frames == 59 && !chunks.ready() && *warm < 1200 {
         *warm += 1;
         return;
@@ -53,14 +124,82 @@ pub fn smoke_test(
         }
     }
     let screenshot = std::env::var("BLOCKCRAFT_SCREENSHOT").ok();
-    if screenshot.is_some() || std::env::args().any(|a| a == "--fixed-view") {
+    let streaming = std::env::args().any(|a| a == "--stream-view");
+    if streaming {
+        // Diagnostics runs after streaming. Move once for each upcoming interval.
+        let step = frames.saturating_sub(59).min(120) as f32;
+        **camera = Transform::from_xyz(-18., 48., 28. - step)
+            .looking_to(Vec3::new(0., -0.55, -1.), Vec3::Y);
+        if (61..=180).contains(&*frames) {
+            let (done, total) = chunks.progress();
+            *peak_missing = (*peak_missing).max(total - done);
+            if *frames == 180 {
+                info!(
+                    "Stream: 120 blocks, peak missing {}, end missing {}",
+                    *peak_missing,
+                    total - done
+                );
+            }
+        }
+    } else if screenshot.is_some() || std::env::args().any(|a| a == "--fixed-view") {
         // Stable verification view, independent of focus and desktop mouse events.
         let target = if std::env::args().any(|arg| arg == "--sun-view") {
             Vec3::new(23., 83., -63.)
         } else {
             Vec3::new(0., 5., -8.)
         };
-        **camera = if std::env::args().any(|a| a == "--grove-view") {
+        **camera = if std::env::args().any(|a| a == "--stance-view" || a == "--level-view") {
+            cursor.visible = false;
+            let down = std::env::args().any(|a| a == "--stance-view");
+            if !std::env::args().any(|a| a == "--tool-view" || a == "--block-view") {
+                session.stats.selected = 8;
+                session.stats.pack.set(8, None);
+            }
+            Transform::from_xyz(0.5, 51.62, 0.5).with_rotation(Quat::from_rotation_x(if down {
+                -1.54
+            } else {
+                0.
+            }))
+        } else if std::env::args().any(|a| a == "--hud-view") {
+            if cursor.visible {
+                cursor.visible = false;
+            }
+            session.stats.gear.clothes = [true; 4];
+            session.stats.gear.outer = [Some(crate::game::Layer::Iron); 4];
+            session
+                .stats
+                .pack
+                .set(0, Some(crate::pack::Stack::tool(0, false, 96)));
+            session.stats.pack.set(
+                1,
+                Some(crate::pack::Stack {
+                    block: crate::Block::Blueberry,
+                    count: 3,
+                    condition: None,
+                }),
+            );
+            session.stats.selected = usize::from((82..=123).contains(&*frames));
+            Transform::from_xyz(0.5, 6., -10.).looking_at(Vec3::new(0.5, 4.5, -13.5), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--panorama-view") {
+            Transform::from_xyz(13., 35., 21.).looking_at(Vec3::new(0., 2., -30.), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--lake-view") {
+            Transform::from_xyz(0.5, 6., -10.).looking_at(Vec3::new(-6., 0., -30.), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--meadow-view") {
+            Transform::from_xyz(0.5, 6., 0.5).looking_at(Vec3::new(1., 3., -10.), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--dive-view") {
+            cursor.visible = false;
+            Transform::from_xyz(-6., -2., -30.).looking_at(Vec3::new(-12., -1., -40.), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--body-view") {
+            cursor.visible = false;
+            session.stats.gear.clothes = [true; 4];
+            Transform::from_xyz(0.5, 51.62, 0.5).with_rotation(Quat::from_rotation_x(-1.51))
+        } else if std::env::args().any(|a| a == "--species-view") {
+            Transform::from_xyz(0.5, 52., 17.).looking_at(Vec3::new(0.5, 54., 0.5), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--oak-view") {
+            Transform::from_xyz(4., 51.6, 11.).looking_at(Vec3::new(0.5, 53., 0.5), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--windfall-view") {
+            Transform::from_xyz(-3., 54., 7.).looking_at(Vec3::new(0., 50.6, 0.), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--grove-view") {
             Transform::from_xyz(2.4, 7.4, 4.7).looking_at(Vec3::new(0.4, 6.35, 1.9), Vec3::Y)
         } else {
             Transform::from_xyz(-18., 20., 28.).looking_at(target, Vec3::Y)
@@ -76,9 +215,10 @@ pub fn smoke_test(
         let secs = times.iter().sum::<f64>() / 1000.;
         times.sort_unstable_by(f64::total_cmp);
         info!(
-            "Frame ms: median {:.2}, p95 {:.2}, max {:.2}",
+            "Frame ms: median {:.2}, p95 {:.2}, p99 {:.2}, max {:.2}",
             (times[59] + times[60]) / 2.,
             times[113],
+            times[118],
             times[119]
         );
         info!(
@@ -89,6 +229,11 @@ pub fn smoke_test(
         info!(
             "Over 60 FPS budget: {}/{}",
             times.iter().filter(|&&ms| ms > 1000. / 60.).count(),
+            times.len()
+        );
+        info!(
+            "Over 90 FPS budget: {}/{}",
+            times.iter().filter(|&&ms| ms > 1000. / 90.).count(),
             times.len()
         );
         // Request readback after the last interval, then allow time for PNG encoding.

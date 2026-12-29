@@ -16,6 +16,7 @@ mod lighting;
 mod loot;
 mod magic;
 mod menu;
+mod minimap;
 mod music;
 mod nameplates;
 mod pack;
@@ -43,7 +44,11 @@ use world::{Block, World};
 use streaming::{ChunkEntities, rebuild_chunks};
 
 #[derive(Resource)]
-struct TerrainMaterial(Handle<StandardMaterial>, Handle<ChunkMaterial>);
+struct TerrainMaterial(
+    Handle<StandardMaterial>,
+    Handle<ChunkMaterial>,
+    Handle<world::water::Surface>,
+);
 
 type ChunkMaterial = bevy::pbr::ExtendedMaterial<StandardMaterial, TerrainLighting>;
 
@@ -76,12 +81,18 @@ impl bevy::pbr::MaterialExtension for TerrainLighting {
 
 fn main() {
     let smoke = std::env::args().any(|a| a == "--smoke-test");
+    let hud_preview = smoke && std::env::args().any(|a| a == "--hud-view");
     let preview = smoke && std::env::args().any(|a| a == "--training-view");
     let book = smoke && std::env::args().any(|a| a == "--spellbook-view");
     let mut ui = menu::Menu::start();
-    if book {
+    if smoke && std::env::args().any(|a| a == "--female-view") {
+        ui.look.sex = avatar::Sex::Female;
+    }
+    if smoke && std::env::args().any(|a| a == "--portrait-view") {
         ui.page = menu::Page::Inventory;
-        ui.spellbook = true;
+    }
+    if smoke && std::env::args().any(|a| a == "--map-view") {
+        ui.page = menu::Page::Map;
     }
     if preview {
         ui.page = menu::Page::Inventory;
@@ -105,9 +116,19 @@ fn main() {
         .insert_resource(ui)
         .insert_resource(game::Session {
             menu: !smoke,
+            encounter: if hud_preview {
+                life::Encounter::fresh()
+            } else {
+                default()
+            },
             slot: usize::from(!smoke),
             stats: game::Stats {
-                creative: !(preview || book),
+                creative: !(preview
+                    || book
+                    || (smoke
+                        && std::env::args().any(|a| {
+                            matches!(a.as_str(), "--energy-view" | "--map-view" | "--hud-view")
+                        }))),
                 xp: if preview || book { 490 } else { 0 },
                 hp: 20,
                 ..default()
@@ -140,11 +161,14 @@ fn main() {
                 }),
         )
         .add_plugins(MaterialPlugin::<ChunkMaterial>::default())
+        .add_plugins(MaterialPlugin::<world::water::Surface>::default())
         .add_plugins(MaterialPlugin::<lighting::SkyMaterial>::default());
     if smoke && std::env::args().any(|a| a == "--profile-render") {
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
     }
     app.init_resource::<target::Aim>()
+        .add_systems(First, graphics::limit_fps.before(bevy::time::TimeSystems))
+        .add_systems(Update, graphics::pacing.in_set(FramePhase::Presentation))
         .add_systems(
             PostUpdate,
             nameplates::update.after(bevy::transform::TransformSystems::Propagate),
@@ -157,6 +181,7 @@ fn main() {
                 hand::setup.after(setup),
                 target::setup,
                 hud::setup,
+                minimap::setup,
                 impact::setup,
                 life::setup,
                 magic::setup,
@@ -173,15 +198,24 @@ fn main() {
             )
                 .chain(),
         )
-        .add_systems(Update, menu::input.in_set(FramePhase::Input))
+        .insert_resource(magic::Wheel::new(book))
+        .add_systems(
+            Update,
+            (menu::input, magic::select)
+                .chain()
+                .in_set(FramePhase::Input),
+        )
         .add_systems(Update, music::sync.in_set(FramePhase::Presentation))
         .add_systems(
             Update,
             (
-                player::look,
+                player::look
+                    .run_if(magic::free_input)
+                    .run_if(move || !hud_preview),
                 life::tick,
+                interaction::grow_trees,
                 player::movement,
-                interaction::edit_blocks,
+                interaction::edit_blocks.run_if(magic::free_input),
                 loot::simulate,
             )
                 .chain()
@@ -197,7 +231,17 @@ fn main() {
         .add_systems(Update, game::manage.in_set(FramePhase::State))
         .add_systems(
             Update,
-            (loot::display, life::display, magic::display, magic::hud)
+            (
+                loot::display,
+                life::display,
+                magic::display,
+                magic::hud,
+                minimap::update,
+                hud::held_item,
+                hud::armor,
+                player::contact_shadow,
+                magic::move_pointer,
+            )
                 .in_set(FramePhase::Presentation),
         )
         .add_systems(
@@ -205,12 +249,17 @@ fn main() {
             (
                 graphics::display,
                 graphics::apply,
+                graphics::underwater,
                 graphics::update_shader_materials,
             )
                 .chain()
                 .in_set(FramePhase::Presentation),
         )
         .add_systems(Update, rebuild_chunks.in_set(FramePhase::Presentation))
+        .add_systems(
+            Update,
+            interaction::falling_trees.in_set(FramePhase::Presentation),
+        )
         .add_systems(Update, menu::render.in_set(FramePhase::Presentation))
         .add_systems(
             Update,
@@ -226,7 +275,10 @@ fn main() {
                 .in_set(FramePhase::Presentation),
         )
         .add_systems(Update, menu::hotbar.in_set(FramePhase::Presentation))
-        .add_systems(Update, hand::animate.in_set(FramePhase::Presentation))
+        .add_systems(
+            Update,
+            (hand::portrait, hand::equip).in_set(FramePhase::Presentation),
+        )
         .add_systems(
             Update,
             target::update
@@ -239,10 +291,7 @@ fn main() {
                 .after(interaction::edit_blocks)
                 .in_set(FramePhase::Presentation),
         )
-        .add_systems(
-            Update,
-            (vitals::update, vitals::stamina).in_set(FramePhase::Presentation),
-        )
+        .add_systems(Update, vitals::update.in_set(FramePhase::Presentation))
         .add_systems(
             Update,
             hud::update_hud
@@ -255,23 +304,38 @@ fn main() {
                 .run_if(move || smoke)
                 .in_set(FramePhase::Diagnostics),
         )
+        .add_systems(
+            PostUpdate,
+            (player::pose_body, hand::animate)
+                .chain()
+                .before(bevy::transform::TransformSystems::Propagate),
+        )
         .run();
 }
+
+type TerrainAssets<'w> = (
+    ResMut<'w, Assets<StandardMaterial>>,
+    ResMut<'w, Assets<ChunkMaterial>>,
+    ResMut<'w, Assets<world::water::Surface>>,
+);
 
 fn setup(
     mut commands: Commands,
     assets: Res<AssetServer>,
-    (mut materials, mut terrain): (
-        ResMut<Assets<StandardMaterial>>,
-        ResMut<Assets<ChunkMaterial>>,
-    ),
+    (mut materials, mut terrain, mut water): TerrainAssets,
     (mut images, mut meshes): (ResMut<Assets<Image>>, ResMut<Assets<Mesh>>),
     world: Res<World>,
     mut session: ResMut<game::Session>,
     graphics: Res<graphics::Graphics>,
 ) {
     if session.slot == 0 {
-        session.stats.migrate();
+        if std::env::args()
+            .any(|arg| matches!(arg.as_str(), "--spellbook-view" | "--cooldown-view"))
+        {
+            session.stats.xp = session.stats.xp.max(200);
+            session.stats.training.attributes[4..].copy_from_slice(&[2, 2]);
+        }
+        session.stats.init_hotbar();
         if std::env::args().any(|arg| arg == "--lantern-view") {
             session.encounter.magic.light = 45.;
         }
@@ -305,6 +369,7 @@ fn setup(
                 visuals: graphics.shader_style.terrain_params(),
             },
         }),
+        water.add(world::water::Surface { speed: 1.55 }),
     ));
     if session.menu {
         commands.spawn(Camera2d);

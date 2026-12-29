@@ -1,9 +1,11 @@
 use std::{
+    collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
     time::SystemTime,
 };
 
+pub const SAVE_DIR: &str = "saves-v18";
 pub const PAGE: usize = 5;
 pub const MAX_NAME: usize = 24;
 pub fn allowed(c: char) -> bool {
@@ -31,24 +33,20 @@ fn parse(path: &Path) -> Option<(usize, String, bool)> {
     if id == 0 {
         return None;
     }
-    let title = if let Some(hex) = parts.next() {
-        if hex.is_empty() || !hex.len().is_multiple_of(2) || !hex.is_ascii() {
-            return None;
-        }
-        let bytes = (0..hex.len())
-            .step_by(2)
-            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16))
-            .collect::<Result<Vec<_>, _>>()
-            .ok()?;
-        let name = String::from_utf8(bytes).ok()?;
-        if !valid(&name) {
-            return None;
-        }
-        name
-    } else {
-        String::new()
-    };
-    Some((id, title, trash))
+    let hex = parts.next()?;
+    if hex.is_empty() || !hex.len().is_multiple_of(2) || !hex.is_ascii() {
+        return None;
+    }
+    let bytes = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16))
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    let name = String::from_utf8(bytes).ok()?;
+    if !valid(&name) {
+        return None;
+    }
+    Some((id, name, trash))
 }
 fn valid(name: &str) -> bool {
     name.chars().count() <= MAX_NAME
@@ -93,33 +91,65 @@ pub fn scan(root: &Path) -> io::Result<Vec<Entry>> {
     Ok(list)
 }
 pub fn root() -> PathBuf {
-    crate::paths::data().join("saves-v12")
+    crate::paths::data().join(SAVE_DIR)
 }
-pub fn named(root: &Path, title: &str, old: Option<&Entry>) -> io::Result<(usize, PathBuf)> {
+pub fn new_world(
+    root: &Path,
+    title: &str,
+    default_name: &str,
+) -> io::Result<(usize, PathBuf, String)> {
     let title = title.trim();
+    let title = if title.is_empty() {
+        default_name.trim()
+    } else {
+        title
+    };
     if !valid(title) {
         return Err(io::Error::other("error.name"));
     }
     let list = scan(root)?;
-    if list
+    let id = list
         .iter()
-        .any(|e| !e.trash && Some(e) != old && e.title.to_lowercase() == title.to_lowercase())
-    {
-        return Err(io::Error::other("error.duplicate"));
+        .map(|e| e.id)
+        .max()
+        .unwrap_or(0)
+        .checked_add(1)
+        .ok_or_else(|| io::Error::other("error.id"))?;
+    let taken: HashSet<_> = list
+        .iter()
+        .filter(|e| !e.trash)
+        .map(|e| e.title.to_lowercase())
+        .collect();
+    let mut name = title.to_owned();
+    let (base, mut number) = title
+        .strip_suffix(')')
+        .and_then(|s| s.rsplit_once(" ("))
+        .filter(|(base, _)| valid(base.trim_end()))
+        .and_then(|(base, n)| n.parse::<u128>().ok().map(|n| (base.trim_end(), n)))
+        .unwrap_or((title, 0));
+    while taken.contains(&name.to_lowercase()) {
+        number += 1;
+        let suffix = format!(" ({number})");
+        let prefix: String = base.chars().take(MAX_NAME - suffix.len()).collect();
+        name = format!("{}{suffix}", prefix.trim_end());
     }
-    let id = if let Some(e) = old {
-        e.id
-    } else {
-        list.iter()
-            .map(|e| e.id)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-            .ok_or_else(|| io::Error::other("error.id"))?
-    };
-    Ok((id, filename(root, id, title)))
+    Ok((id, filename(root, id, &name), name))
 }
 impl Entry {
+    fn destination(&self, root: &Path, title: &str) -> io::Result<PathBuf> {
+        let title = title.trim();
+        if !valid(title) {
+            return Err(io::Error::other("error.name"));
+        }
+        let key = title.to_lowercase();
+        if scan(root)?
+            .iter()
+            .any(|e| !e.trash && e != self && e.title.to_lowercase() == key)
+        {
+            return Err(io::Error::other("error.duplicate"));
+        }
+        Ok(filename(root, self.id, title))
+    }
     pub fn display_title(&self, locale: &crate::i18n::Locale) -> String {
         locale.world_title(self.id, &self.title)
     }
@@ -133,12 +163,9 @@ impl Entry {
     pub fn change(&self, name: Option<&str>) -> io::Result<()> {
         let root = self.file.parent().unwrap();
         let dest = if let Some(title) = name {
-            named(root, title, Some(self))?.1
+            self.destination(root, title)?
         } else if self.trash {
-            if !self.title.is_empty() {
-                named(root, &self.title, Some(self))?;
-            }
-            self.file.with_extension("ron")
+            self.destination(root, &self.title)?
         } else {
             self.file.with_extension("trash")
         };
@@ -174,20 +201,51 @@ mod tests {
         }
     }
     #[test]
+    fn new_world_uses_localized_names_and_increments_suffixes() {
+        let root = std::env::temp_dir().join(format!("embervale-names-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        for (input, default_name, expected) in [
+            ("", "New World", "New World"),
+            ("  ", "New World", "New World (1)"),
+            ("", "New World", "New World (2)"),
+            ("", "Nowy świat", "Nowy świat"),
+            ("", "Nowy świat", "Nowy świat (1)"),
+            (" Las ", "Nowy świat", "Las"),
+            ("Las", "Nowy świat", "Las (1)"),
+            ("Las (1)", "Nowy świat", "Las (2)"),
+            ("Las (1)", "Nowy świat", "Las (3)"),
+        ] {
+            let (id, path, title) = new_world(&root, input, default_name).unwrap();
+            assert_eq!(title, expected);
+            assert_eq!(parse(&path), Some((id, title, false)));
+            fs::File::create_new(path).unwrap();
+        }
+        let long = "Ł".repeat(MAX_NAME);
+        fs::File::create_new(filename(&root, 10, &long)).unwrap();
+        let (_, path, title) = new_world(&root, &long, "Nowy świat").unwrap();
+        assert_eq!(title, format!("{} (1)", "Ł".repeat(MAX_NAME - 4)));
+        assert!(parse(&path).is_some());
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
     fn library_roundtrip() {
         let root = std::env::temp_dir().join(format!("embervale-test-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         for id in 1..=31 {
-            fs::write(root.join(format!("world-{id}.ron")), b"old").unwrap();
+            fs::write(filename(&root, id, &format!("World {id}")), b"old").unwrap();
         }
         fs::write(root.join("world-1.bak"), b"safe").unwrap();
         let list = scan(&root).unwrap();
         assert_eq!(list.len(), 31);
-        assert_eq!(named(&root, "Las", None).unwrap().0, 32);
+        assert_eq!(new_world(&root, "Las", "Nowy świat").unwrap().0, 32);
         let e = &list[0];
         assert!(e.purge().is_err());
         e.change(Some("Łąka")).unwrap();
-        assert!(named(&root, "łąka", None).is_err());
+        assert!(list[1].change(Some("łąka")).is_err());
+        assert_eq!(
+            new_world(&root, "łąka", "Nowy świat").unwrap().2,
+            "łąka (1)"
+        );
         let current = || {
             scan(&root)
                 .unwrap()
@@ -197,6 +255,7 @@ mod tests {
         };
         current().change(None).unwrap();
         assert!(current().trash);
+        assert_eq!(new_world(&root, "Łąka", "Nowy świat").unwrap().2, "Łąka");
         current().change(None).unwrap();
         assert_eq!(fs::read(current().file).unwrap(), b"old");
         current().change(None).unwrap();

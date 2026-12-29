@@ -248,13 +248,25 @@ impl Pack {
         self.set(from, src);
         n
     }
+    fn usable(b: Block, item: Block) -> bool {
+        item == b || b == Block::Wood && item.log() || b == Block::Leaves && item.leaf()
+    }
+    pub fn material_count(&self, b: Block) -> u32 {
+        self.0
+            .iter()
+            .flatten()
+            .flatten()
+            .filter(|s| Self::usable(b, s.block))
+            .map(|s| u32::from(s.count))
+            .sum()
+    }
     pub fn consume(&mut self, b: Block, mut n: u8) -> bool {
-        if self.count(b) < u32::from(n) {
+        if self.material_count(b) < u32::from(n) {
             return false;
         }
         for i in (0..SLOTS).rev() {
             if let Some(s) = self.get(i)
-                && s.block == b
+                && Self::usable(b, s.block)
             {
                 let used = n.min(s.count);
                 self.remove(i, used);
@@ -303,7 +315,7 @@ mod tests {
     #[test]
     fn recipes_load_from_ron_and_invalid_indices_are_safe() {
         let loaded = recipes();
-        assert_eq!(loaded.len(), 9);
+        assert_eq!(loaded.len(), 10);
         assert!(loaded.iter().all(|(input, count, output, quantity)| {
             *count > 0 && *quantity > 0 && input.stackable() && output.stackable()
         }));
@@ -314,6 +326,16 @@ mod tests {
         assert_eq!(pack, before);
     }
 
+    #[test]
+    fn sandstone_uses_four_sand_blocks() {
+        let mut p = Pack::default();
+        p.insert(Sand, 3);
+        assert!(p.craft(4).is_err());
+        assert_eq!(p.count(Sand), 3);
+        p.insert(Sand, 1);
+        assert_eq!(p.craft(4), Ok(Sandstone));
+        assert_eq!((p.count(Sand), p.count(Sandstone)), (0, 4));
+    }
     #[test]
     fn chest_recipe_and_bulk_transfer() {
         let mut p = Pack::default();
@@ -394,23 +416,38 @@ mod tests {
         assert_eq!(p.get(9).unwrap().count, 1);
     }
     #[test]
-    fn moves_preserve_all_items() {
+    fn forest_materials_share_recipes() {
         let mut p = Pack::default();
-        for b in Block::ALL.into_iter().filter(|b| b.stackable()) {
-            p.insert(b, 100);
-        }
-        for i in 0..4000 {
-            p.transfer(i % 36, (i * 17 + i / 36) % 36, (i % 64 + 1) as u8);
-            if i % 7 == 0 {
-                p.quick(i % 36);
+        p.insert(Spruce, 1);
+        p.insert(Birch, 1);
+        assert_eq!(p.craft(0), Ok(Planks));
+        assert_eq!(p.material_count(Wood), 1);
+        p.insert(SpruceLeaves, 2);
+        p.insert(BirchLeaves, 2);
+        assert!(p.consume(Leaves, 4));
+        assert_eq!(p.material_count(Leaves), 0);
+    }
+    #[test]
+    fn moves_preserve_all_items() {
+        let materials: Vec<_> = Block::ALL.into_iter().filter(|b| b.stackable()).collect();
+        for batch in materials.chunks(SLOTS) {
+            let mut p = Pack::default();
+            for &b in batch {
+                assert_eq!(p.insert(b, 64), 0);
             }
-            if i % 53 == 0 {
-                p.sort();
+            for i in 0..4000 {
+                p.transfer(i % 36, (i * 17 + i / 36) % 36, (i % 64 + 1) as u8);
+                if i % 7 == 0 {
+                    p.quick(i % 36);
+                }
+                if i % 53 == 0 {
+                    p.sort();
+                }
+                assert!(p.valid());
             }
-            assert!(p.valid());
-        }
-        for b in Block::ALL.into_iter().filter(|b| b.stackable()) {
-            assert_eq!(p.count(b), 100);
+            for &b in batch {
+                assert_eq!(p.count(b), 64);
+            }
         }
     }
 }

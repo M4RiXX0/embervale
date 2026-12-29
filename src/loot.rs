@@ -20,6 +20,10 @@ pub struct DropItem {
     resting: bool,
 }
 impl DropItem {
+    #[cfg(test)]
+    pub fn stack(&self) -> Stack {
+        self.item
+    }
     pub fn valid(&self, s: Settings) -> bool {
         let p = Vec3::from_array(self.pos);
         let r = s.radius as f32;
@@ -41,7 +45,11 @@ impl DropItem {
         let n = (dt * 120.).ceil().max(1.) as usize;
         let step = dt / n as f32;
         for _ in 0..n {
-            v.y = (v.y - 20. * step).max(-24.);
+            v.y = if w.submerged(p) {
+                (v.y + 24. * step).clamp(-2., 1.3)
+            } else {
+                (v.y - 20. * step).max(-24.)
+            };
             for axis in [0, 2, 1] {
                 if v[axis] == 0. {
                     continue;
@@ -91,6 +99,29 @@ pub fn spill(stats: &mut Stats, w: &World, mut p: Vec3, b: Block) -> bool {
         delay: 0.2,
         resting: false,
     });
+    true
+}
+/// Reserve the whole yield before changing the tree or wearing the axe.
+pub fn scatter(stats: &mut Stats, world: &World, mut p: Vec3, items: &[(Block, u8)]) -> bool {
+    if stats.drops.len() + items.len() > MAX_DROPS {
+        return false;
+    }
+    world.settings.cross(&mut p);
+    let angle = std::f32::consts::TAU / items.len().max(1) as f32;
+    for (i, &(block, count)) in items.iter().enumerate() {
+        let (x, z) = (angle * i as f32).sin_cos();
+        stats.drops.push(DropItem {
+            item: Stack {
+                block,
+                count,
+                condition: None,
+            },
+            pos: p.to_array(),
+            velocity: [x * 1.35, 2.4 + (i % 2) as f32 * 0.55, z * 1.35],
+            delay: 0.65,
+            resting: false,
+        });
+    }
     true
 }
 fn delta(s: Settings, eye: Vec3, pos: [f32; 3]) -> Vec3 {
@@ -192,8 +223,8 @@ pub fn simulate(
 pub struct Models(pub [Handle<Mesh>; Block::ALL.len()]);
 pub fn models(meshes: &mut Assets<Mesh>) -> Models {
     Models(Block::ALL.map(|b| {
-        if let Some(i) = b.tool_index() {
-            return meshes.add(crate::avatar::tool(i));
+        if !b.placeable() {
+            return meshes.add(Rectangle::default());
         }
         let mut map = World::default();
         map.set(IVec3::ZERO, Some(b));
@@ -247,6 +278,16 @@ pub fn display(
                     },
                     &stage.tools[i],
                     &stage.plain,
+                )
+            } else if !d.item.block.placeable() {
+                (
+                    Transform {
+                        translation: center,
+                        rotation,
+                        scale: Vec3::splat(0.35),
+                    },
+                    mesh,
+                    &stage.sprites[d.item.block as usize],
                 )
             } else {
                 (tr, mesh, &material.0)

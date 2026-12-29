@@ -18,7 +18,7 @@ pub struct View {
     keys: Controls,
     capture: Option<CommandKey>,
     workshop: Option<usize>,
-    magic: (bool, crate::magic::Spell),
+    magic: crate::magic::Spell,
     training: (bool, crate::game::Training, u32),
     picked: Option<inventory::Pick>,
     chest: Option<crate::pack::Chest>,
@@ -26,7 +26,6 @@ pub struct View {
     selected: usize,
     gear: crate::game::Gear,
     health: (u32, u32),
-    reserve: [u32; 7],
 }
 #[allow(clippy::too_many_arguments)]
 pub fn render(
@@ -36,6 +35,7 @@ pub fn render(
     controls: Res<Controls>,
     mut commands: Commands,
     assets: Res<AssetServer>,
+    mut images: ResMut<Assets<Image>>,
     s: Res<Session>,
     m: Res<Menu>,
     roots: Query<Entity, With<Root>>,
@@ -43,7 +43,7 @@ pub fn render(
     mut scale: ResMut<UiScale>,
     mut previous: Local<Option<View>>,
 ) {
-    if m.page == Page::Play || (s.slot == 0 && m.page != Page::Inventory) {
+    if matches!(m.page, Page::Play | Page::Map) || (s.slot == 0 && m.page != Page::Inventory) {
         if previous.take().is_some() {
             for id in &roots {
                 commands.entity(id).despawn();
@@ -57,10 +57,11 @@ pub fn render(
         Page::Inventory => (1060., 640.),
         Page::Worlds => (850., 700.),
         Page::Create => (740., 780.),
-        Page::Editor => (955., 675.),
+        Page::Editor => (1210., 690.),
         Page::Home => (1050., 710.),
-        Page::Help => (720., 830.),
-        Page::Graphics => (720., 1040.),
+        Page::Help => (720., 890.),
+        Page::Graphics => (720., 1095.),
+        Page::Settings => (720., 520.),
         _ => (720., 700.),
     };
     let size = (window.width() / w).min(window.height() / h).max(0.1);
@@ -84,7 +85,7 @@ pub fn render(
         keys: m.keys,
         capture: m.capture,
         workshop: m.workshop,
-        magic: (m.spellbook, s.stats.spell),
+        magic: s.stats.spell,
         training: (m.training, s.stats.training, s.stats.xp),
         picked: m.picked,
         chest: m
@@ -94,7 +95,6 @@ pub fn render(
         selected: s.stats.selected,
         gear: s.stats.gear,
         health: (s.stats.hp, s.stats.mana.0 as u32),
-        reserve: s.stats.bag,
     };
     if !locale.is_changed() && previous.as_ref() == Some(&view) {
         return;
@@ -133,15 +133,6 @@ pub fn render(
         if home {
             ui.image(p, "logo", 570., 114.);
             ui.home(p, &m);
-            p.spawn((
-                Node {
-                    padding: UiRect::axes(px(18), px(6)),
-                    ..row()
-                },
-                BackgroundColor(Color::srgba(0.026, 0.058, 0.112, 0.94)),
-                BorderRadius::all(px(20)),
-            ))
-            .with_children(|q| ui.language(q));
             if !s.message.is_empty() {
                 ui.text(p, s.message.render(&locale), 16., GOLD);
             }
@@ -151,15 +142,13 @@ pub fn render(
         }
         p.spawn((
             Node {
-                padding: UiRect::all(px(22)),
-                border: UiRect::all(px(2)),
+                padding: UiRect::axes(px(28), px(23)),
+                border: UiRect::all(px(1)),
                 ..column(10.)
             },
-            BackgroundColor(Color::srgba(0.025, 0.065, 0.112, 0.955)),
-            BorderRadius::all(px(20)),
-            BorderColor::all(Color::srgb_u8(95, 174, 166)),
+            frame(&assets),
         ))
-        .with_children(|q| ui.page(q, &s, &m));
+        .with_children(|q| ui.page(q, &s, &m, &mut images));
     });
 }
 
