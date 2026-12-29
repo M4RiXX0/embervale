@@ -12,7 +12,7 @@ pub(crate) const REPEAT: usize = 4;
 const PAD: usize = 8;
 const STRIDE: usize = SIZE * REPEAT + 2 * PAD;
 const MIPS: u32 = 5;
-const COUNT: usize = Tile::SpruceSprigs as usize + 1;
+const COUNT: usize = Tile::Blueberry as usize + 1;
 const FILES: [&str; COUNT + 1] = [
     "textures/blocks/dirt",
     "textures/blocks/grass_block_top",
@@ -56,6 +56,20 @@ const FILES: [&str; COUNT + 1] = [
     "textures/items/bark",
     "textures/blocks/birch_sprigs",
     "textures/blocks/spruce_sprigs",
+    "textures/blocks/sand",
+    "textures/blocks/sandstone",
+    "textures/blocks/snow",
+    "textures/blocks/poppy",
+    "textures/blocks/daisy",
+    "textures/blocks/cornflower",
+    "textures/blocks/fern",
+    "textures/blocks/reed",
+    "textures/blocks/bush",
+    "textures/blocks/raspberry_bush",
+    "textures/blocks/blueberry_bush",
+    "textures/blocks/mushroom",
+    "textures/items/raspberry",
+    "textures/items/blueberry",
     "textures/blocks/grass_block_side_overlay",
 ];
 const GRASS: [u8; 3] = [244, 237, 248];
@@ -106,6 +120,20 @@ pub enum Tile {
     Bark,
     BirchSprigs,
     SpruceSprigs,
+    Sand,
+    Sandstone,
+    Snow,
+    Poppy,
+    Daisy,
+    Cornflower,
+    Fern,
+    Reed,
+    Bush,
+    RaspberryBush,
+    BlueberryBush,
+    Mushroom,
+    Raspberry,
+    Blueberry,
 }
 pub const WEAR: [Tile; 12] = [
     Tile::Wear0,
@@ -467,7 +495,7 @@ mod tests {
     #[test]
     fn shadow_fast_path_covers_only_opaque_tiles() {
         // Keep the UV cutoff in terrain_depth.wgsl in sync with the atlas.
-        assert_eq!((Tile::Leaves as usize, COUNT), (6, 42));
+        assert_eq!((Tile::Leaves as usize, COUNT), (6, 56));
         for row in pixels().as_chunks::<{ STRIDE * COUNT * 4 }>().0 {
             assert!(
                 row[..6 * STRIDE * 4]

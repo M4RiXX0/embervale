@@ -19,6 +19,8 @@ struct SpellDefinition {
     key: String,
     cost: u32,
     level: u32,
+    intellect: u32,
+    magic: u32,
     color: [u8; 3],
 }
 
@@ -38,7 +40,11 @@ fn spell_definitions() -> &'static [SpellDefinition] {
                         == 1
                 })
                 && definitions.iter().all(|definition| {
-                    !definition.key.is_empty() && definition.cost > 0 && definition.level > 0
+                    !definition.key.is_empty()
+                        && definition.cost > 0
+                        && definition.level > 0
+                        && (1..=20).contains(&definition.intellect)
+                        && (1..=20).contains(&definition.magic)
                 }),
             "Nieprawidłowe definicje zaklęć"
         );
@@ -76,6 +82,17 @@ impl Spell {
         self.definition().level
     }
 
+    pub fn unlocked(self, stats: &crate::game::Stats) -> bool {
+        let d = self.definition();
+        stats.level() >= d.level
+            && stats.attribute(4) >= d.intellect
+            && stats.attribute(5) >= d.magic
+    }
+    pub fn requirements(self) -> String {
+        let d = self.definition();
+        format!("INT {} · MAG {}", d.intellect, d.magic)
+    }
+
     pub fn color(self) -> Color {
         let [red, green, blue] = self.definition().color;
         Color::srgb_u8(red, green, blue)
@@ -100,7 +117,7 @@ impl Session {
     pub fn cast(&mut self, camera: &Transform) -> Result<(), &'static str> {
         let spell = self.stats.spell;
         let m = &mut self.encounter.magic;
-        if self.stats.creative || self.stats.level() < spell.level() {
+        if self.stats.creative || !spell.unlocked(&self.stats) {
             return Err("magic.locked");
         }
         if m.cooldowns[spell as usize] > 0. {

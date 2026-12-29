@@ -67,17 +67,18 @@ impl Stats {
         self.level() != level
     }
     pub fn heal(&mut self) -> Result<(), &'static str> {
-        if self.level() < 3 {
+        if !crate::magic::Spell::Heal.unlocked(self) {
             return Err("error.heal_locked");
         }
         let max = self.pools().hp;
         if self.hp >= max {
             return Err("error.full_health");
         }
-        if self.mana.0 < 5. {
+        let cost = crate::magic::Spell::Heal.cost() as f32;
+        if self.mana.0 < cost {
             return Err("error.mana");
         }
-        self.mana.0 -= 5.;
+        self.mana.0 -= cost;
         self.hp =
             (self.hp + 5 + self.attribute(4) / 2 + 3 * u32::from(self.training.talent == Some(1)))
                 .min(max);

@@ -38,6 +38,7 @@ pub(super) enum Page {
     Pause,
     Loading,
     Play,
+    Map,
 }
 
 #[derive(Resource, Default)]
@@ -54,6 +55,7 @@ pub struct Menu {
     pub(super) look: Look,
     pub(super) preview: Look,
     pub(super) angle: f32,
+    pub(crate) hide_outfit: bool,
     draft: Option<String>,
     pending: Graphics,
     sizes: Vec<(u32, u32)>,
@@ -63,6 +65,7 @@ pub struct Menu {
     pub(super) workshop: Option<usize>,
     picked: Option<inventory::Pick>,
     drag: Option<((Block, bool), Vec2)>,
+    pub hide_hud: bool,
     pub wait_release: bool,
     pub leave: bool,
     pub save: bool,
@@ -73,10 +76,13 @@ pub(super) struct Root;
 #[derive(Component, Clone, Copy)]
 pub(super) enum Action {
     Open(Page),
+    Back(Page),
     SetLanguage(Language),
     Race(Race),
     Sex(crate::avatar::Sex),
     Swatch(usize, usize),
+    Feature(usize, i32),
+    ToggleOutfit,
     Turn(f32),
     SaveLook,
     Slot(usize),
@@ -87,7 +93,8 @@ pub(super) enum Action {
     Restore(usize),
     Confirm,
     SaveName,
-    Trash,
+    Trash(bool),
+    RefreshWorlds,
     Next(bool),
     Exit,
     Resume,
@@ -95,6 +102,7 @@ pub(super) enum Action {
     Leave,
     Distance(i32),
     Fov(i32),
+    FpsLimit(i32),
     Shadows(bool),
     Quality(bool),
     LightFx(bool),
@@ -140,23 +148,50 @@ fn radius(input: &str, chunks: bool) -> Option<i32> {
     let value = input.parse::<i32>().ok()?.checked_mul(factor(chunks))?;
     (CHUNK..=MAX_RADIUS).contains(&value).then_some(value)
 }
+fn skin(assets: &AssetServer, path: &'static str, corner: f32) -> ImageNode {
+    ImageNode {
+        image: assets.load(path),
+        image_mode: bevy::ui::widget::NodeImageMode::Sliced(TextureSlicer {
+            border: BorderRect::all(corner),
+            center_scale_mode: SliceScaleMode::Stretch,
+            sides_scale_mode: SliceScaleMode::Stretch,
+            max_corner_scale: 1.,
+        }),
+        ..default()
+    }
+}
+
+fn frame(assets: &AssetServer) -> impl Bundle {
+    (
+        skin(assets, "ui/menu/filigree.png", 45.),
+        BackgroundColor(Color::srgb_u8(10, 25, 47)),
+        BorderColor::all(Color::srgb_u8(217, 171, 98)),
+        BorderRadius::all(px(15)),
+        BoxShadow::new(Color::BLACK.with_alpha(0.48), px(0), px(7), px(1), px(18)),
+    )
+}
+
+pub(crate) fn bevel(assets: &AssetServer) -> ImageNode {
+    skin(assets, "ui/menu/bevel.png", 9.)
+}
+
 fn paint(accent: bool, hover: bool) -> Color {
     match (accent, hover) {
-        (true, true) => Color::srgb_u8(36, 132, 125),
-        (true, false) => Color::srgb_u8(22, 89, 87),
-        (false, true) => Color::srgb_u8(46, 70, 91),
-        (false, false) => Color::srgb_u8(23, 38, 56),
+        (true, true) => Color::srgb_u8(16, 136, 158),
+        (true, false) => Color::srgb_u8(5, 96, 129),
+        (false, true) => Color::srgb_u8(39, 82, 126),
+        (false, false) => Color::srgb_u8(19, 42, 75),
     }
 }
 const GOLD: Color = Color::srgb_u8(255, 209, 127);
-const CREAM: Color = Color::srgb_u8(255, 247, 222);
+const CREAM: Color = Color::srgb_u8(235, 246, 255);
 fn edge(accent: bool, hover: bool) -> BorderColor {
     BorderColor::all(if hover {
         GOLD
     } else if accent {
-        Color::srgb_u8(98, 192, 174)
+        Color::srgb_u8(65, 228, 255)
     } else {
-        Color::srgb_u8(55, 78, 99)
+        Color::srgb_u8(65, 103, 144)
     })
 }
 
@@ -204,6 +239,10 @@ impl Style<'_> {
                 ..default()
             },
             TextColor(color),
+            TextShadow {
+                offset: Vec2::Y,
+                color: Color::BLACK.with_alpha(0.75),
+            },
             FocusPolicy::Pass,
         ));
     }
@@ -226,18 +265,30 @@ impl Style<'_> {
         accent: bool,
         w: f32,
     ) {
+        let symbol = match label {
+            "<" => Some("prev"),
+            ">" => Some("next"),
+            "−" => Some("decrease"),
+            "+" => Some("increase"),
+            _ => None,
+        };
         let icon = match a {
-            Action::Open(Page::Editor) => None,
-            Action::Open(Page::Graphics) => Some("gear"),
+            Action::Open(Page::Editor) => Some("pencil"),
+            Action::Open(Page::Graphics) => Some("monitor"),
+            Action::Open(Page::Settings) => Some("gear"),
             Action::Resume if w > 300. => Some("play"),
             Action::Save => Some("save"),
             Action::Leave => Some("left"),
-            Action::Open(Page::Worlds) => Some("book"),
+            Action::Open(Page::Worlds) => Some("world"),
             Action::Open(Page::Help) => Some("book"),
-            Action::Open(_) => Some("left"),
-            Action::New => Some("plus"),
+            Action::Open(_) | Action::Back(_) | Action::Next(false) => Some("prev"),
+            Action::Next(true) => Some("next"),
+            Action::RefreshWorlds => Some("refresh"),
+            Action::Trash(true) => Some("trash"),
+            Action::Trash(false) => Some("world"),
+            Action::New => Some("increase"),
             Action::Slot(_) | Action::Create => Some("play"),
-            Action::Exit => Some("close"),
+            Action::Exit => Some("exit"),
             _ => None,
         };
         parent
@@ -257,13 +308,25 @@ impl Style<'_> {
                 },
                 edge(accent, false),
                 BackgroundColor(paint(accent, false)),
-                BorderRadius::all(px(14)),
+                BorderRadius::all(px(9)),
+                bevel(self.assets),
             ))
             .with_children(|p| {
+                if let Some(symbol) = symbol {
+                    self.image(p, symbol, 22., 22.);
+                    return;
+                }
                 if let Some(icon) = icon {
                     self.image(p, icon, 20., 20.);
                 }
-                self.text(p, label, if w == 90. { 16. } else { 19. }, CREAM);
+                let size = if w <= 115. {
+                    16.
+                } else if w < 170. {
+                    17.
+                } else {
+                    19.
+                };
+                self.text(p, label, size, CREAM);
             });
     }
 }
@@ -298,11 +361,17 @@ impl Style<'_> {
             }
         });
     }
-    fn page(&self, p: &mut ChildSpawnerCommands, s: &Session, m: &Menu) {
+    fn page(
+        &self,
+        p: &mut ChildSpawnerCommands,
+        s: &Session,
+        m: &Menu,
+        images: &mut Assets<Image>,
+    ) {
         use Action::*;
         let back = if s.menu { Page::Home } else { Page::Pause };
         match m.page {
-            Page::Play | Page::Inventory => return,
+            Page::Play | Page::Map | Page::Inventory => return,
             Page::Loading => {
                 self.text(
                     p,
@@ -330,7 +399,8 @@ impl Style<'_> {
                             width: percent(0),
                             ..default()
                         },
-                        BackgroundColor(Color::srgb_u8(78, 203, 157)),
+                        BackgroundColor(Color::srgb_u8(16, 191, 224)),
+                        bevel(self.assets),
                     ));
                 });
                 p.spawn((
@@ -376,7 +446,7 @@ impl Style<'_> {
             }
             Page::Settings => self.settings(p, if s.menu { Page::Home } else { Page::Pause }),
             Page::Graphics => self.graphics(p, m, Page::Settings),
-            Page::Editor => self.editor(p, m),
+            Page::Editor => self.editor(p, m, images),
             Page::Home => self.home(p, m),
             Page::Help => self.bindings(p, m, back),
             Page::Worlds | Page::Confirm | Page::Rename => self.worlds(p, m),

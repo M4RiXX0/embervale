@@ -12,7 +12,7 @@ pub struct Icons(
     pub [Handle<Image>; 5],
 );
 impl Icons {
-    fn item(&self, b: Block, basic: bool) -> Handle<Image> {
+    pub(crate) fn item(&self, b: Block, basic: bool) -> Handle<Image> {
         if basic && let Some(i) = b.tool_index() {
             self.1[i].clone()
         } else {
@@ -24,7 +24,7 @@ impl Icons {
 pub(super) const EQUIP: usize = SLOTS + 3 * WIDTH;
 
 #[derive(PartialEq)]
-pub struct BarState(Row, usize, bool, crate::game::Gear);
+pub struct BarState(Row, usize, bool);
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Pick {
     Catalog(Block),
@@ -190,7 +190,7 @@ pub fn drag_icon(
 #[derive(Component)]
 pub struct Bar;
 
-fn panel(width: f32) -> impl Bundle {
+fn panel(assets: &AssetServer, width: f32) -> impl Bundle {
     (
         Node {
             width: px(width),
@@ -200,9 +200,7 @@ fn panel(width: f32) -> impl Bundle {
             justify_content: JustifyContent::SpaceBetween,
             ..column(10.)
         },
-        BackgroundColor(Color::srgba(0.035, 0.071, 0.12, 0.97)),
-        BorderColor::all(Color::srgb_u8(135, 123, 99)),
-        BorderRadius::all(px(20)),
+        frame(assets),
     )
 }
 fn cell(active: bool, width: f32, height: f32) -> impl Bundle {
@@ -215,11 +213,7 @@ fn cell(active: bool, width: f32, height: f32) -> impl Bundle {
             ..column(3.)
         },
         BackgroundColor(paint(active, false)),
-        if active {
-            BorderColor::all(GOLD)
-        } else {
-            edge(false, false)
-        },
+        edge(active, false),
         BorderRadius::all(px(10)),
     )
 }
@@ -345,7 +339,7 @@ impl Style<'_> {
         .with_children(|q| {
             if let Some(pos) = m.chest {
                 let chest = s.chests.get(&pos).copied().unwrap_or_default();
-                q.spawn(panel(544.)).with_children(|r| {
+                q.spawn(panel(self.assets, 544.)).with_children(|r| {
                     r.spawn(row()).with_children(|h| {
                         self.sprite(h, icons, Block::Chest, 52.);
                         self.text(
@@ -388,10 +382,10 @@ impl Style<'_> {
                     });
                 });
             } else {
-                q.spawn(panel(438.))
+                q.spawn(panel(self.assets, 438.))
                     .with_children(|r| self.sidebar(r, stats, m, icons));
             }
-            q.spawn(panel(544.)).with_children(|r| {
+            q.spawn(panel(self.assets, 544.)).with_children(|r| {
                 r.spawn(Node {
                     width: px(490),
                     justify_content: JustifyContent::SpaceBetween,
@@ -430,13 +424,13 @@ impl Style<'_> {
                         for b in Block::ALL.into_iter().filter(|b| b.catalog()) {
                             let active = m.picked == Some(Pick::Catalog(b));
                             q.spawn((
-                                cell(active, 46., 46.),
+                                cell(active, 37., 37.),
                                 Button,
                                 Action::Pick(b),
                                 Accent(active),
                             ))
                             .with_children(|t| {
-                                self.sprite(t, icons, b, 36.);
+                                self.sprite(t, icons, b, 31.);
                             });
                         }
                     });
@@ -490,6 +484,7 @@ impl Style<'_> {
 
 #[allow(clippy::too_many_arguments)]
 pub fn hotbar(
+    menu: Res<Menu>,
     locale: Res<crate::i18n::Locale>,
     mut commands: Commands,
     assets: Res<AssetServer>,
@@ -500,9 +495,10 @@ pub fn hotbar(
     mut last: Local<Option<BarState>>,
 ) {
     let s = &session.stats;
-    let state = (!session.menu && (!cursor.visible || (session.slot == 0 && s.creative)))
-        .then_some(BarState(s.pack.0[0], s.selected, s.creative, s.gear));
-    if *last == state && !locale.is_changed() {
+    let state =
+        (!menu.hide_hud && !session.menu && (!cursor.visible || (session.slot == 0 && s.creative)))
+            .then_some(BarState(s.pack.0[0], s.selected, s.creative));
+    if *last == state {
         return;
     }
     *last = state;
@@ -530,61 +526,6 @@ pub fn hotbar(
             },
         ))
         .with_children(|p| {
-            if !s.creative && s.gear.protection() > 0 {
-                p.spawn((
-                    Node {
-                        padding: UiRect::axes(px(8), px(4)),
-                        column_gap: px(4),
-                        ..row()
-                    },
-                    BackgroundColor(Color::srgba(0.02, 0.04, 0.08, 0.82)),
-                    BorderRadius::all(px(10)),
-                ))
-                .with_children(|q| {
-                    for i in 0..4 {
-                        if s.gear.clothes[i] || s.gear.outer[i].is_some() {
-                            ui.sprite(
-                                q,
-                                &icons,
-                                s.gear
-                                    .equipped(i + 4)
-                                    .or_else(|| s.gear.equipped(i))
-                                    .unwrap(),
-                                26.,
-                            );
-                        }
-                    }
-                    ui.text(q, format!(" {}%", s.gear.protection()), 16., CREAM);
-                });
-            }
-            p.spawn((
-                Node {
-                    padding: UiRect::axes(px(16), px(6)),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.02, 0.04, 0.08, 0.84)),
-                BorderRadius::all(px(10)),
-            ))
-            .with_children(|q| {
-                ui.text(
-                    q,
-                    if let Some((i, c)) = s.held() {
-                        format!(
-                            "{}  ·  {}  ·  {}/{}",
-                            locale.text(&crate::game::tool(i).key),
-                            locale.text(if c.basic { "tool.crude" } else { "tool.rock" }),
-                            c.left,
-                            c.max()
-                        )
-                    } else {
-                        locale
-                            .text(s.at(s.selected).map_or("inventory.empty", Block::name_key))
-                            .to_owned()
-                    },
-                    17.,
-                    CREAM,
-                )
-            });
             p.spawn((
                 Node {
                     padding: UiRect::all(px(8)),
@@ -592,8 +533,9 @@ pub fn hotbar(
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.02, 0.04, 0.08, 0.86)),
-                BorderRadius::all(px(18)),
-                BorderColor::all(Color::srgb_u8(132, 119, 90)),
+                BorderRadius::all(px(13)),
+                BoxShadow::new(Color::BLACK.with_alpha(0.5), px(0), px(4), px(0), px(10)),
+                BorderColor::all(Color::srgb_u8(88, 140, 185)),
             ))
             .with_children(|q| ui.slots(q, s, &icons, 0, None, &s.pack.0[0]));
         });
@@ -651,7 +593,7 @@ mod tests {
             assert_eq!(s.stats.at(0), Some(b));
             assert!(s.stats.pack.valid());
         }
-        assert_eq!(count, 20);
+        assert_eq!(count, 34);
     }
     #[test]
     fn survival_cannot_spawn_catalog_items() {

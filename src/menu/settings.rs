@@ -1,5 +1,65 @@
 use super::*;
 impl Style<'_> {
+    pub(super) fn switch(
+        &self,
+        p: &mut ChildSpawnerCommands,
+        on: bool,
+        action: Action,
+        label: &str,
+    ) {
+        p.spawn((
+            Button,
+            action,
+            Accent(on),
+            edge(on, false),
+            BackgroundColor(paint(on, false)),
+            bevel(self.assets),
+            BorderRadius::all(px(10)),
+            Node {
+                width: px(168),
+                height: px(43),
+                border: UiRect::all(px(1)),
+                padding: UiRect::horizontal(px(14)),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::SpaceBetween,
+                ..default()
+            },
+        ))
+        .with_children(|q| {
+            self.text(q, label, 17., CREAM);
+            q.spawn((
+                Node {
+                    width: px(52),
+                    height: px(26),
+                    padding: UiRect::all(px(3)),
+                    justify_content: if on {
+                        JustifyContent::End
+                    } else {
+                        JustifyContent::Start
+                    },
+                    ..default()
+                },
+                BorderRadius::MAX,
+                FocusPolicy::Pass,
+                BackgroundColor(if on {
+                    Color::srgb_u8(12, 203, 191)
+                } else {
+                    Color::srgb_u8(5, 16, 36)
+                }),
+            ))
+            .with_child((
+                Node {
+                    width: px(20),
+                    height: px(20),
+                    ..default()
+                },
+                BorderRadius::MAX,
+                BackgroundColor(CREAM),
+                FocusPolicy::Pass,
+            ));
+        });
+    }
+
     pub(super) fn settings(&self, p: &mut ChildSpawnerCommands, back: Page) {
         use Action::*;
         self.text(p, self.locale.text("settings.title"), 30., GOLD);
@@ -20,7 +80,7 @@ impl Style<'_> {
                 220.,
             );
         });
-        self.button(p, self.locale.text("common.cancel"), Open(back), true, 220.);
+        self.button(p, self.locale.text("common.cancel"), Back(back), true, 220.);
     }
     pub(super) fn create(&self, p: &mut ChildSpawnerCommands, s: &Session, m: &Menu) {
         use Action::*;
@@ -101,7 +161,7 @@ impl Style<'_> {
             self.button(
                 q,
                 self.locale.text("world.back"),
-                Open(Page::Worlds),
+                Back(Page::Worlds),
                 false,
                 155.,
             );
@@ -142,6 +202,16 @@ impl Style<'_> {
                 format!("{}°", g.fov),
                 Fov(-5),
                 Fov(5),
+            ),
+            (
+                self.locale.text("graphics.fps_limit"),
+                if g.fps_limit == 0 {
+                    self.locale.text("graphics.unlimited").to_owned()
+                } else {
+                    format!("{} FPS", g.fps_limit)
+                },
+                FpsLimit(-1),
+                FpsLimit(1),
             ),
         ] {
             p.spawn(Node {
@@ -244,6 +314,10 @@ impl Style<'_> {
             })
             .with_children(|q| {
                 self.text(q, title, 19., CREAM);
+                if !matches!(action(on), Quality(_) | LightFx(_)) {
+                    self.switch(q, on, action(!on), if on { on_label } else { off_label });
+                    return;
+                }
                 q.spawn(row()).with_children(|r| {
                     self.button(r, off_label, action(false), !on, 156.);
                     self.button(r, on_label, action(true), on, 156.);
@@ -268,7 +342,7 @@ impl Style<'_> {
             self.button(
                 q,
                 self.locale.text("common.cancel"),
-                Open(back),
+                Back(back),
                 false,
                 170.,
             );
@@ -294,7 +368,7 @@ impl Style<'_> {
             ..row()
         })
         .with_children(|q| {
-            for group in ACTIONS.chunks(10) {
+            for group in ACTIONS.chunks(11) {
                 q.spawn(column(2.)).with_children(|c| {
                     for &(a, title, _) in group {
                         c.spawn(Node {
@@ -321,7 +395,7 @@ impl Style<'_> {
             self.button(
                 q,
                 self.locale.text("common.cancel"),
-                Open(back),
+                Back(back),
                 false,
                 190.,
             );

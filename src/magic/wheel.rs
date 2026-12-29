@@ -27,9 +27,9 @@ impl Wheel {
             return;
         }
         let horizontal = p.x.abs() > p.y.abs();
-        let current_horizontal = self.selection.is_some_and(|spell| {
-            matches!(spell, Spell::Lantern | Spell::Heal)
-        });
+        let current_horizontal = self
+            .selection
+            .is_some_and(|spell| matches!(spell, Spell::Lantern | Spell::Heal));
         let switch_axis = self.selection.is_some()
             && horizontal != current_horizontal
             && if horizontal {
@@ -39,22 +39,35 @@ impl Wheel {
             };
         if self.selection.is_none() || switch_axis {
             self.selection = Some(if horizontal {
-                if p.x > 0. { Spell::Lantern } else { Spell::Heal }
+                if p.x > 0. {
+                    Spell::Lantern
+                } else {
+                    Spell::Heal
+                }
             } else if p.y > 0. {
                 Spell::Ward
             } else {
                 Spell::Spark
             });
         } else if current_horizontal {
-            if p.x > 0. { self.selection = Some(Spell::Lantern); }
-            else if p.x < 0. { self.selection = Some(Spell::Heal); }
+            if p.x > 0. {
+                self.selection = Some(Spell::Lantern);
+            } else if p.x < 0. {
+                self.selection = Some(Spell::Heal);
+            }
         } else if p.y > 0. {
             self.selection = Some(Spell::Ward);
         } else if p.y < 0. {
             self.selection = Some(Spell::Spark);
         }
     }
-    fn update(&mut self, pressed: bool, held: bool, delta: Vec2, level: u32) -> Option<Spell> {
+    fn update(
+        &mut self,
+        pressed: bool,
+        held: bool,
+        delta: Vec2,
+        stats: &crate::game::Stats,
+    ) -> Option<Spell> {
         self.released = false;
         if pressed {
             self.open = true;
@@ -71,21 +84,34 @@ impl Wheel {
         }
         self.open = false;
         self.released = true;
-        self.hovered().filter(|spell| spell.level() <= level)
+        self.hovered().filter(|spell| spell.unlocked(stats))
     }
 }
 pub fn free_input(w: Res<Wheel>) -> bool {
     !w.open && !w.released
 }
 pub fn select(
+    menu: Res<crate::menu::Menu>,
     mut w: ResMut<Wheel>,
     mut session: ResMut<Session>,
     mouse: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
-    cursor: Single<&CursorOptions>,
-    window: Single<&Window>,
+    window: Single<(&Window, &CursorOptions)>,
     scale: Res<UiScale>,
 ) {
+    let (window, cursor) = *window;
+    if !session.menu
+        && !session.stats.creative
+        && !session.stats.spell.unlocked(&session.stats)
+        && let Some(spell) = Spell::ALL.into_iter().find(|a| a.unlocked(&session.stats))
+    {
+        session.stats.spell = spell;
+    }
+    if menu.hide_hud {
+        w.open = false;
+        w.released = false;
+        return;
+    }
     if w.preview {
         if std::env::args().any(|arg| arg == "--wheel-motion") {
             w.offset = if w.open {
@@ -112,7 +138,7 @@ pub fn select(
         mouse.just_pressed(button),
         mouse.pressed(button),
         motion.delta / scale.0,
-        session.stats.level(),
+        &session.stats,
     ) {
         session.stats.spell = spell;
     }
@@ -137,14 +163,14 @@ pub struct Status {
     spell: Spell,
     hover: Option<Spell>,
     open: bool,
-    level: u32,
+    known: [bool; 4],
     ready: bool,
     remaining: u32,
     light: u32,
     ward: u32,
 }
 const GOLD: Color = Color::srgb_u8(255, 218, 148);
-const SILVER: Color = Color::srgb_u8(194, 214, 228);
+const SILVER: Color = Color::srgb_u8(174, 226, 255);
 fn rect(x: f32, y: f32, w: f32, h: f32) -> Node {
     Node {
         position_type: PositionType::Absolute,
@@ -206,6 +232,7 @@ fn icon(
 }
 #[allow(clippy::too_many_arguments)]
 pub fn hud(
+    menu: Res<crate::menu::Menu>,
     mut commands: Commands,
     s: Res<Session>,
     cursor: Single<&CursorOptions>,
@@ -225,12 +252,16 @@ pub fn hud(
     let spell = s.stats.spell;
     let hover = w.open.then(|| w.hovered()).flatten();
     let shown = hover.unwrap_or(spell);
-    let state =
-        (!s.menu && !s.stats.creative && (!cursor.visible || w.preview)).then_some(Status {
+    let state = (!menu.hide_hud
+        && !s.menu
+        && !s.stats.creative
+        && (w.open || spell.unlocked(&s.stats))
+        && (!cursor.visible || w.preview))
+        .then_some(Status {
             spell,
             hover,
             open: w.open,
-            level: s.stats.level(),
+            known: Spell::ALL.map(|a| a.unlocked(&s.stats)),
             ready: s.stats.mana.0 >= shown.cost() as f32,
             remaining: (m.cooldowns[shown as usize] * 10.).ceil() as u32,
             light: m.light.ceil() as u32,
@@ -241,8 +272,8 @@ pub fn hud(
     }
     let frame = hover.map_or(0, |spell| spell as usize + 1);
     let info = |v: Status| {
-        if shown.level() > v.level {
-            format!("{} {}", locale.text("hud.level"), shown.level())
+        if !v.known[shown as usize] {
+            shown.requirements()
         } else if v.remaining > 0 {
             format!("{:.1} s", v.remaining as f32 / 10.)
         } else {
@@ -252,7 +283,7 @@ pub fn hud(
     if let (Some(old), Some(v)) = (*cache, state)
         && old.open
         && v.open
-        && old.level == v.level
+        && old.known == v.known
         && old.spell == v.spell
         && !locale.is_changed()
         && !controls.is_changed()
@@ -314,7 +345,7 @@ pub fn hud(
                         .enumerate()
                     {
                         let a = Spell::ALL[i];
-                        let known = a.level() <= v.level;
+                        let known = v.known[i];
                         icon(p, font, a, rect(x - 21., y - 38., 42., 42.), known);
                         label(
                             p,
@@ -322,12 +353,16 @@ pub fn hud(
                             rect(x - 57., y + 4., 114., 20.),
                             locale.text(a.key()),
                             16.,
-                            if a == v.spell { GOLD } else { Color::WHITE },
+                            if known && a == v.spell {
+                                GOLD
+                            } else {
+                                Color::WHITE
+                            },
                         );
                         let cost = if known {
                             format!("{} MP", a.cost())
                         } else {
-                            format!("{} {}", locale.text("hud.level"), a.level())
+                            a.requirements()
                         };
                         label(
                             p,
@@ -414,7 +449,7 @@ pub fn hud(
             p.spawn((
                 tab,
                 BorderRadius::all(px(8)),
-                BackgroundColor(Color::srgb_u8(14, 26, 41)),
+                BackgroundColor(Color::srgb_u8(13, 36, 68)),
                 BorderColor::all(GOLD),
             ))
             .with_children(|q| label(q, font, rect(0., 0., width - 2., 20.), key, 15., GOLD));
@@ -437,10 +472,15 @@ pub fn hud(
 
 #[test]
 fn release_selects_only_unlocked_sectors() {
+    let mut stats = crate::game::Stats {
+        xp: 200,
+        ..default()
+    };
+    stats.training.attributes = [0, 0, 0, 0, 2, 2];
     let mut w = Wheel::default();
-    assert_eq!(w.update(true, true, Vec2::X * 128., 3), None);
+    assert_eq!(w.update(true, true, Vec2::X * 128., &stats), None);
     assert_eq!(w.hovered(), Some(Spell::Lantern));
-    assert_eq!(w.update(false, false, Vec2::NEG_X * 128., 3), None);
+    assert_eq!(w.update(false, false, Vec2::NEG_X * 128., &stats), None);
     for (delta, expected) in [
         (Vec2::NEG_Y, Some(Spell::Spark)),
         (Vec2::X, Some(Spell::Lantern)),
@@ -448,8 +488,9 @@ fn release_selects_only_unlocked_sectors() {
         (Vec2::NEG_X, Some(Spell::Heal)),
         (Vec2::ZERO, None),
     ] {
-        assert_eq!(w.update(true, true, delta * 125., 3), None);
-        assert_eq!(w.update(false, false, Vec2::ZERO, 3), expected);
+        assert_eq!(w.update(true, true, delta * 125., &stats), None);
+        assert_eq!(w.update(false, false, Vec2::ZERO, &stats), expected);
     }
-    assert_eq!(w.update(true, false, Vec2::NEG_X * 145., 1), None);
+    stats.training.attributes[5] = 0;
+    assert_eq!(w.update(true, false, Vec2::NEG_X * 145., &stats), None);
 }

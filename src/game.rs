@@ -160,14 +160,14 @@ impl Stats {
     }
     pub fn required(b: Block) -> Option<usize> {
         match b {
-            Block::Stone | Block::Bricks => Some(0),
+            Block::Stone | Block::Sandstone | Block::Bricks => Some(0),
             b if b.log() || b.fallen() || matches!(b, Block::Planks | Block::Chest) => Some(1),
             _ => None,
         }
     }
     pub fn tool(&self, b: Block) -> Option<usize> {
         let i = match b {
-            Block::Grass | Block::Dirt => 2,
+            Block::Grass | Block::Dirt | Block::Sand | Block::Snow => 2,
             b if b.leaf() && self.uses(3) > 0 => 3,
             b if b.leaf() || b == Block::Tuft => 4,
             _ => Self::required(b)?,
@@ -176,6 +176,22 @@ impl Stats {
     }
     pub fn can_mine(&self, b: Block) -> bool {
         self.creative || Self::required(b).is_none() || self.tool(b).is_some()
+    }
+    pub fn eat_berries(&mut self) -> &'static str {
+        let (health, energy) = match self.at(self.selected) {
+            Some(Block::Raspberry) => (3, 2.),
+            Some(Block::Blueberry) => (1, 5.),
+            _ => return "crop.select",
+        };
+        let max = self.pools().hp;
+        let stamina = self.max_stamina();
+        if self.hp >= max && self.training.stamina >= stamina {
+            return "biome.full";
+        }
+        self.pack.remove(self.selected, 1);
+        self.hp = (self.hp + health).min(max);
+        self.training.stamina = (self.training.stamina + energy).min(stamina);
+        "biome.snack"
     }
     pub fn at(&self, i: usize) -> Option<Block> {
         self.pack.get(i).map(|s| s.block)

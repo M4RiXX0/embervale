@@ -20,37 +20,123 @@ impl Style<'_> {
             18.,
             GOLD,
         );
-        p.spawn(column(4.)).with_children(|grid| {
-            for (i, key) in ["str", "dex", "vit", "end", "int", "spi"]
-                .iter()
-                .enumerate()
-            {
-                let value = s.attribute(i);
-                let enabled = points > 0 && value < 20;
-                let mut line = grid.spawn((
-                    Node {
-                        width: px(380),
-                        height: px(32),
-                        padding: UiRect::horizontal(px(10)),
-                        justify_content: JustifyContent::SpaceBetween,
-                        ..row()
-                    },
-                    BackgroundColor(paint(false, false)),
-                    BorderRadius::all(px(5)),
-                ));
-                if enabled {
-                    line.insert((Button, Action::Invest(i), Accent(true), edge(true, false)));
-                }
-                line.with_children(|r| {
-                    self.text(r, self.locale.text(&format!("rpg.{key}")), 16., CREAM);
-                    self.text(r, self.locale.text(&format!("rpg.{key}_hint")), 14., blue);
-                    self.text(
-                        r,
-                        format!("{value}  {}", if enabled { "+" } else { "·" }),
-                        17.,
-                        if enabled { GOLD } else { mint },
-                    );
+        p.spawn((
+            Node {
+                width: px(380),
+                height: px(5),
+                ..default()
+            },
+            BackgroundColor(paint(false, false)),
+            BorderRadius::MAX,
+        ))
+        .with_child((
+            Node {
+                width: percent((s.xp % 100) as f32),
+                height: percent(100),
+                ..default()
+            },
+            BackgroundColor(GOLD),
+            BorderRadius::MAX,
+        ));
+        p.spawn(column(5.)).with_children(|grid| {
+            let keys = ["str", "dex", "vit", "end", "int", "spi"];
+            for branch in 0..3 {
+                let tint = [
+                    Color::srgb_u8(255, 168, 122),
+                    mint,
+                    Color::srgb_u8(177, 163, 255),
+                ][branch];
+                grid.spawn(row()).with_children(|pair| {
+                    for i in [branch * 2, branch * 2 + 1] {
+                        let key = keys[i];
+                        let value = s.attribute(i);
+                        let enabled = points > 0 && value < 20;
+                        let mut card = pair.spawn((
+                            Node {
+                                width: px(185),
+                                height: px(51),
+                                border: UiRect::left(px(3)),
+                                padding: UiRect::horizontal(px(6)),
+                                justify_content: JustifyContent::Center,
+                                ..column(2.)
+                            },
+                            BackgroundColor(paint(false, false)),
+                            BorderColor::all(tint),
+                            BorderRadius::all(px(6)),
+                        ));
+                        if enabled {
+                            card.insert((Button, Action::Invest(i), Accent(false)));
+                        }
+                        card.with_children(|r| {
+                            r.spawn(Node {
+                                width: percent(100),
+                                justify_content: JustifyContent::SpaceBetween,
+                                ..row()
+                            })
+                            .with_children(|top| {
+                                self.text(top, self.locale.text(&format!("rpg.{key}")), 16., tint);
+                                top.spawn(Node {
+                                    column_gap: px(4),
+                                    ..row()
+                                })
+                                .with_children(|amount| {
+                                    self.text(amount, value.to_string(), 17., GOLD);
+                                    if enabled {
+                                        self.image(amount, "increase", 16., 16.);
+                                    }
+                                });
+                            });
+                            self.text(r, self.locale.text(&format!("rpg.{key}_hint")), 12., blue);
+                        });
+                    }
                 });
+            }
+        });
+        p.spawn(Node {
+            column_gap: px(4),
+            ..row()
+        })
+        .with_children(|spells| {
+            for spell in crate::magic::Spell::ALL {
+                let known = spell.unlocked(s);
+                spells
+                    .spawn((
+                        Node {
+                            width: px(92),
+                            height: px(67),
+                            border: UiRect::all(px(1)),
+                            justify_content: JustifyContent::Center,
+                            ..column(1.)
+                        },
+                        BackgroundColor(paint(known, false)),
+                        edge(known, false),
+                        BorderRadius::all(px(7)),
+                    ))
+                    .with_children(|card| {
+                        card.spawn((
+                            ImageNode::new(
+                                self.assets
+                                    .load(format!("ui/hud/sigil{}.png", spell as usize)),
+                            ),
+                            Node {
+                                width: px(25),
+                                height: px(25),
+                                ..default()
+                            },
+                        ));
+                        self.text(
+                            card,
+                            label(spell.key()),
+                            14.,
+                            if known { mint } else { CREAM },
+                        );
+                        self.text(
+                            card,
+                            spell.requirements(),
+                            12.,
+                            if known { mint } else { GOLD },
+                        );
+                    });
             }
         });
         p.spawn(row()).with_children(|r| {

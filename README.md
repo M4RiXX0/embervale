@@ -111,6 +111,8 @@ od najnowszego, po pięć na stronę. Nie ma stałego limitu miejsc. **Nazwa** z
 po kolejnym potwierdzeniu usunąć trwale. Kopie `.bak` pozostają na dysku.
 W **Sterowanie** kliknij skrót, naciśnij nowy klawisz i wybierz **Zastosuj**.
 Zajęte klawisze zamieniają się miejscami. Esc anuluje przypisywanie. Zmiany trafiają do `controls.ron`.
+**M** otwiera mapę okolicy (320 × 320 bloków). M lub Esc zamyka mapę.
+**F1** ukrywa lub przywraca HUD oraz model gracza. Oba skróty można zmienić w ustawieniach.
 Mysz, Esc, cyfry 1–9 i skrót M w pauzie pozostają stałe. Jeżeli starsza konfiguracja
 używa 8 lub 9 do innej akcji, zachowuje ona pierwszeństwo do zmiany przypisania.
 Każdy świat ma własny losowy seed, teren, stan gracza, tryb, ekwipunek i słońce.
@@ -121,11 +123,36 @@ Nowe pliki mają format `world-N-HEX.ron`, gdzie HEX to bajty UTF-8 nazwy zapisa
 szesnastkowo. Nie zmieniaj nazw ręcznie. Kosz używa rozszerzenia `.trash`.
 Nie uruchamiaj kilku instancji na tych samych zapisach.
 
+### Biomy i woda
+
+Wybierz **Nowy świat**, aby włączyć generator biomów. Wcześniejsze zapisy v18
+zachowują dotychczasową rzeźbę terenu, rozmieszczenie drzew i budowle.
+Nazwa biomu pojawia się pod minimapą i na mapie **M**.
+
+- Na polanie i w brzezinie rosną maki, chabry, stokrotki i maliny.
+  Las mieszany oraz bór świerkowy mają gęstsze korony, paprocie, borowiki i jagody.
+  Najwyższe szczyty pokrywa śnieg.
+- Na północ od punktu startu znajduje się jezioro, a w małym świecie staw.
+  Wzdłuż piaszczystych brzegów rosną trzciny. Pod piaskiem można wydobyć
+  piaskowiec. W warsztacie z 4 bloków piasku zrobisz 4 bloki piaskowca.
+- Tafla jezior i oceanu leży na **Y = 0**. Jasny turkus na mapie oznacza
+  płyciznę, a granat głębinę. Płyń klawiszami ruchu, przytrzymaj **Spację**,
+  aby wypłynąć lub wyjść na brzeg, albo **lewy Shift**, aby zanurkować.
+  Po puszczeniu klawiszy postać wypływa. Blok wypiera wodę w zajętej komórce.
+  Woda pozostaje w naturalnych zbiornikach i nie rozlewa się do wykopów obok.
+- W przetrwaniu **PPM** na dojrzałym krzewie daje trzy owoce. Kolejny zbiór
+  jest możliwy po 75 sekundach gry. Zapis przechowuje pozostały czas.
+  Wybierz owoce na pasku i naciśnij **PPM** z dala od krzewu i skrzyni.
+  Malina przywraca 3 punkty zdrowia i 2 energii, a jagoda 1 zdrowia i 5 energii.
+  Rośliny można też zebrać w całości **LPM** i postawić **PPM** na suchym podłożu.
+
 ### Grafika, ładowanie i pauza
 
 **Ustawienia** w menu głównym i pauzie zmieniają zasięg widoku (2–24 chunki),
-pionowe pole widzenia (40–100°), cienie oraz synchronizację pionową. **Zastosuj**
-zapisuje wybór dla wszystkich światów w `graphics.ron` w katalogu danych.
+pionowe pole widzenia (40–100°), cienie, synchronizację pionową i limit FPS.
+Domyślnie limit jest wyłączony. Wybierz 45 lub 60 FPS, żeby ograniczyć obciążenie
+podczas gry. W bezczynnych menu gra sama zmniejsza częstotliwość odświeżania.
+Przycisk **Zastosuj** zapisuje wybór dla wszystkich światów w pliku `graphics.ron`.
 **Anuluj** i Esc odrzucają zmiany. Przywrócenie domyślnych też wymaga zatwierdzenia.
 
 **Lżejsze efekty** (domyślnie włączone) używają własnego nieba z shaderem WGSL
@@ -186,7 +213,7 @@ Za każde 100 XP dostajesz poziom. Pierwsze 60 awansów daje po 2 punkty.
 Kliknięcie wiersza z plusem wydaje punkt
 na stałe (maks. 20 na atrybut). Siła zwiększa obrażenia wręcz o 1, Zręczność tempo
 ataków o 2%, Witalność daje 3 HP, Wytrwałość 0,5 energii, Intelekt 3 MP
-i 1 leczenia za każde 2 punkty, a Duch 10% bazowej regeneracji many.
+i 1 leczenia za każde 2 punkty, a Magia (dawniej Duch) 10% bazowej regeneracji many.
 
 Od poziomu 3 można swobodnie zmieniać jeden aktywny talent: Biegacz zmniejsza koszt
 sprintu z 1 do 0,7 pkt/s, Uzdrowiciel dodaje 3 do leczenia, Szermierz 1 do obrażeń wręcz.
@@ -210,14 +237,14 @@ Przytrzymaj środkowy przycisk myszy, przesuń wskaźnik na sektor i puść przy
 Medalion pokazuje ikonę, skrót i odliczanie. Czary odnawiają się niezależnie:
 Iskra 0,6 s, Świetlik 1 s, Osłona 4 s, Leczenie 5 s. Nieudana próba nie zużywa many.
 
-| Zaklęcie | Poziom | Koszt | Działanie |
-|---|---:|---:|---|
-| Iskra | 1 | 3 MP | Pocisk leci do 15 bloków, zadaje 6 obrażeń + 1 za każde 2 punkty Intelektu. Zatrzymuje się na stałych blokach. |
-| Świetlik | 1 | 2 MP | Rozjaśnia powierzchnie terenu do 8 bloków od gracza przez 45 s. Nie rzuca cieni. |
-| Osłona | 2 | 4 MP | Blokuje jeden atak widma w ciągu 12 s. Nie chroni przed upadkiem. |
-| Leczenie | 3 | 5 MP | Przywraca do 5 HP plus premie Intelektu i Uzdrowiciela. |
+| Zaklęcie | Intelekt | Magia | Koszt | Działanie |
+|---|---:|---:|---:|---|
+| Iskra | 2 | 1 | 3 MP | Pocisk leci do 15 bloków, zadaje 6 obrażeń + 1 za każde 2 punkty Intelektu. Zatrzymuje się na stałych blokach. |
+| Świetlik | 1 | 1 | 2 MP | Rozjaśnia powierzchnie terenu do 8 bloków od gracza przez 45 s. Nie rzuca cieni. |
+| Osłona | 1 | 2 | 4 MP | Blokuje jeden atak widma w ciągu 12 s. Nie chroni przed upadkiem. |
+| Leczenie | 2 | 2 | 5 MP | Przywraca do 5 HP plus premie Intelektu i Uzdrowiciela. |
 
-Nowa postać zaczyna z Iskrą. Świat zapamiętuje wybór czaru, nie trwające efekty.
+Nowa postać zaczyna bez czarów. Pierwsze odblokowane zaklęcie pojawi się w medalionie. Świat zapamiętuje wybór czaru, nie trwające efekty.
 Podgląd: `cargo run --locked -- --smoke-test --spellbook-view`.
 
 ## Życie, mana i doświadczenie
@@ -255,7 +282,11 @@ kopanie i ścinanie drzew nie dają XP. Doświadczenie zdobywasz wyłącznie w p
   Spotkania są tymczasowe, po wczytaniu świata widma pojawiają się na nowo.
 
 Doświadczenie i mana są zapisywane osobno dla każdego świata.
-Pasek nad widmem wskazuje jego bieżące zdrowie. Opis celu i postęp wydobycia widać u góry ekranu.
+Pasek nad widmem wskazuje jego bieżące zdrowie.
+Pod portretem widać tarczę z procentem ochrony i ikonami założonej zbroi.
+Etykieta biomu znajduje się pod minimapą. Po wycelowaniu w blok u góry ekranu
+pojawia się jego miniatura z nazwą i podpowiedzią o dostępnej akcji.
+Pasek postępu wydobycia pojawia się pod celownikiem.
 
 ## Wyświetlanie
 
@@ -287,10 +318,10 @@ Materiały łączą się w stosy do 64 sztuk. Sprzęt zajmuje osobne pola. Pust�
   Wybierz ikonę, a następnie pole plecaka lub paska. Środkowy przycisk kopiuje wskazany blok.
 - W przetrwaniu kliknij przepis lub użyj C/V. Przy braku miejsca surowce nie znikają.
 - **Pierwszy kilof:** zbierz LPM patyk, 2 otoczaki i 3 kępy trawy. Na nowej mapie po obu
-  stronach punktu startowego leży po komplecie. Poza nimi losowe otoczaki pojawiają się na ok. 1/64 dostępnych pól trawiastych, częściej na skałach. Znaleziska nie blokują ruchu i nie odrastają.
+  stronach punktu startowego leży po komplecie. Poza nimi losowe otoczaki pojawiają się na ok. 2,4% dostępnych pól trawiastych, częściej na skałach. Znaleziska nie blokują ruchu i nie odrastają.
   W ekwipunku (domyślnie E) w warsztacie zrób linę z trawy, potem wybierz kilof na stronie „Proste narzędzia”.
-- Kamień i cegły wymagają kilofa, drewno, deski i rozbijanie skrzyni — siekiery.
-  Łopata przyspiesza kopanie ziemi i darni, miecz ścina liście, sztylet trawę i liście
+- Kamień, piaskowiec i cegły wymagają kilofa, drewno, deski i rozbijanie skrzyni — siekiery.
+  Łopata przyspiesza kopanie ziemi, darni, piasku i śniegu, miecz ścina liście, sztylet trawę i liście
   zależnie od wybranego narzędzia. Tryb kreatywny omija wymagania.
 - **Lasy:** dęby mają szerokie korony, brzozy jasną korę, a świerki piętra igliwia.
   Na płaskich odcinkach można znaleźć poziome pnie. Kłody każdego gatunku nadają się
@@ -316,7 +347,8 @@ Materiały łączą się w stosy do 64 sztuk. Sprzęt zajmuje osobne pola. Pust�
   wygenerowane na mapie dają drewno, korę i patyki, ale nie mają korony.
 - Gotowe narzędzie trafia do pierwszego wolnego pola. Przełóż je na pasek
   (Shift + klik lub przeciągnięcie), wybierz klawiszem 1–9 lub rolką myszy.
-  Kolorowy pasek pokazuje zużycie; nad paskiem widnieje liczba pozostałych użyć.
+  Kolorowy pasek pokazuje zużycie. Po zmianie przedmiotu przez 2,2 sekundy
+  widać jego nazwę oraz, w przypadku narzędzi, liczbę pozostałych użyć.
   Narzędzia nie łączą się w stosy. Możesz je wyrzucić, podnieść i schować w skrzyni.
 - **Ulepszenie:** na stronie „Części narzędzi” wykonaj odpowiednią część (1 blok kamienia), potem
   wybierz narzędzie na stronie „Kamienne narzędzia” (głowica, patyk i lina). Kamienne narzędzie nie zastępuje prostego. Wystarcza
@@ -414,10 +446,11 @@ wyrzucać i podnosić.
   (domyślnie wyłączonym). Jakość obrazu nadal niezależnie steruje MSAA i mapami cieni:
 - **Wydajność** (domyślnie): bez MSAA, 2 kaskady cieni 1024.
   **Jakość**: MSAA ×4, 4 kaskady 2048. Zasięg cieni jest ograniczony
-  zasięgiem terenu i wynosi maksymalnie 72 jednostki w trybie wydajności lub 100 w jakości.
+  zasięgiem terenu. W trybie wydajności wynosi do 72 bloków i maleje do około
+  40 przy polu widzenia 100°. W trybie jakości sięga do 100 bloków.
 - Na dalekich siatkach gra pomija naturalne kępy trawy, patyki i otoczaki.
-  Pomija też ozdobne gałązki i zacienienie narożników, aby łączyć więcej ścian.
-  Nie usuwa koron drzew, upraw ani bloków gracza ze świata.
+  Boczne gałęzie łączy z koroną drzewa i pomija zacienienie narożników,
+  aby łączyć więcej ścian. Zmiany gracza są zachowywane w obu trybach.
 - W obu profilach teren korzysta z `assets/shaders/terrain.wgsl`. Shader liczy rozproszone oświetlenie
   jednego słońca i nieba bez przeglądania list lokalnych świateł. Zachowuje wycięcia
   roślinności, cieniowanie narożników, mgłę i cienie zgodne z ustawieniami.
@@ -427,8 +460,7 @@ wyrzucać i podnosić.
 - Prosty HUD i celownik. Dno świata jest niezniszczalne.
 
 Wysokość: 769 warstw od Y=−256 (niezniszczalne dno) do Y=512 włącznie.
-Poziom morza Y=0 to punkt odniesienia generatora.
-Brak wody i multiplayera.
+Poziom morza wynosi Y = 0. Gra jest jednoosobowa.
 Kod gry jest w Rust; sterownik Vulkan i zależności systemowego okna pozostają
 natywnymi komponentami systemu operacyjnego.
 
@@ -457,10 +489,15 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo run --locked -- --smoke-test
 ```
 
+Podgląd paneli zbroi, biomu, wskazanego krzewu i zmiany przedmiotu można uruchomić
+przez `cargo run --locked -- --smoke-test --fixed-view --hud-view`.
+
 Tryb `--smoke-test` otwiera prawdziwe okno i kończy aplikację po 180
 aktualizacjach plus oczekiwanie na siatki (do 1200 dodatkowych klatek).
 `--fixed-view` ustawia stałą kamerę bez zrzutu. `--profile-render` włącza
 diagnostykę przebiegów renderowania tylko podczas testu.
+Do `--smoke-test --fixed-view` dodaj jeden z przełączników `--lake-view`,
+`--meadow-view`, `--panorama-view`, `--map-view` lub `--dive-view`, aby obejrzeć biomy.
 Test sprawdza inicjalizację aplikacji i renderera, ale nie zastępuje
 ręcznego testowania sterowania i oceny obrazu. Backend i wybrany adapter są
 wypisywane w logach startowych.
@@ -500,6 +537,10 @@ uruchamiać skryptów z `tools` – mogą nadpisać Twoje zmiany.
 | `textures/items/basic0.png`–`basic4.png`, `textures/items/stone0.png`–`stone4.png` | Ikony narzędzi prostych i kamiennych |
 | `textures/items/wear0.png`–`wear11.png` | Ubrania i pancerze w atlasie |
 | `textures/environment/clouds.png`, `textures/effects/cracks/crack0.png`–`crack5.png` | Chmury i kolejne etapy pękania bloku |
+
+Skrypt `python3 tools/biomes.py` z biblioteką Pillow odtwarza 14 tekstur biomów
+w katalogach `assets/textures/blocks` i `assets/textures/items`. Nadpisuje te pliki.
+Wygląd wody określa `assets/shaders/water.wgsl`.
 
 ### Jak narysować i podmienić teksturę atlasu
 

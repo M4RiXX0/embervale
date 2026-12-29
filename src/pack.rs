@@ -315,7 +315,7 @@ mod tests {
     #[test]
     fn recipes_load_from_ron_and_invalid_indices_are_safe() {
         let loaded = recipes();
-        assert_eq!(loaded.len(), 9);
+        assert_eq!(loaded.len(), 10);
         assert!(loaded.iter().all(|(input, count, output, quantity)| {
             *count > 0 && *quantity > 0 && input.stackable() && output.stackable()
         }));
@@ -326,6 +326,16 @@ mod tests {
         assert_eq!(pack, before);
     }
 
+    #[test]
+    fn sandstone_uses_four_sand_blocks() {
+        let mut p = Pack::default();
+        p.insert(Sand, 3);
+        assert!(p.craft(4).is_err());
+        assert_eq!(p.count(Sand), 3);
+        p.insert(Sand, 1);
+        assert_eq!(p.craft(4), Ok(Sandstone));
+        assert_eq!((p.count(Sand), p.count(Sandstone)), (0, 4));
+    }
     #[test]
     fn chest_recipe_and_bulk_transfer() {
         let mut p = Pack::default();
@@ -419,22 +429,25 @@ mod tests {
     }
     #[test]
     fn moves_preserve_all_items() {
-        let mut p = Pack::default();
-        for b in Block::ALL.into_iter().filter(|b| b.stackable()) {
-            p.insert(b, 64);
-        }
-        for i in 0..4000 {
-            p.transfer(i % 36, (i * 17 + i / 36) % 36, (i % 64 + 1) as u8);
-            if i % 7 == 0 {
-                p.quick(i % 36);
+        let materials: Vec<_> = Block::ALL.into_iter().filter(|b| b.stackable()).collect();
+        for batch in materials.chunks(SLOTS) {
+            let mut p = Pack::default();
+            for &b in batch {
+                assert_eq!(p.insert(b, 64), 0);
             }
-            if i % 53 == 0 {
-                p.sort();
+            for i in 0..4000 {
+                p.transfer(i % 36, (i * 17 + i / 36) % 36, (i % 64 + 1) as u8);
+                if i % 7 == 0 {
+                    p.quick(i % 36);
+                }
+                if i % 53 == 0 {
+                    p.sort();
+                }
+                assert!(p.valid());
             }
-            assert!(p.valid());
-        }
-        for b in Block::ALL.into_iter().filter(|b| b.stackable()) {
-            assert_eq!(p.count(b), 64);
+            for &b in batch {
+                assert_eq!(p.count(b), 64);
+            }
         }
     }
 }

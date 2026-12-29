@@ -55,8 +55,12 @@ impl Menu {
                 };
                 return;
             }
-            Trash => {
-                self.trash = !self.trash;
+            RefreshWorlds => {
+                self.refresh(s);
+                return;
+            }
+            Trash(show) => {
+                self.trash = show;
                 self.index = 0;
                 self.refresh(s);
                 return;
@@ -144,9 +148,7 @@ impl Style<'_> {
                     justify_content: JustifyContent::SpaceBetween,
                     ..column(8.)
                 },
-                BackgroundColor(Color::srgba(0.026, 0.058, 0.112, 0.94)),
-                BorderColor::all(Color::srgb_u8(153, 170, 164)),
-                BorderRadius::all(px(22)),
+                frame(self.assets),
             )
         };
         p.spawn(Node {
@@ -246,7 +248,7 @@ impl Style<'_> {
     }
     pub(super) fn worlds(&self, p: &mut ChildSpawnerCommands, m: &Menu) {
         use Action::*;
-        let back = Open(Page::Worlds);
+        let back = Back(Page::Worlds);
         if m.page == Page::Confirm {
             let e = &m.entries[m.selected];
             self.text(
@@ -318,11 +320,17 @@ impl Style<'_> {
                 } else {
                     self.locale.text("world.trash")
                 },
-                Trash,
+                Trash(!m.trash),
                 false,
                 200.,
             );
-            self.button(q, self.locale.text("world.refresh"), back, false, 200.);
+            self.button(
+                q,
+                self.locale.text("world.refresh"),
+                RefreshWorlds,
+                false,
+                200.,
+            );
         });
         if m.visible().next().is_none() {
             self.text(
@@ -391,7 +399,7 @@ impl Style<'_> {
             self.button(
                 q,
                 self.locale.text("world.menu"),
-                Open(Page::Home),
+                Back(Page::Home),
                 false,
                 162.,
             );

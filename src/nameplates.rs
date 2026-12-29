@@ -29,6 +29,7 @@ struct PlateState {
 pub fn update(
     mut commands: Commands,
     session: Res<Session>,
+    menu: Res<crate::menu::Menu>,
     world: Res<World>,
     locale: Res<crate::i18n::Locale>,
     assets: Res<AssetServer>,
@@ -38,7 +39,8 @@ pub fn update(
     mut pool: Local<Plates>,
 ) {
     let mut used = 0;
-    if !session.menu
+    if !menu.hide_hud
+        && !session.menu
         && !cursor.visible
         && let Ok((cam, tf)) = camera.single()
     {

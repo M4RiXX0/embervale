@@ -15,7 +15,7 @@ fn fragment(v: prepass_io::VertexOutput) {
     // quad lanes even when the texture access is skipped for solid terrain.
     let dx = dpdx(v.uv);
     let dy = dpdy(v.uv);
-    if v.uv.x >= 6.0 / 42.0 {
+    if v.uv.x >= 6.0 / 56.0 {
         let bias = exp2(view.mip_bias);
         let alpha = textureSampleGrad(base_color_texture, base_color_sampler, v.uv, dx * bias, dy * bias).a;
         if alpha < 0.5 { discard; }

@@ -1,180 +1,489 @@
-//! Circular, high-resolution terrain minimap with a north-up map and a player heading marker.
-use crate::{game::Session, player::Player, world::{Block, World}};
+//! North-up terrain map. Cache the terrain independently of the compass heading.
+use crate::{
+    game::Session,
+    menu::{Menu, Page},
+    player::Player,
+    world::{Biome, Block, World},
+};
 use bevy::{
     asset::RenderAssetUsages,
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
     window::CursorOptions,
 };
-
-const SIZE: usize = 192;
-const RADIUS: f32 = SIZE as f32 * 0.5;
-
+const SIZE: usize = 160;
+const HALF: i32 = SIZE as i32 / 2;
 #[derive(Resource)]
-pub(super) struct MapTexture(Handle<Image>);
-
+pub(super) struct MapTexture([Handle<Image>; 2]);
 #[derive(Component)]
-pub(super) struct Minimap;
-
+pub(super) struct MapArrow;
+#[derive(Component)]
+pub(super) struct Minimap(bool);
+#[derive(Component)]
+pub(super) struct MapLabel;
+#[derive(Component)]
+pub(super) struct BiomeLabel;
+#[derive(Component)]
+pub(super) struct BiomeIcon;
 #[derive(Default)]
 pub(super) struct LastMap {
     center: Option<IVec2>,
-    yaw: f32,
+    caption_pos: Option<IVec3>,
+    scale: i32,
+    samples: Vec<Option<(i32, Block, Biome)>>,
+    pixels: Vec<u8>,
 }
-
 pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, assets: Res<AssetServer>) {
-    let image = Image::new_fill(
-        Extent3d { width: SIZE as u32, height: SIZE as u32, depth_or_array_layers: 1 },
+    let mut image = Image::new_fill(
+        Extent3d {
+            width: SIZE as u32,
+            height: SIZE as u32,
+            depth_or_array_layers: 1,
+        },
         TextureDimension::D2,
         &[0, 0, 0, 0],
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::default(),
     );
-    let handle = images.add(image);
-    commands.insert_resource(MapTexture(handle.clone()));
-    commands
-        .spawn((
-            Minimap,
-            Node {
-                position_type: PositionType::Absolute,
-                right: px(20),
-                top: px(20),
-                width: px(176),
-                height: px(176),
-                border: UiRect::all(px(3)),
-                overflow: Overflow::clip(),
-                ..default()
-            },
-            BorderColor::all(Color::srgba(0.10, 0.16, 0.23, 0.98)),
-            BorderRadius::all(percent(50)),
-            BackgroundColor(Color::srgba(0.015, 0.025, 0.045, 0.96)),
-            GlobalZIndex(5),
-        ))
-        .with_children(|parent| {
-            parent.spawn((
-                ImageNode::new(handle),
-                Node { width: percent(100), height: percent(100), ..default() },
-                BorderRadius::all(percent(50)),
-            ));
-            parent.spawn((
-                Text::new("N"),
-                TextFont { font: assets.load("ui/menu/Lato-Bold.ttf"), font_size: 16., ..default() },
-                TextColor(Color::WHITE),
-                TextShadow { offset: Vec2::ONE, color: Color::BLACK },
+    image.sampler = bevy::image::ImageSampler::nearest();
+    let handles = [images.add(image.clone()), images.add(image)];
+    commands.insert_resource(MapTexture(handles.clone()));
+    let arrow = images.add(arrow_image());
+    let font = TextFont {
+        font: assets.load("ui/menu/Lato-Bold.ttf"),
+        font_size: 16.,
+        ..default()
+    };
+    for big in [false, true] {
+        let size = if big { Val::VMin(76.) } else { px(174) };
+        let radius = if big { px(14) } else { percent(50) };
+        commands
+            .spawn((
+                Minimap(big),
+                Visibility::Hidden,
+                GlobalZIndex(15),
                 Node {
                     position_type: PositionType::Absolute,
-                    top: px(4),
-                    left: percent(50),
-                    margin: UiRect::left(px(-6)),
+                    width: if big { percent(100) } else { size },
+                    height: if big { percent(100) } else { size },
+                    right: if big { px(0) } else { px(20) },
+                    top: if big { px(0) } else { px(20) },
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    row_gap: px(10),
                     ..default()
                 },
-            ));
-        });
-}
-
-fn tint(block: Option<Block>) -> [u8; 4] {
-    let rgb = match block {
-        Some(Block::Grass | Block::Tuft | Block::OakSapling | Block::BirchSapling | Block::SpruceSapling) => [78, 126, 75],
-        Some(Block::Dirt) => [126, 91, 62],
-        Some(Block::Stone | Block::Pebble) => [112, 119, 128],
-        Some(Block::Wood | Block::Birch | Block::Spruce | Block::FallenX | Block::FallenZ) => [105, 78, 54],
-        Some(Block::Leaves | Block::BirchLeaves | Block::SpruceLeaves) => [48, 101, 63],
-        Some(Block::Planks | Block::Bricks | Block::Chest) => [151, 111, 73],
-        Some(_) => [135, 117, 91],
-        None => [27, 45, 68],
-    };
-    [rgb[0], rgb[1], rgb[2], 255]
-}
-
-fn put(data: &mut [u8], x: usize, y: usize, color: [u8; 4]) {
-    let i = (y * SIZE + x) * 4;
-    data[i..i + 4].copy_from_slice(&color);
-}
-
-fn draw(world: &World, position: Vec3, yaw: f32, data: &mut [u8]) {
-    let center = position.floor().as_ivec3();
-    let center_px = (SIZE / 2) as i32;
-    let top = (center.y + 12).min(crate::world::MAX_Y);
-    let bottom = (center.y - 24).max(crate::world::MIN_Y);
-    let radius_sq = RADIUS * RADIUS;
-
-    // One texel represents one world block: 192x192 blocks around the player.
-    for py in 0..SIZE {
-        for px in 0..SIZE {
-            let dx = px as i32 - center_px;
-            let dy = py as i32 - center_px;
-            if (dx * dx + dy * dy) as f32 > radius_sq {
-                continue;
-            }
-            let x = center.x + dx;
-            let z = center.z - dy; // -Z (north) is the top edge of the map.
-            let mut found = None;
-            for y in (bottom..=top).rev() {
-                if let Some(block) = world.block(IVec3::new(x, y, z))
-                    && block.placeable()
-                {
-                    found = Some(block);
-                    break;
+                BackgroundColor(if big {
+                    Color::srgba(0.01, 0.03, 0.08, 0.88)
+                } else {
+                    Color::NONE
+                }),
+            ))
+            .with_children(|p| {
+                p.spawn((
+                    Node {
+                        width: size,
+                        height: size,
+                        flex_shrink: 0.,
+                        padding: UiRect::all(px(5)),
+                        border: UiRect::all(px(2)),
+                        ..default()
+                    },
+                    BorderColor::all(Color::srgb_u8(198, 166, 105)),
+                    BackgroundColor(Color::srgb_u8(9, 24, 46)),
+                    BorderRadius::all(radius),
+                    BoxShadow::new(Color::BLACK.with_alpha(0.55), px(0), px(3), px(3), px(9)),
+                ))
+                .with_children(|frame| {
+                    frame
+                        .spawn((
+                            ImageNode::new(handles[big as usize].clone()),
+                            Node {
+                                width: percent(100),
+                                height: percent(100),
+                                ..default()
+                            },
+                            BorderRadius::all(radius),
+                        ))
+                        .with_child((
+                            MapArrow,
+                            ImageNode::new(arrow.clone()),
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: percent(43.75),
+                                top: percent(43.75),
+                                width: percent(12.5),
+                                height: percent(12.5),
+                                ..default()
+                            },
+                        ));
+                    for (dir, x, y) in [
+                        ("N", 50., 6.),
+                        ("E", 94., 50.),
+                        ("S", 50., 94.),
+                        ("W", 6., 50.),
+                    ] {
+                        frame
+                            .spawn((
+                                BackgroundColor(Color::srgba(0.02, 0.06, 0.14, 0.89)),
+                                BorderRadius::MAX,
+                                Node {
+                                    position_type: PositionType::Absolute,
+                                    left: percent(x),
+                                    top: percent(y),
+                                    margin: UiRect {
+                                        left: px(-11),
+                                        top: px(-11),
+                                        ..default()
+                                    },
+                                    width: px(22),
+                                    height: px(22),
+                                    align_items: AlignItems::Center,
+                                    justify_content: JustifyContent::Center,
+                                    ..default()
+                                },
+                            ))
+                            .with_child((
+                                Text::new(dir),
+                                font.clone(),
+                                TextColor(if dir == "N" {
+                                    Color::srgb_u8(255, 215, 130)
+                                } else {
+                                    Color::WHITE
+                                }),
+                            ));
+                    }
+                });
+                if big {
+                    p.spawn((
+                        MapLabel,
+                        Text::default(),
+                        font.clone(),
+                        TextColor(Color::WHITE),
+                    ));
+                } else {
+                    p.spawn((
+                        crate::hud::plate(),
+                        Node {
+                            position_type: PositionType::Absolute,
+                            top: px(182),
+                            max_width: px(190),
+                            padding: UiRect::axes(px(11), px(6)),
+                            column_gap: px(7),
+                            align_items: AlignItems::Center,
+                            border: UiRect::all(px(1)),
+                            ..default()
+                        },
+                    ))
+                    .with_children(|line| {
+                        line.spawn((BiomeIcon, ImageNode::default(), crate::hud::square(23.)));
+                        line.spawn((
+                            BiomeLabel,
+                            Text::default(),
+                            font.clone(),
+                            TextColor(crate::hud::GOLD),
+                            TextLayout::new_with_justify(Justify::Center),
+                        ));
+                    });
                 }
-            }
-            put(data, px, py, tint(found));
-        }
-    }
-
-    // Player arrow points along the camera's -Z forward axis.
-    let direction = Vec2::new(yaw.sin(), -yaw.cos());
-    let side = Vec2::new(-direction.y, direction.x);
-    let center = Vec2::splat(center_px as f32 - 0.5);
-    for y in -8..=8 {
-        for x in -8..=8 {
-            let p = Vec2::new(x as f32, y as f32);
-            let along = p.dot(direction);
-            let across = p.dot(side).abs();
-            let head = (2.0..=8.0).contains(&along) && across <= (8.5 - along) * 0.62;
-            let tail = (-6.0..=2.0).contains(&along) && across <= 1.25;
-            if head || tail {
-                let px = (center.x + x as f32).round() as usize;
-                let py = (center.y + y as f32).round() as usize;
-                put(data, px, py, [255, 224, 155, 255]);
-            }
-        }
-    }
-    for y in -1..=1 {
-        for x in -1..=1 {
-            put(data, (center.x as i32 + x) as usize, (center.y as i32 + y) as usize, [20, 29, 42, 255]);
-        }
+            });
     }
 }
-
+fn tint(b: Block, biome: Biome) -> [u8; 3] {
+    match b {
+        Block::Grass | Block::Tuft => match biome {
+            Biome::Taiga => [51, 122, 98],
+            Biome::Grove => [154, 188, 77],
+            Biome::Forest => [68, 137, 68],
+            _ => [102, 164, 65],
+        },
+        Block::Leaves => [41, 110, 51],
+        Block::BirchLeaves => [133, 177, 53],
+        Block::SpruceLeaves => [22, 83, 64],
+        Block::Snow => [225, 241, 255],
+        Block::Sand | Block::Sandstone => [239, 207, 137],
+        Block::Dirt => [148, 103, 63],
+        Block::Stone | Block::Pebble => [145, 153, 167],
+        Block::Planks => [214, 153, 77],
+        Block::Bricks => [196, 85, 56],
+        Block::Chest => [255, 201, 57],
+        _ => [113, 77, 46],
+    }
+}
+fn put(data: &mut [u8], x: usize, y: usize, color: [u8; 3]) {
+    let i = (y * SIZE + x) * 4;
+    data[i..i + 3].copy_from_slice(&color);
+    data[i + 3] = 255;
+}
+impl LastMap {
+    fn terrain(&mut self, world: &World, center: IVec2, scale: i32) {
+        let delta = center - self.center.unwrap_or(center);
+        let shift = delta / scale;
+        let n = SIZE as i32;
+        let reuse = self.scale == scale
+            && self.center.is_some()
+            && shift * scale == delta
+            && shift.abs().max_element() < n;
+        self.samples.resize(SIZE * SIZE, None);
+        self.pixels.resize(SIZE * SIZE * 4, 0);
+        // Move the entire overlap in place. Entries wrapped into adjacent rows
+        // by this linear move are overwritten in the exposed strips below.
+        if reuse && shift != IVec2::ZERO {
+            let offset = shift.x + n * shift.y;
+            let src = offset.max(0) as usize;
+            let dst = (-offset).max(0) as usize;
+            let end = SIZE * SIZE - dst;
+            self.samples.copy_within(src..end, dst);
+            self.pixels.copy_within(src * 4..end * 4, dst * 4);
+        }
+        let edited = !world.map_dirty.is_empty();
+        for y in 0..n {
+            let old_y = y + shift.y;
+            // Shading depends on the left and top neighbours. Refresh both
+            // the old and new borders, as well as any newly visible terrain.
+            let (left, right) = if reuse && !edited && y > 0 && (1..n).contains(&old_y) {
+                ((1 - shift.x).max(1), (n - shift.x).min(n))
+            } else {
+                (0, 0)
+            };
+            for x in (0..left).chain(right..n) {
+                let pos = center + (IVec2::new(x, y) - IVec2::splat(HALF)) * scale;
+                let i = (y * n + x) as usize;
+                if !reuse
+                    || !(0..n).contains(&old_y)
+                    || !(0..n).contains(&(x + shift.x))
+                    || (edited
+                        && world
+                            .settings
+                            .canonical(IVec3::new(pos.x, 0, pos.y))
+                            .is_some_and(|p| world.map_dirty.contains(&p.xz())))
+                {
+                    self.samples[i] = world.map_surface(pos);
+                }
+                let sample = self.samples[i];
+                let mut color = [19, 36, 55];
+                if let Some((height, b, biome)) = sample {
+                    let neighbor = |i: usize| self.samples[i].map_or(height, |(h, _, _)| h);
+                    let slope = if x > 0 && y > 0 {
+                        2 * height - neighbor(i - 1) - neighbor(i - SIZE)
+                    } else {
+                        0
+                    };
+                    let light = (slope * 11).clamp(-39, 38) + (height / 2).clamp(-8, 12);
+                    color = tint(b, biome).map(|v| (v as i32 + light).clamp(0, 255) as u8);
+                    if matches!(biome, Biome::Lake | Biome::Ocean) {
+                        let depth = crate::world::SEA - 1 - height;
+                        if depth > 0 {
+                            color = match depth {
+                                1 => [49, 191, 191],
+                                2..=4 => [26, 142, 191],
+                                _ => [23, 83, 155],
+                            };
+                        }
+                    }
+                    if scale > 1 && (pos.x.rem_euclid(32) < scale || pos.y.rem_euclid(32) < scale) {
+                        color = color.map(|v| v.saturating_add(16));
+                    }
+                }
+                put(&mut self.pixels, x as usize, y as usize, color);
+            }
+        }
+        self.scale = scale;
+        self.center = Some(center);
+    }
+}
+// Only this sprite rotates. Looking around never reallocates the map texture.
+fn arrow_image() -> Image {
+    let mut image = Image::new_fill(
+        Extent3d {
+            width: 80,
+            height: 80,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        &[0; 4],
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = bevy::image::ImageSampler::nearest();
+    for (i, pixel) in image
+        .data
+        .as_mut()
+        .unwrap()
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .enumerate()
+    {
+        let d = (39.5 - (i / 80) as f32) * 0.25;
+        let side = ((i % 80) as f32 - 39.5).abs() * 0.25;
+        let edge = (d + side * 2. - 7.).max(-d - side * 0.52 - 2.);
+        if edge <= 2. {
+            *pixel = if edge > 0. {
+                [9, 20, 37, 255]
+            } else {
+                [255, 252, 224, 255]
+            };
+        }
+    }
+    image
+}
+fn heading(yaw: f32) -> UiTransform {
+    UiTransform::from_rotation(Rot2::radians(-yaw))
+}
+#[allow(clippy::too_many_arguments)]
 pub(super) fn update(
     session: Res<Session>,
+    menu: Res<Menu>,
     cursor: Single<&CursorOptions>,
-    world: Res<World>,
-    camera: Single<(&Transform, &Player)>,
+    mut world: ResMut<World>,
+    camera: Single<&Transform, With<Player>>,
     texture: Res<MapTexture>,
     mut images: ResMut<Assets<Image>>,
-    mut root: Single<&mut Visibility, With<Minimap>>,
-    mut last: Local<LastMap>,
+    mut roots: Query<(&Minimap, &mut Visibility)>,
+    mut maps: Local<[LastMap; 2]>,
+    mut arrows: Query<&mut UiTransform, With<MapArrow>>,
+    mut label: Single<&mut Text, With<MapLabel>>,
+    assets: Res<AssetServer>,
+    mut icon: Single<&mut ImageNode, With<BiomeIcon>>,
+    mut biome: Single<&mut Text, (With<BiomeLabel>, Without<MapLabel>)>,
+    locale: Res<crate::i18n::Locale>,
+    controls: Res<crate::Controls>,
 ) {
-    let visible = !session.menu && !cursor.visible;
-    root.set_if_neq(if visible { Visibility::Visible } else { Visibility::Hidden });
+    let big = menu.page == Page::Map;
+    let visible = !session.menu && (big || (!menu.hide_hud && !cursor.visible));
+    for (map, mut vis) in &mut roots {
+        vis.set_if_neq(if visible && big == map.0 {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
     if !visible {
+        if session.menu {
+            for map in maps.iter_mut() {
+                map.center = None;
+            }
+        }
         return;
     }
-    let (transform, _) = *camera;
-    let position = transform.translation;
-    let center = position.xz().floor().as_ivec2();
-    let yaw = transform.rotation.to_euler(EulerRot::YXZ).0;
-    if last.center.is_some_and(|old| old.distance_squared(center) < 64)
-        && (last.yaw - yaw).abs() < 0.15
-    {
-        return;
+    let pos = camera.translation.floor().as_ivec3();
+    let center = pos.xz();
+    let yaw = camera.rotation.to_euler(EulerRot::YXZ).0;
+    for mut arrow in &mut arrows {
+        arrow.set_if_neq(heading(yaw));
     }
-    last.center = Some(center);
-    last.yaw = yaw;
-    if let Some(image) = images.get_mut(&texture.0)
-        && let Some(data) = image.data.as_mut()
+    let scale = if big { 2 } else { 1 };
+    if !world.map_dirty.is_empty() {
+        maps[(!big) as usize].center = None;
+    }
+    let last = &mut maps[big as usize];
+    let key = world.biome_key(center);
+    let name = locale.text(key);
+    if biome.0 != name {
+        biome.0 = name.to_owned();
+        icon.image = assets.load(format!("ui/hud/{}.png", key.trim_start_matches("biome.")));
+    }
+    if last.center != Some(center) || last.scale != scale || !world.map_dirty.is_empty() {
+        last.terrain(&world, center, scale);
+        // Draining this display-only queue does not change terrain.
+        world.bypass_change_detection().map_dirty.clear();
+        if let Some(image) = images.get_mut(&texture.0[big as usize])
+            && let Some(data) = image.data.as_mut()
+        {
+            data.copy_from_slice(&last.pixels);
+        }
+    }
+    if big
+        && (last.caption_pos != Some(pos)
+            || menu.is_changed()
+            || locale.is_changed()
+            || controls.is_changed()
+            || label.0.is_empty())
     {
-        draw(&world, position, yaw, data);
+        last.caption_pos = Some(pos);
+        let caption = format!(
+            "{}    ·    X {}   Y {}   Z {}    ·    {} × {} {}    ·    {} / Esc",
+            name,
+            pos.x,
+            pos.y,
+            pos.z,
+            SIZE * 2,
+            SIZE * 2,
+            locale.text("map.scale"),
+            controls.label(crate::Key::Map, &locale)
+        );
+        if label.0 != caption {
+            label.0 = caption;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn edits_and_movement_keep_north_up() {
+        let mut world = World::default();
+        let mut map = LastMap::default();
+        let pos = IVec3::new(1, 5, -2);
+        world.set(pos, Some(Block::Bricks));
+        let at = |x: usize, y: usize| y * SIZE + x;
+        map.terrain(&world, IVec2::ZERO, 1);
+        assert_eq!(
+            map.samples[at(81, 78)],
+            Some((5, Block::Bricks, Biome::Legacy))
+        );
+        world.map_dirty.clear();
+        map.terrain(&world, IVec2::X, 1);
+        assert_eq!(
+            map.samples[at(80, 78)],
+            Some((5, Block::Bricks, Biome::Legacy))
+        );
+        world.set(pos, None);
+        map.terrain(&world, IVec2::X, 1);
+        assert_eq!(map.samples[at(80, 78)], None);
+    }
+    #[test]
+    fn west_facing_arrow_points_left() {
+        let v = heading(std::f32::consts::FRAC_PI_2).rotation * Vec2::NEG_Y;
+        assert!(v.abs_diff_eq(Vec2::NEG_X, 0.001));
+    }
+    #[test]
+    fn shifted_cache_matches_fresh_map_at_borders_and_after_edits() {
+        let mut world = World::generate(
+            9,
+            crate::world::Settings {
+                radius: 37,
+                wrap: true,
+            },
+        );
+        let mut map = LastMap::default();
+        for (x, z, scale) in [
+            (0, 0, 1),
+            (0, 1, 1),
+            (1, 2, 1),
+            (-1, 4, 1),
+            (-1, -1, 1),
+            (2, -2, 1),
+            (161, 0, 1),
+            (2, 0, 1),
+            (500, 500, 2),
+            (502, 500, 2),
+            (502, 498, 2),
+            (505, 501, 2),
+        ] {
+            if x == -1 {
+                world.set(IVec3::new(0, 51, 2), Some(Block::Bricks));
+            }
+            let center = IVec2::new(x, z);
+            map.terrain(&world, center, scale);
+            world.map_dirty.clear();
+            let mut reference = LastMap::default();
+            reference.terrain(&world, center, scale);
+            assert!(reference.samples == map.samples, "samples {center}");
+            assert!(reference.pixels == map.pixels, "pixels {center}");
+        }
     }
 }

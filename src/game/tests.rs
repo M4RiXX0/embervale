@@ -66,7 +66,7 @@ fn tools_charge_once_and_match_material() {
     s.wear(0);
     assert_eq!(s.uses(0), max_tool_durability(true) - 1);
     s.pack.insert(Stone, 1);
-    s.pack.craft(4).unwrap();
+    s.pack.craft(5).unwrap();
     s.forge(0, false).unwrap();
     assert!(s.forge(0, false).is_err());
     assert_eq!(s.pack.count(Pickaxe), 2);
@@ -84,7 +84,7 @@ fn all_heads_assemble_and_wear_out() {
     let mut s = Stats::default();
     for (i, b) in [Stone, Wood, Dirt, Leaves, Tuft].into_iter().enumerate() {
         s.pack.insert(Stone, 1);
-        assert_eq!(s.pack.craft(4 + i), Ok(tool(i).head));
+        assert_eq!(s.pack.craft(5 + i), Ok(tool(i).head));
         s.pack.insert(Stick, 1);
         let before = s.pack;
         assert!(s.forge(i, false).is_err());
@@ -144,16 +144,18 @@ fn mana_and_level_progress_roundtrip() {
     assert_eq!(s.heal(), Err("error.heal_locked"));
     assert_eq!(s.mana.0, 12.);
     assert!(s.gain(100));
+    assert_eq!(s.heal(), Err("error.heal_locked"));
+    s.training.attributes[4..].copy_from_slice(&[2, 2]);
     assert!(s.heal().is_ok());
     assert_eq!(s.hp, 24);
     assert!(s.heal().is_err());
     assert_eq!(s.mana.0, 9.);
     s.regenerate(3.);
     let mut s: Stats = ron::from_str(&ron::to_string(&s).unwrap()).unwrap();
-    assert_eq!(s.mana.0, 10.);
+    assert!((s.mana.0 - 10.2).abs() < 0.001);
     assert_eq!(s.xp, 203);
     s.regenerate(40.);
-    assert_eq!(s.mana.0, 14.);
+    assert_eq!(s.mana.0, 20.);
     s.mana.0 = 4.;
     s.hp = 10;
     assert!(s.heal().is_err());
@@ -275,6 +277,7 @@ fn save_roundtrip_and_reject_floor_edit() {
         forest: default(),
         depleted: vec![],
         version: SAVE_VERSION,
+        biomes: world.biomes,
         chests: vec![],
         settings: world.settings,
         stats: Stats {
@@ -617,4 +620,89 @@ fn forest_roundtrip_keeps_partial_growth_and_creative_decorations() {
     assert!(loaded.forest.down[0].logs() < logs);
     assert_eq!(loaded.block(p), None);
     fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn berries_require_space_and_are_kept_when_full() {
+    use crate::pack::{LIMIT, SLOTS};
+    let (save, mut w) = fixture();
+    let mut s = save.stats;
+    let p = IVec3::new(1, 51, -1);
+    w.set(p - IVec3::Y, Some(Block::Grass));
+    w.set(p, Some(Block::BlueberryBush));
+    s.pack
+        .insert(Block::Blueberry, (SLOTS as u32 * LIMIT as u32) - 2);
+    let before = s.pack;
+    assert_eq!(w.pick_berries(p, &mut s.pack), Err("crop.space"));
+    assert_eq!(s.pack, before);
+    assert_eq!(w.block(p), Some(Block::BlueberryBush));
+    s.hp = s.pools().hp;
+    s.training.stamina = s.max_stamina();
+    assert_eq!(s.eat_berries(), "biome.full");
+    assert_eq!(s.pack, before);
+    s.training.stamina = 0.;
+    assert_eq!(s.eat_berries(), "biome.snack");
+    assert_eq!(s.training.stamina, 5.);
+    w.pick_berries(p, &mut s.pack).unwrap();
+    assert_eq!(w.block(p), Some(Block::Bush));
+}
+#[test]
+fn berry_harvest_persists_regrows_and_restores_pools() {
+    let path = std::env::temp_dir().join(format!("ev-berries-{}.ron", std::process::id()));
+    let (save, mut w) = fixture();
+    let mut session = Session {
+        stats: save.stats,
+        ..default()
+    };
+    let p = IVec3::new(1, 51, -1);
+    w.set(p - IVec3::Y, Some(Block::Grass));
+    w.set(p, Some(Block::RaspberryBush));
+    w.pick_berries(p, &mut session.stats.pack).unwrap();
+    assert!(w.pick_berries(p, &mut session.stats.pack).is_err());
+    assert_eq!(session.stats.pack.count(Block::Raspberry), 3);
+    w.advance_forest(74., Vec3::ZERO);
+    session
+        .snapshot(&w, w.spawn(), &Player::default(), &SolarTime::default())
+        .write(&path)
+        .unwrap();
+    let (mut loaded, mut w) = Save::read(&path).unwrap();
+    fs::remove_file(path).unwrap();
+    assert!(w.biomes);
+    assert_eq!(w.block(p), Some(Block::Bush));
+    w.advance_forest(1.1, Vec3::ZERO);
+    assert_eq!(w.block(p), Some(Block::RaspberryBush));
+    let s = &mut loaded.stats;
+    s.selected = (0..WIDTH)
+        .find(|&i| s.at(i) == Some(Block::Raspberry))
+        .unwrap();
+    s.hp = 10;
+    s.training.stamina = 1.;
+    assert_eq!(s.eat_berries(), "biome.snack");
+    assert_eq!((s.hp, s.training.stamina), (13, 3.));
+    assert_eq!(s.pack.count(Block::Raspberry), 2);
+    w.pick_berries(p, &mut s.pack).unwrap();
+    w.set(p - IVec3::Y, None);
+    w.advance_forest(80., Vec3::ZERO);
+    assert_eq!(w.block(p), None);
+}
+#[test]
+fn old_world_without_biome_fields_keeps_its_generator() {
+    let path = std::env::temp_dir().join(format!("ev-oldgen-{}.ron", std::process::id()));
+    let (save, mut w) = fixture();
+    w.biomes = false;
+    let s = Session {
+        stats: save.stats,
+        ..default()
+    };
+    let snapshot = s.snapshot(&w, w.spawn(), &Player::default(), &SolarTime::default());
+    let old = ron::to_string(&snapshot)
+        .unwrap()
+        .replace("biomes:false,", "")
+        .replace("berries:{},", "");
+    assert!(!old.contains("biomes:"));
+    fs::write(&path, old).unwrap();
+    let (_, loaded) = Save::read(&path).unwrap();
+    fs::remove_file(path).unwrap();
+    assert!(!loaded.biomes);
+    assert_eq!(loaded.spawn(), w.spawn());
 }

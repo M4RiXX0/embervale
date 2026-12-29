@@ -13,6 +13,8 @@ pub enum Race {
     HalfDusk,
 }
 use Race::*;
+mod head;
+pub use head::FEATURES;
 
 #[derive(Deserialize)]
 pub(crate) struct RaceDefinition {
@@ -113,6 +115,8 @@ pub struct Look {
     pub sex: Sex,
     pub race: Race,
     pub colors: [usize; 4],
+    #[serde(default)]
+    pub styles: [usize; 4],
 }
 pub fn color(n: u32) -> Color {
     Color::srgb_u8((n >> 16) as u8, (n >> 8) as u8, n as u8)
@@ -135,7 +139,12 @@ impl Look {
     }
     fn decode(text: &str) -> Option<Self> {
         let v: Self = ron::from_str(text).ok()?;
-        v.colors.iter().all(|&i| i < 6).then_some(v)
+        (v.colors.iter().all(|&i| i < 6)
+            && v.styles
+                .iter()
+                .zip(FEATURES)
+                .all(|(&i, (_, choices))| i < choices.len()))
+        .then_some(v)
     }
     pub fn load() -> Self {
         crate::paths::read_config(crate::paths::data().join("character.ron"))
@@ -481,16 +490,16 @@ impl Look {
     }
     fn build(self, gear: crate::game::Gear, part: Part) -> Mesh {
         let palettes = self.palettes();
-        let [skin, hair, eye, cloth] = std::array::from_fn(|i| palettes[i].1[self.colors[i]]);
-        let race = self.race;
+        let [skin, _, _, cloth] = std::array::from_fn(|i| palettes[i].1[self.colors[i]]);
         let mut m = Model::default();
         use crate::game::Layer;
         let female = self.sex == Sex::Female;
         let [hat, shirt, pants, shoes] = gear.clothes;
         let plate =
             |i: usize| gear.outer[i].map(|l| if l == Layer::Iron { IRON } else { 0x976039 });
-        let helm = hat || plate(0).is_some();
-        let cap = plate(0).unwrap_or(cloth);
+        let helmet = plate(0)
+            .map(|c| (c, EDGE))
+            .or(hat.then_some((cloth, cloth)));
         let (width, leg) = self.dimensions();
         let w = width - if female { 0.5 } else { 0. };
         let arm = self.arm_width();
@@ -599,7 +608,21 @@ impl Look {
                         );
                     }
                 }
-                m.add(GOLD, [0., leg + 8.1, 2.59], [0.7, 0.7, 0.22]);
+                m.add(GOLD, [0., leg + 8.1, 2.59], [0.85, 0.85, 0.22]);
+                m.add(INK, [0., leg + 8.1, 2.72], [0.4, 0.4, 0.1]);
+                // Stitched placket, hem and belt pouch.
+                m.add(shadow(cloth), [0., leg + 5.4, 2.53], [0.52, 4.65, 0.1]);
+                for i in 0..3 {
+                    m.add(
+                        GOLD,
+                        [0., leg + 4. + i as f32 * 1.35, 2.62],
+                        [0.32, 0.32, 0.13],
+                    );
+                }
+                m.add(shadow(cloth), [0., leg + 3.1, 0.], [w + 0.3, 0.45, 5.1]);
+                m.add(BOOT, [w * 0.33, leg + 2.05, 2.97], [1.65, 1.9, 0.75]);
+                m.add(0x966340, [w * 0.33, leg + 2.56, 3.36], [1.7, 0.75, 0.18]);
+                m.add(GOLD, [w * 0.33, leg + 2.26, 3.51], [0.36, 0.36, 0.18]);
             }
             m.add(cloth, [0., leg + 5.9, 0.], [w + 0.22, 8.35, 5.]);
         }
@@ -621,118 +644,9 @@ impl Look {
             return m.0.unwrap();
         }
         let h = leg + 14.;
-        m.add(skin, [0., h, 0.], [8., 8., 7.]);
-        m.add(
-            if helm { cap } else { hair },
-            [0., h + 3.45, 0.],
-            [8.65, 2.3, 7.8],
-        );
-        m.add(hair, [0., h + 0.3, -3.45], [8.3, 7.8, 1.]);
-        // Broad locks read clearly even in the small inventory portrait.
-        for (x, length) in [(-3., 6.5), (-1., 7.), (1., 6.), (3., 7.)] {
-            m.add(
-                shadow(hair),
-                [x, h + 4. - length / 2., -4.],
-                [2., length, 0.35],
-            );
-        }
-        if helm {
-            m.add(
-                if plate(0).is_some() { EDGE } else { cloth },
-                [0., h + 2.35, 0.],
-                [8.9, 0.7, 8.],
-            );
-            m.add(GOLD, [0., h + 2., 4.], [1., 1.7, 0.5]);
-        } else {
-            for (x, width, bottom) in [
-                (-3., 2., 1.5),
-                (-1., 2., 2.),
-                (0.5, 1., 1.),
-                (2.5, 3., 1.75),
-            ] {
-                m.add(
-                    hair,
-                    [x, h + (bottom + 3.) / 2., 3.78],
-                    [width, 3. - bottom, 0.58],
-                );
-            }
-        }
-        for s in [-1., 1.] {
-            m.add(shadow(hair), [s * 2., h + 0.72, 3.55], [2., 0.36, 0.16]);
-            m.add(0xfff8ee, [s * 2., h - 0.65, 3.54], [2., 1.4, 0.12]);
-            m.add(eye, [s * 1.66, h - 0.65, 3.61], [1.32, 1.4, 0.1]);
-            m.add(INK, [s * 2., h + 0.02, 3.65], [2., 0.34, 0.12]);
-            m.add(0xffffff, [s * 1.35, h - 0.37, 3.69], [0.38, 0.38, 0.08]);
-            m.add(
-                if helm { cap } else { hair },
-                [s * 3.86, h + 1., 0.],
-                [1., 3.8, 7.4],
-            );
-            match race {
-                Elf | Dusk => {
-                    for i in 0..4 {
-                        let t = i as f32;
-                        m.add(
-                            skin,
-                            [s * (4.4 + t * 0.85), h + t * 0.8, 0.],
-                            [1., 3. - 0.6 * t, 1.5],
-                        );
-                    }
-                    m.add(GOLD, [s * 5., h - 1., 0.8], [0.6, 1.6, 0.6]);
-                    m.add(hair, [s * 3.9, h - 3., -2.], [1.3, 7., 2.]);
-                }
-                HalfElf | HalfDusk => {
-                    m.add(skin, [s * 4.65, h, 0.], [1.3, 2.4, 1.3]);
-                    m.add(skin, [s * 5.45, h + 0.9, 0.], [0.8, 1., 1.]);
-                    m.add(GOLD, [s * 4.8, h - 1., 0.8], [0.5, 0.9, 0.4]);
-                }
-                Halfling => {
-                    m.add(skin, [s * 4.25, h - 0.8, 0.], [1.45, 2., 1.5]);
-                    if !helm {
-                        m.add(hair, [s * 3.1, h + 3.45, 2.5], [3.3, 3., 3.]);
-                    }
-                }
-                Dwarf if !female => m.add(hair, [s * 3., h - 3., 3.6], [2., 4., 1.]),
-                Dwarf => m.add(GOLD, [s * 4., h - 2., 1.], [1., 1.8, 0.9]),
-                Human => {}
-            }
-        }
-        match race {
-            Dwarf if !female => {
-                m.add(hair, [0., h - 4., 4.], [5., 4., 1.5]);
-                m.add(GOLD, [0., h - 6., 4.], [3.5, 1., 1.8]);
-                m.add(hair, [0., h - 7., 4.], [3., 1., 1.5]);
-            }
-            Dusk | HalfDusk => {
-                for s in [-1., 1.] {
-                    m.add(eye, [s * 2.7, h - 2., 3.55], [0.45, 1.2, 0.2]);
-                }
-            }
-            _ => m.add(BOOT, [0., h - 2.6, 3.55], [1.8, 0.4, 0.2]),
-        }
-        for side in [-1., 1.] {
-            if female {
-                if !helm {
-                    m.add(hair, [side * 3.85, h - 1.4, 3.48], [1.32, 6.8, 1.1]);
-                    m.add(shadow(hair), [side * 3.85, h - 5.2, 3.48], [1., 0.8, 0.95]);
-                }
-                m.add(hair, [side * 3.86, h - 2., -2.6], [1.45, 9., 2.9]);
-                m.add(GOLD, [side * 3.86, h - 5.3, -2.6], [1.6, 0.6, 3.]);
-            }
-            if race == Halfling {
-                for i in 0..3 {
-                    m.add(
-                        shadow(skin),
-                        [
-                            side * (1.9 + i as f32 * 0.55),
-                            h - 1.83 - (i % 2) as f32 * 0.34,
-                            3.55,
-                        ],
-                        [0.35, 0.34, 0.12],
-                    );
-                }
-            }
-        }
+        self.head(helmet, |rgb, [x, y, z], size| {
+            m.add(rgb, [x, y + h, z], size)
+        });
         m.0.unwrap()
     }
 }
@@ -792,12 +706,29 @@ pub fn tool(i: usize) -> Mesh {
 mod tests {
     use super::*;
     #[test]
+    fn legacy_style_and_invalid_indices() {
+        let profile = Look::decode("(sex:Female,race:Elf,colors:(0,3,2,1))").unwrap();
+        assert_eq!(profile.styles, [0; 4]);
+        assert_eq!(profile.race, Elf);
+        assert_eq!(profile.colors, [0, 3, 2, 1]);
+        for (i, (_, choices)) in FEATURES.iter().enumerate() {
+            let mut look = profile;
+            look.cycle(i, -1);
+            assert_eq!(look.styles[i], choices.len() - 1);
+            look.cycle(i, 1);
+            assert_eq!(look, profile);
+            look.styles[i] = choices.len();
+            assert!(Look::decode(&ron::to_string(&look).unwrap()).is_none());
+        }
+    }
+    #[test]
     fn profiles_round_trip_and_reject_invalid_swatches() {
         for race in Race::ALL {
             let look = Look {
                 race,
                 sex: Sex::Male,
                 colors: [5, 4, 3, 2],
+                styles: [4, 2, 1, 3],
             };
             assert_eq!(Look::decode(&ron::to_string(&look).unwrap()), Some(look));
         }

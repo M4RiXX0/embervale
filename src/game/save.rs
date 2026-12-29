@@ -11,6 +11,8 @@ pub(super) const SAVE_VERSION: u8 = 18;
 #[serde(deny_unknown_fields)]
 pub(super) struct Save {
     pub(super) version: u8,
+    #[serde(default)]
+    pub(super) biomes: bool,
     pub(super) forest: crate::world::Forest,
     pub(super) depleted: Vec<[i32; 3]>,
     pub(super) chests: Vec<([i32; 3], Chest)>,
@@ -83,6 +85,7 @@ impl Save {
             return Err(bad());
         }
         let mut world = World::generate(save.stats.seed, settings);
+        world.biomes = save.biomes;
         for &xyz in &save.depleted {
             let p = IVec3::from_array(xyz);
             if !(MIN_Y + 1..=MAX_Y).contains(&p.y)
@@ -97,7 +100,7 @@ impl Save {
         for (xyz, b) in save.edits.drain(..) {
             let p = IVec3::from_array(xyz);
             if (b.is_some_and(|b| {
-                !b.placeable() && !(b.gather() && (save.stats.creative || b.sapling()))
+                !b.placeable() && !(b.gather() && (save.stats.creative || b.sapling() || b.flora()))
             }) && !(b == Some(Block::Tuft) && save.stats.remaining(p).is_some()))
                 || !(MIN_Y + 1..=MAX_Y).contains(&p.y)
                 || !world.editable(p)
@@ -185,6 +188,7 @@ impl Session {
     ) -> Save {
         Save {
             version: SAVE_VERSION,
+            biomes: world.biomes,
             forest: world.forest.clone(),
             depleted: world.depleted.iter().map(|p| p.to_array()).collect(),
             chests: self

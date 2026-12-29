@@ -1,3 +1,4 @@
+use bevy::winit::{UpdateMode, WinitSettings};
 use bevy::{
     pbr::{DistanceFog, FogFalloff},
     prelude::*,
@@ -6,7 +7,12 @@ use bevy::{
     },
 };
 use serde::{Deserialize, Serialize};
-use std::io;
+use std::{
+    io,
+    time::{Duration, Instant},
+};
+
+const FPS_LIMITS: [u16; 11] = [0, 30, 40, 45, 60, 75, 90, 120, 144, 165, 240];
 
 const FILE: &str = "graphics.ron";
 pub const MAX_DISTANCE: i32 = 24;
@@ -100,6 +106,7 @@ pub struct Graphics {
     pub fog: bool,
     pub shader_style: ShaderStyle,
     pub vsync: bool,
+    pub fps_limit: u16,
     pub fov: i32,
     pub screen: Screen,
     pub size: (u32, u32),
@@ -117,6 +124,7 @@ impl Default for Graphics {
             fog: true,
             shader_style: ShaderStyle::Vibrant,
             vsync: true,
+            fps_limit: 0,
             fov: 45,
             screen: Screen::Window,
             size: (1280, 720),
@@ -129,9 +137,19 @@ impl Graphics {
             self.size = (1280, 720);
         }
         self.distance = self.distance.clamp(2, MAX_DISTANCE);
+        if !FPS_LIMITS.contains(&self.fps_limit) {
+            self.fps_limit = 0;
+        }
         self.fov = self.fov.clamp(40, 100);
         self.cloud_coverage = self.cloud_coverage.clamp(0, 100);
         self
+    }
+    pub fn change_limit(&mut self, step: i32) {
+        let i = FPS_LIMITS
+            .iter()
+            .position(|&fps| fps == self.fps_limit)
+            .unwrap_or(0);
+        self.fps_limit = FPS_LIMITS[(i as i32 + step).rem_euclid(FPS_LIMITS.len() as i32) as usize];
     }
     pub fn load() -> Self {
         match crate::paths::read_config(crate::paths::data().join(FILE))
@@ -148,6 +166,84 @@ impl Graphics {
     }
     pub fn save(self) -> io::Result<()> {
         crate::paths::settings(FILE, ron::to_string(&self).map_err(io::Error::other)?)
+    }
+}
+
+/// Let the native event loop sleep in menus. Window input still wakes it
+/// immediately, and loading is continuous so workers can submit their meshes.
+pub fn pacing(
+    menu: Res<crate::menu::Menu>,
+    session: Res<crate::game::Session>,
+    mut winit: ResMut<WinitSettings>,
+) {
+    use crate::menu::Page;
+    let active = session.slot == 0 || matches!(menu.page, Page::Play | Page::Loading);
+    let focused = if active {
+        UpdateMode::Continuous
+    } else {
+        UpdateMode::reactive_low_power(Duration::from_secs_f64(1. / 30.))
+    };
+    let unfocused = UpdateMode::reactive_low_power(Duration::from_millis(125));
+    if winit.focused_mode != focused || winit.unfocused_mode != unfocused {
+        *winit = WinitSettings {
+            focused_mode: focused,
+            unfocused_mode: unfocused,
+        };
+    }
+}
+
+// Input can wake a reactive loop at mouse polling frequency. For an explicit
+// in-game cap, wait only the remaining time since the last frame started.
+pub fn limit_fps(
+    settings: Res<Graphics>,
+    menu: Res<crate::menu::Menu>,
+    session: Res<crate::game::Session>,
+    mut last: Local<Option<Instant>>,
+) {
+    if settings.fps_limit == 0 || (session.slot != 0 && menu.page != crate::menu::Page::Play) {
+        *last = None;
+        return;
+    }
+    if let Some(start) = *last {
+        let interval = Duration::from_secs_f64(1. / settings.fps_limit as f64);
+        if let Some(remaining) = interval.checked_sub(start.elapsed()) {
+            std::thread::sleep(remaining);
+        }
+    }
+    *last = Some(Instant::now());
+}
+
+/// Override the visibility range only while the camera is below the waterline.
+pub fn underwater(
+    mut commands: Commands,
+    world: Res<crate::World>,
+    settings: Res<Graphics>,
+    camera: Query<(Entity, &Transform), With<crate::player::Player>>,
+    mut last: Local<Option<(Entity, bool)>>,
+) {
+    let Ok((id, tf)) = camera.single() else {
+        *last = None;
+        return;
+    };
+    let wet = world.submerged(tf.translation);
+    if *last == Some((id, wet)) && !settings.is_changed() {
+        return;
+    }
+    *last = Some((id, wet));
+    if wet {
+        commands.entity(id).insert(DistanceFog {
+            color: Color::linear_rgb(0.008, 0.17, 0.25),
+            directional_light_color: Color::NONE,
+            falloff: FogFalloff::Linear {
+                start: 0.,
+                end: 14.,
+            },
+            ..default()
+        });
+    } else if settings.fog {
+        commands.entity(id).insert(horizon(settings.distance));
+    } else {
+        commands.entity(id).remove::<DistanceFog>();
     }
 }
 
@@ -312,8 +408,8 @@ pub fn apply(
     if quality_changed {
         shadow_map.size = if settings.quality { 2048 } else { 1024 };
     }
-    if quality_changed || distance_changed {
-        **cascades = crate::lighting::cascades(settings.quality, settings.distance);
+    if quality_changed || distance_changed || fov_changed {
+        **cascades = crate::lighting::cascades(settings.quality, settings.distance, settings.fov);
     }
 
     for (entity, mut camera) in &mut cameras {
@@ -392,7 +488,7 @@ mod tests {
         app.world_mut().spawn(Window::default());
         app.world_mut().spawn((
             DirectionalLight::default(),
-            crate::lighting::cascades(false, 8),
+            crate::lighting::cascades(false, 8, 45),
         ));
         let camera = app
             .world_mut()
@@ -452,6 +548,17 @@ mod tests {
         assert_eq!(world.query::<&SkyShell>().iter(world).count(), 0);
     }
     #[test]
+    fn frame_limit_is_optional_and_cycles_both_ways() {
+        let mut settings: Graphics = ron::from_str("(distance:12)").unwrap();
+        assert_eq!(settings.fps_limit, 0);
+        settings.change_limit(-1);
+        assert_eq!(settings.fps_limit, 240);
+        settings.change_limit(1);
+        assert_eq!(settings.fps_limit, 0);
+        settings.fps_limit = 2;
+        assert_eq!(settings.bounded().fps_limit, 0);
+    }
+    #[test]
     fn settings_round_trip_and_limit_invalid_values() {
         let g = Graphics {
             distance: 9,
@@ -464,6 +571,7 @@ mod tests {
             shader_style: ShaderStyle::Cinematic,
             shadows: false,
             vsync: false,
+            fps_limit: 75,
             fov: 80,
             screen: Screen::Borderless,
             size: (1600, 900),

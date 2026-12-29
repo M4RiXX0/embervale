@@ -35,6 +35,7 @@ pub fn render(
     controls: Res<Controls>,
     mut commands: Commands,
     assets: Res<AssetServer>,
+    mut images: ResMut<Assets<Image>>,
     s: Res<Session>,
     m: Res<Menu>,
     roots: Query<Entity, With<Root>>,
@@ -42,7 +43,7 @@ pub fn render(
     mut scale: ResMut<UiScale>,
     mut previous: Local<Option<View>>,
 ) {
-    if m.page == Page::Play || (s.slot == 0 && m.page != Page::Inventory) {
+    if matches!(m.page, Page::Play | Page::Map) || (s.slot == 0 && m.page != Page::Inventory) {
         if previous.take().is_some() {
             for id in &roots {
                 commands.entity(id).despawn();
@@ -56,10 +57,10 @@ pub fn render(
         Page::Inventory => (1060., 640.),
         Page::Worlds => (850., 700.),
         Page::Create => (740., 780.),
-        Page::Editor => (955., 675.),
+        Page::Editor => (1210., 690.),
         Page::Home => (1050., 710.),
-        Page::Help => (720., 830.),
-        Page::Graphics => (720., 1040.),
+        Page::Help => (720., 890.),
+        Page::Graphics => (720., 1095.),
         Page::Settings => (720., 520.),
         _ => (720., 700.),
     };
@@ -145,11 +146,9 @@ pub fn render(
                 border: UiRect::all(px(1)),
                 ..column(10.)
             },
-            BackgroundColor(Color::srgba(0.038, 0.076, 0.125, 0.97)),
-            BorderRadius::all(px(24)),
-            BorderColor::all(Color::srgb_u8(177, 152, 108)),
+            frame(&assets),
         ))
-        .with_children(|q| ui.page(q, &s, &m));
+        .with_children(|q| ui.page(q, &s, &m, &mut images));
     });
 }
 

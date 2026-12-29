@@ -45,7 +45,11 @@ impl DropItem {
         let n = (dt * 120.).ceil().max(1.) as usize;
         let step = dt / n as f32;
         for _ in 0..n {
-            v.y = (v.y - 20. * step).max(-24.);
+            v.y = if w.submerged(p) {
+                (v.y + 24. * step).clamp(-2., 1.3)
+            } else {
+                (v.y - 20. * step).max(-24.)
+            };
             for axis in [0, 2, 1] {
                 if v[axis] == 0. {
                     continue;

@@ -13,10 +13,15 @@ impl Style<'_> {
             FocusPolicy::Pass,
         ));
     }
-    pub(super) fn editor(&self, p: &mut ChildSpawnerCommands, m: &Menu) {
+    pub(super) fn editor(
+        &self,
+        p: &mut ChildSpawnerCommands,
+        m: &Menu,
+        images: &mut Assets<Image>,
+    ) {
         self.text(p, self.locale.text("editor.title"), 30., CREAM);
         p.spawn(Node {
-            column_gap: px(28),
+            column_gap: px(20),
             ..row()
         })
         .with_children(|q| {
@@ -45,7 +50,13 @@ impl Style<'_> {
                         );
                     }
                 });
-                self.figure(r, 177.);
+                self.figure(r, 160.);
+                self.switch(
+                    r,
+                    !m.hide_outfit,
+                    Action::ToggleOutfit,
+                    self.locale.text("editor.outfit"),
+                );
                 let base = m.preview.race.pools(1);
                 self.text(
                     r,
@@ -59,6 +70,38 @@ impl Style<'_> {
                     self.text(t, self.locale.text("editor.rotate"), 18., CREAM);
                     self.button(t, ">", Action::Turn(0.45), false, 52.);
                 });
+            });
+            q.spawn(column(6.)).with_children(|r| {
+                r.spawn((
+                    ImageNode::new(images.add(crate::vitals::head_image(m.preview))),
+                    Node {
+                        width: px(112),
+                        height: px(112),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb_u8(20, 45, 70)),
+                    BorderRadius::MAX,
+                ));
+                for (i, (heading, choices)) in crate::avatar::FEATURES.iter().enumerate() {
+                    self.text(r, self.locale.text(heading), 16., GOLD);
+                    r.spawn(row()).with_children(|t| {
+                        self.button(t, "<", Action::Feature(i, -1), false, 40.);
+                        t.spawn(Node {
+                            width: px(130),
+                            justify_content: JustifyContent::Center,
+                            ..default()
+                        })
+                        .with_children(|label| {
+                            self.text(
+                                label,
+                                self.locale.text(choices[m.preview.styles[i]]),
+                                17.,
+                                CREAM,
+                            );
+                        });
+                        self.button(t, ">", Action::Feature(i, 1), false, 40.);
+                    });
+                }
             });
             q.spawn(column(13.)).with_children(|r| {
                 for (i, (title, palette)) in m.preview.palettes().into_iter().enumerate() {
@@ -118,7 +161,7 @@ impl Style<'_> {
             self.button(
                 q,
                 self.locale.text("common.cancel"),
-                Action::Open(Page::Home),
+                Action::Back(Page::Home),
                 false,
                 196.,
             );

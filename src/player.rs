@@ -5,6 +5,38 @@ use crate::{
 };
 use bevy::{input::mouse::AccumulatedMouseMotion, prelude::*, window::CursorOptions};
 
+#[derive(Component)]
+pub struct Shadow;
+
+pub fn contact_shadow(
+    camera: Single<(&Transform, &Player), Without<Shadow>>,
+    mut shadow: Single<(&mut Transform, &mut Visibility), With<Shadow>>,
+    world: Res<World>,
+    session: Res<Session>,
+    menu: Res<crate::menu::Menu>,
+) {
+    let (tf, player) = *camera;
+    let (tr, vis) = &mut *shadow;
+    let foot = player.feet(tf);
+    let start = (foot - Vec3::Y * 0.06).floor().as_ivec3();
+    let ground = (!session.menu && !menu.hide_hud)
+        .then(|| {
+            (0..=3)
+                .map(|n| start - IVec3::Y * n)
+                .find(|p| world.solid(*p))
+        })
+        .flatten();
+    let Some(block) = ground else {
+        vis.set_if_neq(Visibility::Hidden);
+        return;
+    };
+    let y = block.y as f32 + 1.;
+    let size = (1. - (foot.y - y) * 0.25).clamp(0.25, 1.);
+    tr.translation = Vec3::new(foot.x, y + 0.006, foot.z);
+    tr.scale = Vec3::new(size, 1., size);
+    vis.set_if_neq(Visibility::Inherited);
+}
+
 const EYE: f32 = 1.62;
 const BODY_HEIGHT: f32 = 1.8;
 const DUCK: f32 = 0.4;
@@ -36,6 +68,20 @@ enum Rest {
     Lying,
 }
 impl Player {
+    fn feet(&self, tf: &Transform) -> Vec3 {
+        let forward = -(Quat::from_rotation_y(tf.rotation.to_euler(EulerRot::YXZ).0) * Vec3::Z);
+        tf.translation
+            - Vec3::Y * (EYE - self.lowering())
+            - forward
+                * if self.rest == Rest::None {
+                    0.02 + 0.40 * (-tf.forward().y).clamp(0., 1.).powi(3)
+                } else {
+                    0.24
+                }
+    }
+    pub fn swimming(&self, world: &World, eye: Vec3) -> bool {
+        !self.flying && world.submerged(eye - Vec3::Y * (1.15 - self.stature))
+    }
     pub fn lowering(&self) -> f32 {
         self.stature + self.pose_drop()
     }
@@ -175,14 +221,15 @@ pub fn movement(
     }
     let dt = time.delta_secs().min(0.05);
     let down = |action| controls.down(&keys, action);
-    let duck = down(Crouch) && !state.flying;
+    let swimming = state.swimming(&world, transform.translation);
+    let duck = down(Crouch) && !state.flying && !swimming;
 
     let axis = |a, b| f32::from(down(a)) - f32::from(down(b));
     let mut wish =
         Quat::from_rotation_y(state.yaw) * Vec3::new(axis(Right, Left), 0., axis(Back, Forward));
     let jump = controls.tap(&keys, Jump);
     let mut rest = state.rest;
-    if state.flying || !state.grounded || duck || jump || wish != Vec3::ZERO {
+    if swimming || state.flying || !state.grounded || duck || jump || wish != Vec3::ZERO {
         rest = Rest::None;
     } else {
         for (key, pose) in [(Sit, Rest::Sitting), (Lie, Rest::Lying)] {
@@ -196,7 +243,7 @@ pub fn movement(
     if state.rest != Rest::None {
         wish = Vec3::ZERO;
     }
-    if !state.flying && jump && state.grounded && state.rest == Rest::None {
+    if !swimming && !state.flying && jump && state.grounded && state.rest == Rest::None {
         state.velocity = 8.;
         state.grounded = false;
     }
@@ -206,6 +253,13 @@ pub fn movement(
         state.recovery(),
     );
     let speed = match (state.flying, boost) {
+        (false, _) if swimming => {
+            if boost {
+                4.2
+            } else {
+                2.6
+            }
+        }
         (false, _) if state.crouched => 1.8,
         (false, false) => WALK,
         (false, true) => SPRINT,
@@ -220,6 +274,16 @@ pub fn movement(
     for _ in 0..steps {
         state.velocity = if state.flying {
             vertical
+        } else if swimming {
+            let surface = crate::world::SEA as f32 + 0.55 - state.stature;
+            let target = if down(Jump) {
+                8.
+            } else if down(Crouch) {
+                -3.4
+            } else {
+                ((surface - transform.translation.y) * 5.).clamp(-1.5, 2.4)
+            };
+            state.velocity.clamp(-4., 8.).lerp(target, step * 12.)
         } else {
             (state.velocity - 24. * step).max(-40.)
         };
@@ -317,14 +381,7 @@ pub fn pose_body(
         Quat::from_rotation_y(tf.rotation.to_euler(EulerRot::YXZ).0 + std::f32::consts::PI);
     let hip = look.legs() * UNIT;
     let forward = facing * Vec3::Z;
-    let feet = tf.translation
-        - Vec3::Y * (EYE - player.lowering())
-        - forward
-            * if player.rest == Rest::None {
-                0.02 + 0.40 * (-tf.forward().y).clamp(0., 1.).powi(3)
-            } else {
-                0.24
-            };
+    let feet = player.feet(tf);
     let stride = gait.phase.sin() * gait.amplitude;
     for (mut mesh, mut tr, &side, right) in &mut arms {
         if session.menu {
@@ -344,7 +401,7 @@ pub fn pose_body(
         }
     }
     for (part, mut mesh, mut tr, mut visibility) in &mut parts {
-        visibility.set_if_neq(if session.menu {
+        visibility.set_if_neq(if session.menu || menu.hide_hud {
             Visibility::Hidden
         } else {
             Visibility::Inherited
@@ -441,6 +498,68 @@ mod tests {
             entity.get::<Transform>().unwrap().translation - start,
             entity.get::<Player>().unwrap().clone(),
         )
+    }
+
+    #[test]
+    fn dive_float_and_climb_onto_shore() {
+        let mut app = App::new();
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_millis(16));
+        let mut keys = ButtonInput::default();
+        keys.press(KeyCode::ShiftLeft);
+        let mut world = World::generate(0, default());
+        for x in -5..=0 {
+            world.set(IVec3::new(x, -1, -31), Some(crate::world::Block::Sand));
+        }
+        app.init_resource::<Controls>()
+            .insert_resource(time)
+            .insert_resource(keys)
+            .insert_resource(world)
+            .insert_resource(Session {
+                stats: crate::game::Stats {
+                    hp: 20,
+                    ..default()
+                },
+                ..default()
+            })
+            .add_systems(Update, movement);
+        app.world_mut().spawn(CursorOptions {
+            visible: false,
+            ..default()
+        });
+        let id = app
+            .world_mut()
+            .spawn((Transform::from_xyz(-5.5, 0.55, -30.5), Player::default()))
+            .id();
+        let pos = |app: &App| {
+            app.world()
+                .entity(id)
+                .get::<Transform>()
+                .unwrap()
+                .translation
+        };
+        for _ in 0..40 {
+            app.update();
+        }
+        assert!(pos(&app).y < -0.5);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::ShiftLeft);
+        for _ in 0..120 {
+            app.update();
+        }
+        assert!((pos(&app).y - 0.55).abs() < 0.1);
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::Space);
+        keys.press(KeyCode::KeyD);
+        for _ in 0..40 {
+            app.update();
+        }
+        assert!(
+            pos(&app).x > -4.7 && pos(&app).y >= EYE - 0.01,
+            "{:?}",
+            pos(&app)
+        );
     }
 
     #[test]

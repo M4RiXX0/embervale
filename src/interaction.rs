@@ -316,7 +316,29 @@ pub fn edit_blocks(
         aim.0 = None;
         return;
     }
-    let Some((hit, empty)) = world.raycast(camera.translation, *camera.forward(), 6.) else {
+    let ray = world.raycast(camera.translation, *camera.forward(), 6.);
+    if !s.stats.creative && mouse.just_pressed(MouseButton::Right) {
+        if let Some((hit, _)) = ray
+            && world.block(hit).is_some_and(|b| b.fruit().is_some())
+        {
+            match world.pick_berries(hit, &mut s.stats.pack) {
+                Ok(()) => {
+                    let xp = s.stats.practice(game::Discipline::Farm, 4);
+                    s.reward(xp, "biome.harvest");
+                }
+                Err(msg) => s.notify(msg),
+            }
+            return;
+        }
+        if s.stats.at(s.stats.selected).is_some_and(Block::food)
+            && !ray.is_some_and(|(hit, _)| world.block(hit) == Some(Block::Chest))
+        {
+            let msg = s.stats.eat_berries();
+            s.notify(msg);
+            return;
+        }
+    }
+    let Some((hit, empty)) = ray else {
         aim.0 = None;
         return;
     };
@@ -344,11 +366,9 @@ pub fn edit_blocks(
             && world.block(empty).is_none()
             && !player::overlaps(camera.translation, empty, player.lowering())
         {
-            let Some(item) = s
-                .stats
-                .at(s.stats.selected)
-                .filter(|b| b.placeable() || b.sapling() || (s.stats.creative && b.gather()))
-            else {
+            let Some(item) = s.stats.at(s.stats.selected).filter(|b| {
+                b.placeable() || b.sapling() || b.flora() || (s.stats.creative && b.gather())
+            }) else {
                 return;
             };
             if item.sapling() {
@@ -357,7 +377,9 @@ pub fn edit_blocks(
                     return;
                 }
             } else {
-                if item.gather() && !world.solid(empty - IVec3::Y) {
+                if item.gather()
+                    && (!world.solid(empty - IVec3::Y) || world.submerged(empty.as_vec3()))
+                {
                     return;
                 }
                 world.set(empty, Some(item));
@@ -411,7 +433,7 @@ pub fn edit_blocks(
             };
             let duration = match block {
                 b if b.log() || b.fallen() => 2.7,
-                Block::Stone | Block::Bricks => 1.55,
+                Block::Stone | Block::Bricks | Block::Sandstone => 1.55,
                 Block::Planks | Block::Chest => 1.05,
                 b if b.leaf() => 0.6,
                 b if b.gather() => 0.1,

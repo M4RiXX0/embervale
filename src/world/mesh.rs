@@ -339,6 +339,7 @@ impl World {
     pub fn mesh_snapshot(&self, chunk: IVec2) -> Self {
         let mut copy = Self {
             seed: self.seed,
+            biomes: self.biomes,
             settings: self.settings,
             ..default()
         };
@@ -432,7 +433,7 @@ impl World {
                             if in_crown(u - x, v - z)
                                 && let Some((c, _)) = &mut columns[(u + v * stride) as usize]
                             {
-                                Self::grow(c, h, u - x, v - z);
+                                forest_column(c, h.0, h.1, u - x, v - z, distant);
                             }
                         }
                     }
@@ -459,6 +460,17 @@ impl World {
             e.and_then(|m| m.get(&p.y))
                 .copied()
                 .unwrap_or_else(|| c.block(p.y))
+        };
+        // Use the same corner tint for adjacent faces and neighbouring chunks.
+        let pigment = |tile: Tile, point: Vec3, shade: u8| {
+            if !matches!(tile, Tile::GrassTop | Tile::GrassSide) {
+                return [shade, shade, shade, 255];
+            }
+            let rgb = columns[index(point.as_ivec3().xz())]
+                .as_ref()
+                .map_or([255; 3], |(col, _)| col.biome.grass_tint());
+            let [r, g, b] = rgb.map(|c| ((c as u16 * shade as u16 + 127) / 255) as u8);
+            [r, g, b, 255]
         };
         let shaped = |p: IVec3, b: Block| {
             if b.fallen() {
@@ -672,7 +684,7 @@ impl World {
                             positions.push((p.as_vec3() + local).to_array());
                             normals.push(normal.as_vec3().to_array());
                             let shade = (brightness[index] * 255.).round() as u8;
-                            colors.push([shade, shade, shade, 255]);
+                            colors.push(pigment(tile, p.as_vec3() + local, shade));
                             uvs.push(tile.uv(index));
                         }
                         // Choose the diagonal that reduces interpolation artifacts in voxel AO.
@@ -694,7 +706,7 @@ impl World {
                 let start = positions.len() as u32;
                 positions.extend([p, p + u, p + u + v, p + v].map(|q| q.to_array()));
                 normals.extend([normal; 4]);
-                colors.extend([[255; 4]; 4]);
+                colors.extend([p, p + u, p + u + v, p + v].map(|q| pigment(tile, q, 255)));
                 uvs.extend([0, 1, 2, 3].map(|i| tile.repeated(i, h, w)));
                 indices.extend([0, 1, 2, 0, 2, 3].map(|i| start + i));
             });

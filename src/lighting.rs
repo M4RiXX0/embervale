@@ -87,19 +87,26 @@ pub fn setup(
             angular_size: 0.025,
             intensity: 1.,
         },
-        cascades(false, 8),
+        cascades(settings.quality, settings.distance, settings.fov),
         Transform::from_translation(sun_direction(0.65)).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 }
-pub fn cascades(quality: bool, distance: i32) -> bevy::light::CascadeShadowConfig {
+pub fn cascades(quality: bool, distance: i32, fov: i32) -> bevy::light::CascadeShadowConfig {
+    // At wide angles a fixed depth makes the outer cascade cover nearly the
+    // entire loaded world. Bound its vertical half-span in performance mode.
+    let reach = if quality {
+        100.
+    } else {
+        (48. / (0.5 * (fov as f32).to_radians()).tan()).min(72.)
+    };
     CascadeShadowConfigBuilder {
         num_cascades: if quality { 4 } else { 2 },
-        first_cascade_far_bound: if quality { 12. } else { 18. },
-        maximum_distance: ((distance * crate::world::CHUNK) as f32).min(if quality {
-            100.
+        first_cascade_far_bound: if quality {
+            12.
         } else {
-            72.
-        }),
+            (reach * 0.25).max(12.)
+        },
+        maximum_distance: ((distance * crate::world::CHUNK) as f32).min(reach),
         ..default()
     }
     .build()
@@ -159,8 +166,14 @@ fn shadow_range_tracks_visible_terrain() {
     for (quality, distance, n, far) in
         [(false, 2, 2, 32.), (false, 24, 2, 72.), (true, 24, 4, 100.)]
     {
-        let c = cascades(quality, distance);
+        let c = cascades(quality, distance, 45);
         assert_eq!(c.bounds.len(), n);
         assert!((c.bounds[n - 1] - far).abs() < 0.01);
     }
+    let wide = cascades(false, 12, 100);
+    assert!((40.0..41.0).contains(&wide.bounds[1]));
+    assert_eq!(
+        cascades(true, 12, 100).bounds,
+        cascades(true, 12, 45).bounds
+    );
 }

@@ -1,0 +1,128 @@
+"""Generate Embervale's 32 px terrain and botanical sprites."""
+from pathlib import Path
+from random import Random
+from PIL import Image, ImageDraw
+
+root = Path(__file__).resolve().parents[1] / "assets/textures"
+rng = Random(829)
+blocks = root / "blocks"
+
+def canvas():
+    global im, draw
+    im = Image.new("RGBA", (32, 32))
+    draw = ImageDraw.Draw(im)
+
+def save(name, item=False):
+    im.save((root / "items" if item else blocks) / (name + ".png"))
+
+for name, colors in [
+    ("sand", ["#dfb975","#eecb88","#f9db98","#ffebb1","#c39866"]),
+    ("snow", ["#cddff4","#e3eefa","#eef8ff","#ffffff","#b8d5f3"]),
+    ("sandstone", ["#c58a56","#dda666","#edbd77","#ffd798","#aa7049"]),
+]:
+    canvas()
+    draw.rectangle((0,0,31,31), colors[1])
+    for i in range(225):
+        x,y = rng.randrange(32),rng.randrange(32)
+        w,h = rng.choice([(2,1),(3,2),(1,1),(1,1)])
+        draw.rectangle((x,y,x+w-1,y+h-1),rng.choice(colors[:4]))
+    for i in range(28):
+        x,y = rng.randrange(32),rng.randrange(32)
+        draw.point((x,y),colors[4])
+        draw.point((x,y-1),colors[3])
+    if name == "sandstone":
+        for y in range(0,32,8):
+            draw.line((0,y,31,y),colors[4])
+            draw.line((0,y+1,31,y+1),colors[3])
+            for x in range((y+3)%16,32,16):
+                draw.line((x,y,x,y+7),colors[4])
+                draw.line((x+1,y+1,x+1,y+6),colors[2])
+    save(name)
+
+leaf = ["#173e2c","#276040","#438237","#69a637","#a2d84a"]
+def stem(x,y,base):
+    draw.line((base,31,x,y),leaf[1],3)
+    draw.line((base-1,31,x-1,y),leaf[3])
+    for direction in [-1,1]:
+        t=(y+31)//2+direction*2
+        a=(x+base)//2
+        draw.polygon([(a,t+3),(a+direction*7,t-4),(a+direction*6,t+1)],leaf[2])
+        draw.line((a,t+2,a+direction*6,t-3),leaf[4])
+
+for name, rim, mid, light in [
+    ("poppy","#8a1835","#ed2c38","#ff7347"),
+    ("daisy","#afb2d9","#fff6d2","#ffffff"),
+    ("cornflower","#313681","#4b6de8","#92bbff")
+]:
+    canvas()
+    for x,y,base in [(9,15,13),(23,11,19),(14,6,16)]:
+        stem(x,y,base)
+        for dx,dy in [(0,-3),(-3,0),(0,3),(3,0),(-2,-2),(2,2)]:
+            a,b=x+dx,y+dy
+            draw.rectangle((a-2,b-2,a+2,b+2),rim)
+            draw.rectangle((a-2,b-2,a+1,b+1),mid)
+            draw.line((a-1,b-2,a+1,b-2),light)
+        draw.rectangle((x-2,y-2,x+2,y+2),"#6b2334" if name=="poppy" else "#e19529")
+        draw.rectangle((x-1,y-2,x+1,y),"#ffda53")
+    save(name)
+
+canvas()
+for x,y in [(5,9),(12,4),(22,7),(27,13),(16,11)]:
+    draw.line((x,31,x,y),"#948136",2)
+    draw.rectangle((x-1,y-4,x+1,y+3),"#6d381d")
+    draw.line((x-1,y-4,x-1,y+1),"#db9740")
+    for d in (-1,1):
+        draw.polygon([(x,31),(x+6*d,y+4),(x+2*d,30)],rng.choice(leaf[1:]))
+save("reed")
+
+canvas()
+for x,y in [(5,11),(28,12),(17,3),(3,21),(27,22)]:
+    for i in range(8):
+        a,b=round(16+(x-16)*i/8),round(31+(y-31)*i/8)
+        for d in (-1,1):
+            draw.line((a,b,a+d*(6-i//2),b-4),leaf[1+i//3],3)
+            draw.line((a,b-1,a+d*(6-i//2),b-5),leaf[2+i//3])
+    draw.line((16,31,x,y),leaf[4])
+save("fern")
+
+canvas()
+for x,y,w in [(11,9,10),(23,18,8)]:
+    draw.rectangle((x-3,y,x+3,31),"#be885c")
+    draw.rectangle((x-2,y,x+1,31),"#ffe7b5")
+    draw.ellipse((x-w,y-7,x+w,y+5),"#6d3221")
+    draw.ellipse((x-w+1,y-7,x+w-2,y+1),"#b75429")
+    draw.line((x-w+4,y-4,x-1,y-5),"#fa9953",2)
+save("mushroom")
+
+def berry(x,y,size,palette):
+    a,b,c,d=palette
+    draw.ellipse((x-size,y-size,x+size,y+size),a)
+    draw.ellipse((x-size+1,y-size,x+size-1,y+size-2),b)
+    draw.ellipse((x-size+1,y-size+1,x,y),c)
+    draw.point((x-1,y-1),d)
+
+canvas()
+for x,y in [(15,6),(8,17),(25,12),(19,17)]:
+    draw.line((16,31,x,y),"#694326",3)
+for i in range(106):
+    x,y=rng.randint(3,28),rng.randint(5,26)
+    if (x-16)**2+(y-17)**2>175: continue
+    n=rng.choice([0,1,1,2])
+    draw.rectangle((x-3,y-3,x+3,y+3),leaf[n])
+    draw.rectangle((x-3,y-3,x+1,y+1),leaf[n+1])
+    draw.line((x-2,y-3,x,y-3),leaf[n+2])
+save("bush")
+for name,colors in [("raspberry",["#761e3e","#eb1a47","#ff785f","#ffdbad"]),
+                    ("blueberry",["#29214c","#4d54d0","#859fff","#e1eaff"])]:
+    canvas()
+    im.alpha_composite(Image.open(blocks/"bush.png"))
+    for x,y in [(6,14),(14,9),(21,15),(10,22),(25,22),(18,24)]:
+        berry(x,y,2,colors)
+        berry(x+3,y+2,2,colors)
+    save(name+"_bush")
+    canvas()
+    draw.polygon([(16,15),(4,3),(13,4),(17,9),(24,2),(29,2),(24,10)],leaf[2])
+    draw.line((13,9,23,4),leaf[4],2)
+    for x,y in [(10,16),(22,16),(16,23)]:
+        berry(x,y,7,colors)
+    save(name,True)

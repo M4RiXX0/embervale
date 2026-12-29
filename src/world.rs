@@ -1,5 +1,8 @@
 use crate::textures::Tile;
+mod biomes;
 mod mesh;
+pub mod water;
+pub(crate) use biomes::Biome;
 mod windfall;
 pub use windfall::DownTree;
 mod trees;
@@ -91,6 +94,20 @@ pub enum Block {
     SpadeHead,
     SwordBlade,
     KnifeBlade,
+    Sand,
+    Sandstone,
+    Snow,
+    Poppy,
+    Daisy,
+    Cornflower,
+    Fern,
+    Reed,
+    Bush,
+    RaspberryBush,
+    BlueberryBush,
+    Mushroom,
+    Raspberry,
+    Blueberry,
     Pickaxe,
     Axe,
     Shovel,
@@ -124,7 +141,7 @@ impl Block {
     pub fn stackable(self) -> bool {
         (self as usize) < Self::Pickaxe as usize
     }
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 58] = [
         Self::Grass,
         Self::Dirt,
         Self::Stone,
@@ -152,6 +169,20 @@ impl Block {
         Self::SpadeHead,
         Self::SwordBlade,
         Self::KnifeBlade,
+        Self::Sand,
+        Self::Sandstone,
+        Self::Snow,
+        Self::Poppy,
+        Self::Daisy,
+        Self::Cornflower,
+        Self::Fern,
+        Self::Reed,
+        Self::Bush,
+        Self::RaspberryBush,
+        Self::BlueberryBush,
+        Self::Mushroom,
+        Self::Raspberry,
+        Self::Blueberry,
         Self::Pickaxe,
         Self::Axe,
         Self::Shovel,
@@ -171,7 +202,11 @@ impl Block {
         Self::IronBoots,
     ];
     pub fn placeable(self) -> bool {
-        (self as usize) <= Self::Chest as usize || self.log() || self.leaf() || self.fallen()
+        (self as usize) <= Self::Chest as usize
+            || matches!(self, Self::Sand | Self::Snow | Self::Sandstone)
+            || self.log()
+            || self.leaf()
+            || self.fallen()
     }
     pub fn log(self) -> bool {
         matches!(self, Self::Wood | Self::Birch | Self::Spruce)
@@ -189,13 +224,41 @@ impl Block {
         )
     }
     pub fn catalog(self) -> bool {
-        self.placeable() || self.gather()
+        self.placeable() || self.gather() || self.food()
     }
     pub fn gather(self) -> bool {
-        self.sapling() || matches!(self, Self::Stick | Self::Pebble | Self::Tuft)
+        self.sapling() || self.flora() || matches!(self, Self::Stick | Self::Pebble | Self::Tuft)
+    }
+    pub fn flora(self) -> bool {
+        matches!(
+            self,
+            Self::Poppy
+                | Self::Daisy
+                | Self::Cornflower
+                | Self::Fern
+                | Self::Reed
+                | Self::Bush
+                | Self::RaspberryBush
+                | Self::BlueberryBush
+                | Self::Mushroom
+        )
+    }
+    pub fn fruit(self) -> Option<Block> {
+        match self {
+            Self::RaspberryBush => Some(Self::Raspberry),
+            Self::BlueberryBush => Some(Self::Blueberry),
+            _ => None,
+        }
+    }
+    pub fn food(self) -> bool {
+        matches!(self, Self::Blueberry | Self::Raspberry)
     }
     fn bounds(self) -> Vec3 {
         match self {
+            Self::Reed => Vec3::new(0.85, 1., 0.85),
+            Self::Mushroom => Vec3::new(0.48, 0.42, 0.48),
+            Self::Daisy | Self::Poppy | Self::Cornflower => Vec3::new(0.55, 0.67, 0.55),
+            Self::Fern => Vec3::new(0.85, 0.78, 0.85),
             Self::Stick => Vec3::new(1., 0.06, 1.),
             Self::Pebble => Vec3::new(13. / 32., 6. / 32., 13. / 32.),
             b if b.sapling() => Vec3::new(0.78, 0.9, 0.78),
@@ -206,6 +269,20 @@ impl Block {
 
     pub fn name_key(self) -> &'static str {
         match self {
+            Self::Sand => "item.sand",
+            Self::Sandstone => "item.sandstone",
+            Self::Snow => "item.snow",
+            Self::Poppy => "item.poppy",
+            Self::Daisy => "item.daisy",
+            Self::Cornflower => "item.cornflower",
+            Self::Fern => "item.fern",
+            Self::Reed => "item.reed",
+            Self::Bush => "item.bush",
+            Self::RaspberryBush => "item.raspberry_bush",
+            Self::BlueberryBush => "item.blueberry_bush",
+            Self::Mushroom => "item.mushroom",
+            Self::Raspberry => "item.raspberry",
+            Self::Blueberry => "item.blueberry",
             Self::Grass => "item.grass",
             Self::Dirt => "item.dirt",
             Self::Stone => "item.stone",
@@ -253,6 +330,20 @@ impl Block {
             Self::Grass if normal == IVec3::Y => Tile::GrassTop,
             Self::Grass if normal == IVec3::NEG_Y => Tile::Dirt,
             Self::Grass => Tile::GrassSide,
+            Self::Sand => Tile::Sand,
+            Self::Sandstone => Tile::Sandstone,
+            Self::Snow => Tile::Snow,
+            Self::Poppy => Tile::Poppy,
+            Self::Daisy => Tile::Daisy,
+            Self::Cornflower => Tile::Cornflower,
+            Self::Fern => Tile::Fern,
+            Self::Reed => Tile::Reed,
+            Self::Bush => Tile::Bush,
+            Self::RaspberryBush => Tile::RaspberryBush,
+            Self::BlueberryBush => Tile::BlueberryBush,
+            Self::Mushroom => Tile::Mushroom,
+            Self::Raspberry => Tile::Raspberry,
+            Self::Blueberry => Tile::Blueberry,
             Self::Dirt => Tile::Dirt,
             Self::Stone => Tile::Stone,
             Self::Wood if normal.y != 0 => Tile::LogTop,
@@ -295,9 +386,11 @@ impl Block {
 pub struct World {
     pub settings: Settings,
     seed: Option<u32>,
+    pub(crate) biomes: bool,
     // Only edited columns persist, including explicit air in excavations.
     pub edits: HashMap<IVec2, std::collections::BTreeMap<i32, Option<Block>>>,
     pub dirty: HashSet<IVec2>,
+    pub map_dirty: HashSet<IVec2>,
     pub forest: Forest,
     pub depleted: HashSet<IVec3>,
 }
@@ -309,6 +402,7 @@ pub fn chunk_of(p: IVec3) -> IVec2 {
 #[derive(Default)]
 struct Column {
     rocky: bool,
+    biome: Biome,
     height: Option<i32>,
     features: Vec<(i32, Block)>,
 }
@@ -317,7 +411,13 @@ impl Column {
         if let Some(h) = self.height
             && y <= h
         {
-            return Some(if self.rocky {
+            return Some(if self.biome.sandy() && y >= h - 2 {
+                Block::Sand
+            } else if self.biome.sandy() && y >= h - 5 {
+                Block::Sandstone
+            } else if self.biome == Biome::Peaks && y == h {
+                Block::Snow
+            } else if self.rocky {
                 Block::Stone
             } else if y == h {
                 Block::Grass
@@ -343,6 +443,7 @@ fn hash(seed: u32, x: i32, z: i32) -> u32 {
 // Cache only generated terrain. Each worker has a bounded, direct-mapped table;
 // the key includes generation settings, so switching worlds needs no flush.
 struct CachedColumn {
+    biomes: bool,
     seed: u32,
     settings: Settings,
     pos: IVec2,
@@ -355,13 +456,16 @@ const GROUND_SIDE: usize = 32;
 const GROUND_SIZE: usize = GROUND_SIDE * GROUND_SIDE;
 const TREE_SIZE: usize = 128;
 struct CachedGround {
+    biomes: bool,
     seed: u32,
     settings: Settings,
     pos: IVec2,
     height: i32,
     rocky: bool,
+    biome: Biome,
 }
 struct CachedTree {
+    biomes: bool,
     seed: u32,
     settings: Settings,
     pos: IVec2,
@@ -408,6 +512,7 @@ impl World {
         assert!(settings.valid());
         Self {
             seed: Some(seed),
+            biomes: true,
             settings,
             ..default()
         }
@@ -441,6 +546,9 @@ impl World {
     fn height(&self, seed: u32, p: IVec2) -> i32 {
         let noise = |size, salt| self.noise(seed, p, size, salt);
         let land = noise(96, 123);
+        if self.biomes {
+            return self.landform(seed, p, land).0;
+        }
         let ridges = land.max(0.).powi(2);
         let folds = noise(28, 456);
         let erosion = noise(10, 789);
@@ -453,6 +561,14 @@ impl World {
             .round() as i32
     }
     fn column(&self, p: IVec2) -> Column {
+        let mut c = self.landscape(p);
+        if let Some(seed) = self.seed {
+            self.scatter(&mut c, seed, p);
+        }
+        c
+    }
+    // A map sample includes trees but never non-solid flowers or pickups.
+    fn landscape(&self, p: IVec2) -> Column {
         let Some(seed) = self.seed else {
             return Column::default();
         };
@@ -467,12 +583,21 @@ impl World {
                 }
             }
         }
-        self.scatter(&mut c, seed, p);
         c
     }
     fn ground(&self, seed: u32, p: IVec2) -> Column {
+        if self.biomes {
+            let (h, biome) = self.landform(seed, p, self.noise(seed, p, 96, 123));
+            return Column {
+                height: Some(h),
+                biome,
+                rocky: biome == Biome::Peaks,
+                ..default()
+            };
+        }
         let h = self.height(seed, p);
         Column {
+            biome: Biome::Legacy,
             rocky: h > 16
                 && p.abs().max_element() > 5
                 && h > 20 + (self.noise(seed, p, 7, 991) * 5.) as i32,
@@ -485,6 +610,7 @@ impl World {
         GROUND_COLUMNS.with_borrow_mut(|table| {
             let slot = &mut table[index];
             if let Some(entry) = slot
+                && entry.biomes == self.biomes
                 && entry.seed == seed
                 && entry.settings == self.settings
                 && entry.pos == p
@@ -492,11 +618,14 @@ impl World {
                 return Column {
                     height: Some(entry.height),
                     rocky: entry.rocky,
+                    biome: entry.biome,
                     ..default()
                 };
             }
             let column = self.ground(seed, p);
             *slot = Some(CachedGround {
+                biomes: self.biomes,
+                biome: column.biome,
                 seed,
                 settings: self.settings,
                 pos: p,
@@ -517,6 +646,7 @@ impl World {
         TREE_ROOTS.with_borrow_mut(|table| {
             let slot = &mut table[index];
             if let Some(entry) = slot
+                && entry.biomes == self.biomes
                 && entry.seed == seed
                 && entry.settings == self.settings
                 && entry.pos == root
@@ -525,6 +655,7 @@ impl World {
             }
             let tree = self.tree_candidate(seed, root);
             *slot = Some(CachedTree {
+                biomes: self.biomes,
                 seed,
                 settings: self.settings,
                 pos: root,
@@ -535,13 +666,20 @@ impl World {
     }
     fn tree_candidate(&self, seed: u32, root: IVec2) -> Option<(i32, u32)> {
         let variant = hash(seed ^ 521, root.x, root.y);
-        let forest = self.noise(seed, root, 38, 772);
-        let density = (0.53 + forest * 1.25).clamp(0.045, 0.98);
+
+        let ground = self.cached_ground(seed, root);
+        let density = match ground.biome {
+            Biome::Legacy => (0.53 + self.noise(seed, root, 38, 772) * 1.25).clamp(0.045, 0.98),
+            Biome::Meadow => 0.045,
+            Biome::Grove => 0.64,
+            Biome::Forest | Biome::Taiga => 0.89,
+            _ => return None,
+        };
         if (variant & 255) as f32 >= density * 256. {
             return None;
         }
-        let h = self.height(seed, root);
-        if h >= 19 || self.cached_ground(seed, root).rocky {
+        let h = ground.height.unwrap();
+        if h >= 19 || ground.rocky {
             return None;
         }
         let v = variant >> 8;
@@ -571,7 +709,9 @@ impl World {
             }
         }
         let climate = self.noise(seed, root, 46, 903);
-        let species = if h > 10 || climate < -0.24 {
+        let species = if ground.biome == Biome::Grove {
+            1
+        } else if ground.biome == Biome::Taiga || h > 10 || climate < -0.24 {
             2
         } else if climate > 0.34 {
             1
@@ -585,11 +725,17 @@ impl World {
         Some((h, v | species << 24))
     }
     fn grow(c: &mut Column, (h, variant): (i32, u32), dx: i32, dz: i32) {
-        forest_column(c, h, variant, dx, dz);
+        forest_column(c, h, variant, dx, dz, false);
     }
     fn scatter(&self, c: &mut Column, seed: u32, p: IVec2) {
         let y = c.height.unwrap() + 1;
         if c.block(y).is_none() {
+            if self.biomes && p.abs().max_element() > 3 {
+                if let Some(b) = self.vegetation(seed, p, c) {
+                    c.features.push((y, b));
+                }
+                return;
+            }
             // One complete starter set on either side of the spawn clearing.
             let find = match (p.x.abs(), p.y) {
                 (0, 0) => None,
@@ -617,6 +763,29 @@ impl World {
                 c.features.push((y, b));
             }
         }
+    }
+    /// Highest solid surface, including trees, excavations and placed blocks.
+    pub fn map_surface(&self, pos: IVec2) -> Option<(i32, Block, Biome)> {
+        let p = self.settings.canonical(IVec3::new(pos.x, 0, pos.y))?.xz();
+        let col = self.landscape(p);
+        let edits = self.edits.get(&p);
+        let ceiling = col
+            .height
+            .into_iter()
+            .chain(col.features.iter().map(|t| t.0))
+            .chain(edits.and_then(|e| e.keys().next_back().copied()))
+            .max()?;
+        for y in (MIN_Y..=ceiling).rev() {
+            if let Some(b) = edits
+                .and_then(|e| e.get(&y))
+                .copied()
+                .unwrap_or_else(|| col.block(y))
+                && b.placeable()
+            {
+                return Some((y, b, col.biome));
+            }
+        }
+        None
     }
     pub fn spawn(&self) -> Vec3 {
         // Empty sky above the spawn column cannot contain a landing surface.
@@ -653,6 +822,7 @@ impl World {
         COLUMNS.with_borrow_mut(|table| {
             let slot = &mut table[index];
             if let Some(entry) = slot
+                && entry.biomes == self.biomes
                 && entry.seed == seed
                 && entry.settings == self.settings
                 && entry.pos == pos
@@ -662,6 +832,7 @@ impl World {
             let column = self.column(pos);
             let result = column.block(p.y);
             *slot = Some(CachedColumn {
+                biomes: self.biomes,
                 seed,
                 settings: self.settings,
                 pos,
@@ -692,6 +863,7 @@ impl World {
         }
         // A log or leaf replaced by a builder is no longer part of a wild tree.
         let prune = prune_twigs && block.is_none() && self.block(p).is_some_and(Block::log);
+        self.map_dirty.insert(p.xz());
         self.forest.forget(p);
         if !block.is_some_and(|b| b.log() || b.leaf() || b.gather())
             && self.column(p.xz()).block(p.y) == block

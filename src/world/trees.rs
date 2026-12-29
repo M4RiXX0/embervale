@@ -17,6 +17,7 @@ pub(super) fn in_crown(x: i32, z: i32) -> bool {
 }
 pub(super) const FALLEN: u32 = 1 << 28;
 const STEP: f32 = 20.;
+const REGROW_SECONDS: f32 = 75.;
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Bud {
     variant: u32,
@@ -27,11 +28,14 @@ struct Bud {
 pub struct Forest {
     pub down: Vec<DownTree>,
     buds: HashMap<IVec3, Bud>,
+    #[serde(default)]
+    berries: HashMap<IVec3, (Block, f32)>,
     // Ownership is removed on any player edit, even replacing a log with the same material.
     pub(super) owned: HashMap<IVec3, (IVec3, u32)>,
 }
 impl Forest {
     pub(super) fn forget(&mut self, p: IVec3) {
+        self.berries.remove(&p);
         self.buds.remove(&p);
         self.owned.remove(&p);
     }
@@ -100,7 +104,7 @@ fn branches(v: u32, wood: Block, x: i32, z: i32) -> u8 {
     }
     mask
 }
-fn twig_column(c: &mut Column, h: i32, v: u32, x: i32, z: i32) {
+fn twig_column(c: &mut Column, h: i32, v: u32, x: i32, z: i32, distant: bool) {
     let (wood, leaf, _, _) = species(v);
     let top = h + height(v);
     if x == 0 && z == 0 {
@@ -119,8 +123,11 @@ fn twig_column(c: &mut Column, h: i32, v: u32, x: i32, z: i32) {
         let y = top - tier * 2;
         let bit = 1 << tier;
         if here & bit != 0 {
-            // A branch can displace foliage, never another tree's trunk.
-            if !c.features.iter().any(|&(level, b)| level == y && b.log()) {
+            // At distance merge each side branch into the leaf canopy. This only
+            // affects the worker's natural features, never edits or simulation.
+            if distant {
+                c.features.push((y, leaf));
+            } else if !c.features.iter().any(|&(level, b)| level == y && b.log()) {
                 c.features.insert(0, (y, wood));
             }
             c.features.push((y + 1, leaf));
@@ -131,9 +138,9 @@ fn twig_column(c: &mut Column, h: i32, v: u32, x: i32, z: i32) {
         }
     }
 }
-pub(super) fn forest_column(c: &mut Column, h: i32, v: u32, x: i32, z: i32) {
+pub(super) fn forest_column(c: &mut Column, h: i32, v: u32, x: i32, z: i32, distant: bool) {
     if v & FALLEN == 0 {
-        return twig_column(c, h, v, x, z);
+        return twig_column(c, h, v, x, z, distant);
     }
     if x.abs() + z.abs() <= 2 {
         if v & 16 == 0 && z == 0 {
@@ -192,6 +199,7 @@ impl World {
         let p = self.settings.canonical(p).ok_or("crop.boundary")?;
         if !b.sapling()
             || !self.editable(p)
+            || self.submerged(p.as_vec3())
             || self.block(p).is_some()
             || !matches!(self.block(p - IVec3::Y), Some(Block::Grass | Block::Dirt))
         {
@@ -220,7 +228,40 @@ impl World {
         );
         Ok(())
     }
+    pub fn pick_berries(
+        &mut self,
+        hit: IVec3,
+        pack: &mut crate::pack::Pack,
+    ) -> Result<(), &'static str> {
+        let p = self.settings.canonical(hit).ok_or("crop.boundary")?;
+        let bush = self.block(p).ok_or("crop.missing")?;
+        let fruit = bush.fruit().ok_or("crop.missing")?;
+        if self.forest.berries.len() >= 256 {
+            return Err("crop.limit");
+        }
+        let mut next = *pack;
+        if next.insert(fruit, 3) != 0 {
+            return Err("crop.space");
+        }
+        *pack = next;
+        self.set(p, Some(Block::Bush));
+        self.forest.berries.insert(p, (bush, REGROW_SECONDS));
+        Ok(())
+    }
     pub fn advance_forest(&mut self, dt: f32, eye: Vec3) {
+        let mut ripe = Vec::new();
+        for (&p, (b, t)) in &mut self.forest.berries {
+            *t -= dt;
+            if *t <= 0. {
+                ripe.push((p, *b));
+            }
+        }
+        for (p, b) in ripe {
+            self.forest.berries.remove(&p);
+            if self.block(p) == Some(Block::Bush) && self.solid(p - IVec3::Y) {
+                self.set(p, Some(b));
+            }
+        }
         let mut ready = Vec::new();
         for (&p, bud) in &mut self.forest.buds {
             bud.time += dt;
@@ -298,6 +339,15 @@ impl World {
             .down
             .iter()
             .all(|tree| tree.valid(self.settings))
+            && self.forest.berries.len() <= 256
+            && self.forest.berries.iter().all(|(&p, &(b, t))| {
+                self.settings.canonical(p) == Some(p)
+                    && self.editable(p)
+                    && b.fruit().is_some()
+                    && (0.0..=REGROW_SECONDS).contains(&t)
+                    && self.block(p) == Some(Block::Bush)
+                    && self.solid(p - IVec3::Y)
+            })
             && self.forest.buds.len() <= 256
             && self.forest.buds.iter().all(|(&p, b)| {
                 valid(p, b.variant)
@@ -421,6 +471,28 @@ mod tests {
         w.set(top - IVec3::Y, None);
         assert_eq!(w.block(top), None);
         assert_eq!(w.block(builder), Some(Block::Leaves));
+    }
+    #[test]
+    fn distant_trees_keep_the_trunk_and_canopy_outline() {
+        for v in [37, 1 << 24 | 79, 2 << 24 | 457] {
+            for x in -REACH..=REACH {
+                for z in -REACH..=REACH {
+                    let mut near = Column::default();
+                    let mut far = Column::default();
+                    twig_column(&mut near, 0, v, x, z, false);
+                    twig_column(&mut far, 0, v, x, z, true);
+                    assert_eq!(near.features.len(), far.features.len());
+                    for (y, block) in near.features {
+                        let expected = if (x != 0 || z != 0) && block.log() {
+                            species(v).1
+                        } else {
+                            block
+                        };
+                        assert!(far.features.contains(&(y, expected)));
+                    }
+                }
+            }
+        }
     }
     #[test]
     fn twig_clusters_touch_connected_wood() {

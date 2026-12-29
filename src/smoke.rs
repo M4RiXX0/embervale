@@ -4,6 +4,10 @@ use bevy::prelude::*;
 pub fn scene() -> crate::World {
     use crate::Block;
     let mut w = crate::World::generate(0, default());
+    if std::env::args().any(|s| s == "--hud-view") {
+        w.set(IVec3::new(0, 3, -14), Some(Block::Grass));
+        w.set(IVec3::new(0, 4, -14), Some(Block::RaspberryBush));
+    }
     let species = std::env::args().any(|s| s == "--species-view");
     if species || std::env::args().any(|s| s == "--oak-view") {
         for x in -14..=14 {
@@ -156,6 +160,35 @@ pub fn smoke_test(
             } else {
                 0.
             }))
+        } else if std::env::args().any(|a| a == "--hud-view") {
+            if cursor.visible {
+                cursor.visible = false;
+            }
+            session.stats.gear.clothes = [true; 4];
+            session.stats.gear.outer = [Some(crate::game::Layer::Iron); 4];
+            session
+                .stats
+                .pack
+                .set(0, Some(crate::pack::Stack::tool(0, false, 96)));
+            session.stats.pack.set(
+                1,
+                Some(crate::pack::Stack {
+                    block: crate::Block::Blueberry,
+                    count: 3,
+                    condition: None,
+                }),
+            );
+            session.stats.selected = usize::from((82..=123).contains(&*frames));
+            Transform::from_xyz(0.5, 6., -10.).looking_at(Vec3::new(0.5, 4.5, -13.5), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--panorama-view") {
+            Transform::from_xyz(13., 35., 21.).looking_at(Vec3::new(0., 2., -30.), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--lake-view") {
+            Transform::from_xyz(0.5, 6., -10.).looking_at(Vec3::new(-6., 0., -30.), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--meadow-view") {
+            Transform::from_xyz(0.5, 6., 0.5).looking_at(Vec3::new(1., 3., -10.), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--dive-view") {
+            cursor.visible = false;
+            Transform::from_xyz(-6., -2., -30.).looking_at(Vec3::new(-12., -1., -40.), Vec3::Y)
         } else if std::env::args().any(|a| a == "--body-view") {
             cursor.visible = false;
             session.stats.gear.clothes = [true; 4];

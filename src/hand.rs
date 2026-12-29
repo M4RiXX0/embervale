@@ -48,6 +48,50 @@ pub fn setup(
         TextureFormat::bevy_default(),
     ));
     let layer = RenderLayers::layer(1);
+    // Shared soft contact shadow for the studio portrait and world model.
+    let mut disc = Image::new_fill(
+        bevy::render::render_resource::Extent3d {
+            width: 64,
+            height: 64,
+            depth_or_array_layers: 1,
+        },
+        bevy::render::render_resource::TextureDimension::D2,
+        &[0, 0, 0, 0],
+        TextureFormat::Rgba8UnormSrgb,
+        default(),
+    );
+    for (i, pixel) in disc
+        .data
+        .as_mut()
+        .unwrap()
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .enumerate()
+    {
+        let r = (Vec2::new((i % 64) as f32, (i / 64) as f32) - Vec2::splat(31.5)).length() / 32.;
+        pixel[3] = (165. * (1. - r * r).max(0.).powi(2)) as u8;
+    }
+    let shadow = mats.add(StandardMaterial {
+        base_color_texture: Some(images.add(disc)),
+        unlit: true,
+        alpha_mode: AlphaMode::Blend,
+        ..default()
+    });
+    commands.spawn((
+        Mesh3d(meshes.add(Rectangle::new(21., 4.))),
+        MeshMaterial3d(shadow.clone()),
+        Transform::from_xyz(0., -15.35, -8.),
+        layer.clone(),
+        bevy::light::NotShadowCaster,
+    ));
+    commands.spawn((
+        crate::player::Shadow,
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(1., 1.))),
+        MeshMaterial3d(shadow),
+        Visibility::Hidden,
+        bevy::light::NotShadowCaster,
+    ));
     commands.spawn((
         Studio,
         Camera3d::default(),
@@ -147,8 +191,13 @@ pub fn portrait(
     }
     let editor = menu.page == Page::Editor;
     let look = if editor { menu.preview } else { menu.look };
+    // Show the selected dye in the menu without granting any gear.
     let armor = if session.menu {
-        default()
+        let dressed = !editor || !menu.hide_outfit;
+        crate::game::Gear {
+            clothes: [false, dressed, dressed, dressed],
+            ..default()
+        }
     } else {
         session.stats.gear
     };
