@@ -57,11 +57,10 @@ impl World {
         if let Some(edits) = self.edits.get(&p) {
             // Planting in an excavated cell replaces the excavation edit.
             // Only solid blocks can raise the bed again.
-            while edits
-                .get(&bed)
-                .is_some_and(|cell| !cell.is_some_and(super::Block::placeable))
-            {
-                bed -= 1;
+            if edits.contains_key(&bed) {
+                while bed > super::MIN_Y && !self.solid(IVec3::new(p.x, bed, p.y)) {
+                    bed -= 1;
+                }
             }
         }
         Some((p, bed))
@@ -74,12 +73,28 @@ impl World {
             && let Some((&y, _)) = edits
                 .range(bed..SEA)
                 .rev()
-                .find(|(_, b)| b.is_some_and(|b| b.placeable()))
+                .find(|(_, b)| b.is_some_and(|b| b.solid()))
         {
             bed = y;
         }
         SEA - 1 - bed
     }
+    /// Intersect the actual water surface. A displaced cell or a covered
+    /// pool cannot be used through a bridge, wall or cave ceiling.
+    pub fn can_drink(&self, camera: &Transform) -> bool {
+        let eye = camera.translation;
+        let dir = *camera.forward();
+        if eye.y < SEA as f32 {
+            return self.submerged(eye);
+        }
+        if dir.y >= 0. {
+            return false;
+        }
+        let distance = (SEA as f32 - eye.y - 0.01) / dir.y;
+        let offset = dir * distance;
+        distance <= 4.5 && self.submerged(eye + offset) && !self.obstructed(eye, offset)
+    }
+
     pub fn submerged(&self, point: Vec3) -> bool {
         if point.y >= SEA as f32 {
             return false;
@@ -96,7 +111,7 @@ impl World {
                 .and_then(|col| col.get(&cell.y))
                 .copied()
                 .flatten()
-                .is_some_and(super::Block::placeable)
+                .is_some_and(super::Block::solid)
     }
 
     pub fn water_mesh(&self, chunk: IVec2) -> Option<Mesh> {

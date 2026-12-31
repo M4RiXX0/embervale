@@ -1,5 +1,5 @@
 """Rebuild the original Embervale pixel tiles with Python and Pillow."""
-from sprites import item_sprite
+from sprites import field_sprite, item_sprite
 from generate import output_dir
 from random import Random
 from math import hypot
@@ -136,6 +136,7 @@ for x in [3,27,9,22,15,1,29,12,21,6,25,17]:
     pen.line([(x,y),(a,y+7),(a,26)],pick(moss[4:]),2)
     pen.line([(a,21),(x,16)],moss[3],2)
 save('tuft')
+field_sprite(tile, 'tuft')
 start()
 for i in [0,5,10]:
     pen.ellipse((3+i,3,18+i,28),outline=oak[0],width=6)

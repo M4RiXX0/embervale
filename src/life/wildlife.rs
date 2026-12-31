@@ -10,6 +10,8 @@ const LAND_LIMIT: usize = 12;
 const WATER_LIMIT: usize = 10;
 const LIMIT: usize = LAND_LIMIT + WATER_LIMIT;
 const STEP: f32 = 0.1;
+const WINDUP_TICKS: u8 = 5;
+const RUSH_TICKS: u8 = 15;
 const DIRECTIONS: [IVec2; 8] = [
     IVec2::Y,
     IVec2::ONE,
@@ -30,8 +32,64 @@ pub(crate) enum Species {
     Deer,
     Perch,
     Herring,
+    Pheasant,
 }
-/// Dimensions used by both the baked quadruped meshes and their targeting boxes.
+/// Baked poses are shared by all individuals. A single pose also defines
+/// the head position for targeting, including transitions into a grazing pose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pose {
+    Step(usize),
+    Graze(usize),
+    Flutter(usize),
+    Charge(usize),
+}
+impl Pose {
+    const STRIDE: usize = 8;
+    const BEND: usize = 4;
+    pub(crate) fn sequence(s: Species) -> impl Iterator<Item = Self> {
+        (0..Self::STRIDE)
+            .map(Self::Step)
+            .chain(
+                (1..=Self::BEND)
+                    .filter(move |_| !s.swims())
+                    .map(Self::Graze),
+            )
+            .chain(
+                (0..Self::STRIDE)
+                    .filter(move |_| s == Species::Pheasant)
+                    .map(Self::Flutter),
+            )
+            .chain(
+                (0..Self::STRIDE)
+                    .filter(move |_| matches!(s, Species::Boar | Species::Chamois))
+                    .map(Self::Charge),
+            )
+    }
+    pub(super) fn index(self) -> usize {
+        match self {
+            Self::Step(n) => n,
+            Self::Graze(n) => Self::STRIDE + n - 1,
+            Self::Charge(n) | Self::Flutter(n) => Self::STRIDE + Self::BEND + n,
+        }
+    }
+    pub(crate) fn phase(self) -> f32 {
+        match self {
+            Self::Step(n) | Self::Flutter(n) | Self::Charge(n) => {
+                n as f32 * std::f32::consts::TAU / Self::STRIDE as f32
+            }
+            Self::Graze(_) => 0.,
+        }
+    }
+    pub(crate) fn bend(self) -> f32 {
+        match self {
+            Self::Charge(_) => 0.75,
+            Self::Graze(n) => n as f32 / Self::BEND as f32,
+            _ => 0.,
+        }
+    }
+}
+
+/// Dimensions used by both the baked land animal meshes and their targeting boxes.
 pub(crate) struct Body {
     pub width: f32,
     pub length: f32,
@@ -39,10 +97,11 @@ pub(crate) struct Body {
     pub depth: f32,
     pub head: f32,
     pub face: Vec3,
+    pub shoulder: Vec3,
 }
 
 impl Species {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Fox,
         Self::Boar,
         Self::Hare,
@@ -50,6 +109,7 @@ impl Species {
         Self::Deer,
         Self::Perch,
         Self::Herring,
+        Self::Pheasant,
     ];
     pub fn swims(self) -> bool {
         matches!(self, Self::Perch | Self::Herring)
@@ -63,23 +123,42 @@ impl Species {
             Self::Deer => "mob.deer",
             Self::Perch => "mob.perch",
             Self::Herring => "mob.herring",
+            Self::Pheasant => "mob.pheasant",
         }
     }
-    pub(crate) fn body(self, feeding: bool) -> Option<Body> {
+    pub(crate) fn body(self, pose: Pose) -> Option<Body> {
         let (width, length, belly, depth, head, neck) = match self {
             Self::Fox => (0.31, 0.68, 0.25, 0.30, 0.31, 0.13),
             Self::Boar => (0.55, 0.94, 0.24, 0.54, 0.40, -0.02),
+            Self::Pheasant => (0.25, 0.39, 0.17, 0.25, 0.17, 0.21),
             Self::Hare => (0.23, 0.36, 0.10, 0.23, 0.21, 0.13),
             Self::Deer => (0.43, 0.90, 0.58, 0.45, 0.32, 0.41),
             Self::Chamois => (0.45, 0.81, 0.44, 0.45, 0.31, 0.41),
             Self::Perch | Self::Herring => return None,
         };
-        let y = if feeding {
-            head * 0.73
-        } else {
-            belly + depth * 0.5 + neck
+        let bend = pose.bend();
+        let upright = belly + depth * 0.5 + neck;
+        let front = length * 0.5 + head * 0.33;
+        // A rooting boar tucks its jaw into its chest. Short-necked animals
+        // never grow an exposed segment between the shoulders and skull.
+        let mut shoulder = Vec3::new(0., belly + depth * 0.5, length * 0.35);
+        let (y, z) = match self {
+            Self::Deer | Self::Chamois => {
+                // Rotate a fixed-length neck. Lower the pivot inside the chest
+                // just enough for the nose to reach the grass.
+                let reach = front - shoulder.z;
+                let angle = neck.atan2(reach) * (1. - 2. * bend);
+                let radius = neck.hypot(reach);
+                shoulder.y -= (shoulder.y - neck - head * 0.73) * bend;
+                (
+                    shoulder.y + radius * angle.sin(),
+                    shoulder.z + radius * angle.cos(),
+                )
+            }
+            Self::Boar => (upright - 0.205 * bend, front - 0.045 * bend * bend),
+            Self::Fox | Self::Hare => (upright.lerp(head * 0.73, bend), front + 0.025 * bend),
+            _ => (upright.lerp(head * 0.73, bend), front + 0.14 * bend),
         };
-        let z = length * 0.5 + head * 0.33 + if feeding { 0.14 } else { 0. };
         Some(Body {
             width,
             length,
@@ -87,6 +166,7 @@ impl Species {
             depth,
             head,
             face: Vec3::new(0., y, z),
+            shoulder,
         })
     }
 
@@ -100,6 +180,11 @@ impl Species {
 struct Profile {
     species: Species,
     hp: u8,
+    #[serde(default)]
+    damage: u8,
+    combat_xp: u8,
+    #[serde(default)]
+    charge_speed: f32,
     loot: Vec<(Block, u8)>,
     speed: f32,
     alert: f32,
@@ -115,6 +200,14 @@ impl Profile {
     }
     fn valid(&self) -> bool {
         self.hp > 0
+            && (1..=100).contains(&self.combat_xp)
+            && match self.species {
+                Species::Boar | Species::Chamois => {
+                    (1..=10).contains(&self.damage)
+                        && (self.speed..=6.).contains(&self.charge_speed)
+                }
+                _ => self.damage == 0 && self.charge_speed == 0.,
+            }
             && !self.loot.is_empty()
             && self.loot.iter().enumerate().all(|(i, &(item, count))| {
                 (1..=crate::pack::LIMIT).contains(&count)
@@ -128,6 +221,21 @@ impl Profile {
                             | Block::Horn
                             | Block::RawFish
                             | Block::Scales
+                            | Block::FoxMeat
+                            | Block::BoarMeat
+                            | Block::HareMeat
+                            | Block::ChamoisMeat
+                            | Block::Venison
+                            | Block::FoxPelt
+                            | Block::HarePelt
+                            | Block::BoarHide
+                            | Block::DeerHide
+                            | Block::ChamoisHide
+                            | Block::Antler
+                            | Block::RawPerch
+                            | Block::RawHerring
+                            | Block::PheasantMeat
+                            | Block::Feather
                     )
                     && !self.loot[..i].iter().any(|&(b, _)| b == item)
             })
@@ -287,6 +395,10 @@ impl Travel {
         if species == Species::Hare && self.from != self.to {
             pos.y += 0.2 * (std::f32::consts::PI * t).sin();
         }
+        if species == Species::Pheasant && self.from != self.to {
+            let hop = if self.speed > 2. { 0.48 } else { 0.055 };
+            pos.y += hop * (std::f32::consts::PI * t).sin();
+        }
         w.settings.cross(&mut pos);
         pos
     }
@@ -301,6 +413,8 @@ struct Animal {
     previous: Travel,
     pause: u8,
     flee: u8,
+    // Includes both the warning pose and the defensive rush.
+    charge: u8,
 }
 impl Animal {
     fn new(species: Species, group: u32, p: IVec3, roll: u32) -> Self {
@@ -314,6 +428,40 @@ impl Animal {
             previous: path,
             pause: (roll % 24) as u8,
             flee: 0,
+            charge: 0,
+        }
+    }
+
+    fn pose(&self, path: Travel) -> Pose {
+        if (1..=RUSH_TICKS).contains(&self.charge) {
+            let frame = (path.progress * Pose::STRIDE as f32) as usize % Pose::STRIDE;
+            return Pose::Charge(frame);
+        }
+        if path.progress < 1. {
+            let frame = (path.progress * Pose::STRIDE as f32) as usize;
+            return if self.species == Species::Pheasant && path.speed > 2. {
+                Pose::Flutter(frame)
+            } else {
+                Pose::Step(frame)
+            };
+        }
+        let dip = if self.charge > RUSH_TICKS {
+            (WINDUP_TICKS + RUSH_TICKS + 1 - self.charge).min(3)
+        } else if self.flee == 0 && !self.species.swims() {
+            // Birds peck twice as often as the grazing mammals.
+            let beat = if self.species == Species::Pheasant {
+                2
+            } else {
+                1
+            };
+            let t = self.pause * beat % 12;
+            t.min(12 - t)
+        } else {
+            0
+        };
+        match dip {
+            0 => Pose::Step(0),
+            n => Pose::Graze((n as usize).min(Pose::BEND)),
         }
     }
 
@@ -359,6 +507,16 @@ impl Wildlife {
             if habitat_cell(w, a.path.to.xz(), a.species) != Some(a.path.to) {
                 return false;
             }
+            // Finish a step interrupted by a hit before counting down the
+            // warning. Otherwise a slowly walking boar could hit mid-turn.
+            if a.charge == WINDUP_TICKS + RUSH_TICKS && a.path.progress < 1. {
+                a.path.speed = a
+                    .path
+                    .speed
+                    .max(a.species.profile().speed / std::f32::consts::SQRT_2);
+            } else {
+                a.charge = a.charge.saturating_sub(1);
+            }
             a.flash = a.flash.saturating_sub(1);
             a.previous = a.path;
             if a.path.progress < 1. {
@@ -392,7 +550,7 @@ impl Wildlife {
     // stays inside one tested air voxel, including along biome boundaries.
     fn update_fireflies(&mut self, w: &World, eye: Vec3, seed: u32) {
         self.fireflies.clear();
-        if !haunted(w, eye) {
+        if !in_hollow(w, eye) {
             return;
         }
         let here = eye.floor().as_ivec3().xz();
@@ -496,6 +654,51 @@ impl Wildlife {
         }
     }
 
+    // Only one territorial animal starts a rush at a time. A fleeing
+    // animal must lose sight of the player before it can challenge again.
+    pub(super) fn challenge(&mut self, w: &World, eye: Vec3, crouched: bool) -> bool {
+        if crouched || self.animals.iter().any(|a| a.charge > 0) {
+            return false;
+        }
+        let reach = Species::Boar.profile().alert;
+        for a in &mut self.animals {
+            if a.species != Species::Boar || a.flee > 0 {
+                continue;
+            }
+            let d = delta(
+                w,
+                eye,
+                a.motion(self.elapsed).position(w, a.species) + Vec3::Y * 0.55,
+            );
+            if d.length_squared() <= reach * reach && d.y.abs() < 2.2 && clear(w, eye, d) {
+                a.charge = WINDUP_TICKS + RUSH_TICKS;
+                a.flee = 15;
+                a.pause = 0;
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(super) fn charge_contact(&mut self, w: &World, eye: Vec3) -> Option<u8> {
+        for a in &mut self.animals {
+            if !(1..=RUSH_TICKS).contains(&a.charge) {
+                continue;
+            }
+            let shoulder = a.motion(self.elapsed).position(w, a.species) + Vec3::Y * 0.55;
+            let d = delta(w, eye, shoulder);
+            if d.xz().length_squared() <= 1.35_f32.powi(2)
+                && d.y.abs() < 1.65
+                && d.xz().dot(DIRECTIONS[a.path.heading as usize].as_vec2()) <= 0.05
+                && clear(w, eye, d)
+            {
+                a.charge = 0;
+                return Some(a.species.profile().damage);
+            }
+        }
+        None
+    }
+
     fn decide(&mut self, w: &World, i: usize, eye: Vec3, quiet: bool, roll: u32) {
         let a = &self.animals[i];
         let pos = center(a.path.to);
@@ -512,7 +715,7 @@ impl Wildlife {
         let mut danger =
             (d.length_squared() < alert * alert && clear(w, eye, d + Vec3::Y * 0.4)).then_some(d);
         let mut leader = None;
-        let mut prey = None;
+        let mut prey: Option<Vec3> = None;
         for (j, other) in self.animals.iter().enumerate() {
             if i == j {
                 continue;
@@ -528,19 +731,38 @@ impl Wildlife {
                 && v.y.abs() <= 2.
                 && matches!(
                     (a.species, other.species),
-                    (Species::Hare, Species::Fox) | (Species::Fox, Species::Hare)
+                    (Species::Hare | Species::Pheasant, Species::Fox)
+                        | (Species::Fox, Species::Hare | Species::Pheasant)
                 )
                 && clear(w, pos + Vec3::Y * 0.4, v)
             {
                 match (a.species, other.species) {
-                    (Species::Hare, Species::Fox) => danger = Some(-v),
-                    (Species::Fox, Species::Hare) => prey = Some(v),
+                    (Species::Hare | Species::Pheasant, Species::Fox)
+                        if danger.is_none_or(|d| v.length_squared() < d.length_squared()) =>
+                    {
+                        danger = Some(-v)
+                    }
+                    (Species::Fox, Species::Hare | Species::Pheasant)
+                        if prey.is_none_or(|d| v.length_squared() < d.length_squared()) =>
+                    {
+                        prey = Some(v)
+                    }
                     _ => {}
                 }
             }
         }
         let current = &mut self.animals[i];
         current.path = Travel::rest(current.path.to, current.path.heading);
+        let heading_of = |v: Vec3| (v.x.atan2(v.z) / std::f32::consts::FRAC_PI_4).round() as i32;
+        if current.charge > 0 {
+            if danger.is_none() {
+                current.charge = 0;
+            } else if current.charge > RUSH_TICKS {
+                current.path.heading = heading_of(-d).rem_euclid(8);
+                return;
+            }
+        }
+        let charging = current.charge > 0;
         current.flee = if danger.is_some() {
             15
         } else {
@@ -553,21 +775,26 @@ impl Wildlife {
                 return;
             }
             if roll.is_multiple_of(5) {
-                current.pause = 8 + ((roll >> 8) % 42) as u8;
+                current.pause = 12 * (1 + ((roll >> 8) % 4) as u8);
                 return;
             }
         }
         let turn = (roll % 3) as i32 - 1;
-        let heading = danger
-            .or(prey.filter(|_| current.flee == 0))
-            .or(leader.filter(|_| !running))
-            .map_or(current.path.heading + turn, |v| {
-                (v.x.atan2(v.z) / std::f32::consts::FRAC_PI_4).round() as i32
-            });
+        // A charge commits to the telegraphed direction. Sidestepping works,
+        // and a tree or a cliff stops the rush instead of making it turn.
+        let heading = if charging {
+            current.path.heading
+        } else {
+            danger
+                .or(prey.filter(|_| current.flee == 0))
+                .or(leader.filter(|_| !running))
+                .map_or(current.path.heading + turn, heading_of)
+        };
         let from = current.path.from;
         let species = current.species;
         let sign = if roll & 8 == 0 { 1 } else { -1 };
-        for offset in [0, 1, -1, 2, -2, 3, -3, 4] {
+        let turns = [0, 1, -1, 2, -2, 3, -3, 4];
+        for &offset in if charging { &turns[..1] } else { &turns[..] } {
             let heading = (heading + sign * offset).rem_euclid(8);
             let step = DIRECTIONS[heading as usize];
             let Some(to) = step_to(w, from, step, species) else {
@@ -586,7 +813,9 @@ impl Wildlife {
             current.path.previous_heading = current.path.heading;
             current.path.heading = heading;
             current.path.progress = 0.;
-            let speed = if running {
+            let speed = if charging {
+                profile.charge_speed
+            } else if running {
                 profile.speed
             } else {
                 profile.speed * 0.29
@@ -594,6 +823,7 @@ impl Wildlife {
             current.path.speed = speed / ((step.length_squared() + climb) as f32).sqrt();
             return;
         }
+        self.animals[i].charge = 0;
         self.animals[i].pause = 6;
     }
     pub(super) fn flashing(&self, index: usize) -> bool {
@@ -604,7 +834,7 @@ impl Wildlife {
         &'a self,
         w: &'a World,
         eye: Vec3,
-    ) -> impl Iterator<Item = (Species, Transform, usize)> + 'a {
+    ) -> impl Iterator<Item = (Species, Transform, Pose)> + 'a {
         self.animals.iter().map(move |a| {
             let path = a.motion(self.elapsed);
             let pos = path.position(w, a.species);
@@ -613,13 +843,7 @@ impl Wildlife {
             let turn = (path.progress * 3.).min(1.);
             let tf = Transform::from_translation(eye + delta(w, eye, pos))
                 .with_rotation(facing(path.previous_heading).slerp(facing(path.heading), turn));
-            let frame = if path.progress < 1. {
-                (path.progress * 8.) as usize
-            } else if a.pause > 6 {
-                8
-            } else {
-                0
-            };
+            let frame = a.pose(path);
             (a.species, tf, frame)
         })
     }
@@ -627,10 +851,40 @@ impl Wildlife {
 
 // Isolated smoke fixture. Normal population always goes through habitat_cell().
 impl Encounter {
+    pub(crate) fn preview_charge(&mut self) {
+        use Species::*;
+        self.preview_wildlife(&[
+            (Boar, IVec3::new(-1, 4, 5), 2),
+            (Chamois, IVec3::new(0, 4, 3), 2),
+        ]);
+        for a in &mut self.wildlife.animals {
+            a.path.to += IVec3::X;
+            a.path.progress = 0.25;
+            a.path.speed = a.species.profile().charge_speed;
+            a.previous = a.path;
+            a.charge = RUSH_TICKS;
+        }
+    }
+
+    pub(crate) fn preview_flight(&mut self) {
+        use Species::*;
+        let start = IVec3::new(0, 4, 5);
+        self.preview_wildlife(&[(Fox, start - IVec3::X, 2), (Pheasant, start, 2)]);
+        let bird = &mut self.wildlife.animals[1];
+        bird.path.to += IVec3::X;
+        bird.path.speed = bird.species.profile().speed;
+        bird.path.progress = 0.5;
+        bird.previous = bird.path;
+    }
+
     pub(crate) fn preview_wildlife(&mut self, specimens: &[(Species, IVec3, u32)]) {
         self.wildlife.animals = specimens
             .iter()
-            .map(|&(s, pos, heading)| Animal::new(s, 0, pos, heading))
+            .map(|&(s, pos, heading)| {
+                let mut animal = Animal::new(s, 0, pos, heading);
+                animal.pause = if s == Species::Boar { 6 } else { 0 };
+                animal
+            })
             .collect();
     }
 }
@@ -639,6 +893,45 @@ impl Encounter {
 mod tests {
     use super::*;
     use Species::*;
+
+    #[test]
+    fn grazing_and_flight_use_each_species_baked_poses() {
+        for s in Species::ALL {
+            let poses = Pose::sequence(s).collect::<Vec<_>>();
+            assert!(poses.iter().enumerate().all(|(i, p)| i == p.index()));
+            let mut a = Animal::new(s, 0, IVec3::ZERO, 0);
+            let mut previous = 0.;
+            for t in (0..=48).rev() {
+                a.pause = t;
+                let pose = a.pose(a.path);
+                assert!(poses.contains(&pose));
+                assert!((pose.bend() - previous).abs() <= 0.5);
+                previous = pose.bend();
+            }
+            assert_eq!(previous, 0.);
+            a.path.progress = 0.5;
+            a.path.speed = s.profile().speed * 0.29;
+            assert_eq!(a.pose(a.path), Pose::Step(4));
+            a.path.speed = s.profile().speed;
+            let burst = a.pose(a.path);
+            assert!(poses.contains(&burst));
+            assert_eq!(burst == Pose::Flutter(4), s == Pheasant);
+            if s.profile().damage > 0 {
+                a.charge = RUSH_TICKS;
+                assert_eq!(a.pose(a.path), Pose::Charge(4));
+                assert!(poses.contains(&a.pose(a.path)));
+            }
+            if matches!(s, Deer | Chamois) {
+                let b = s.body(Pose::Step(0)).unwrap();
+                for pose in poses {
+                    let p = s.body(pose).unwrap();
+                    assert!(
+                        (b.face.distance(b.shoulder) - p.face.distance(p.shoulder)).abs() < 0.00001
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn habitat_weights_and_validation() {
@@ -650,7 +943,10 @@ mod tests {
             assert_eq!(choose(Biome::Ocean, r), Some(Herring));
             assert_eq!(choose(Biome::Marsh, r), Some(Boar));
             assert_eq!(choose(Biome::Peaks, r), Some(Chamois));
-            assert!(matches!(choose(Biome::Meadow, r), Some(Fox | Hare | Deer)));
+            assert!(matches!(
+                choose(Biome::Meadow, r),
+                Some(Fox | Hare | Deer | Pheasant)
+            ));
         }
         for s in Species::ALL {
             assert!(s.profile().valid());
@@ -662,7 +958,7 @@ mod tests {
             );
         }
         let mut p: Profile = ron::from_str(
-            "(species:Fox,hp:4,loot:[(Fur,1)],speed:3.0,alert:4.0,group:1,habitats:[(Forest,1)])",
+            "(species:Fox,hp:4,combat_xp:3,loot:[(Fur,1)],speed:3.0,alert:4.0,group:1,habitats:[(Forest,1)])",
         )
         .unwrap();
         p.habitats.push((Biome::Forest, 1));
@@ -675,6 +971,15 @@ mod tests {
         p.loot[0].1 = 0;
         assert!(!p.valid());
         p.loot[0].1 = 1;
+        p.charge_speed = 4.;
+        assert!(!p.valid());
+        p.species = Boar;
+        p.damage = 2;
+        p.combat_xp = 15;
+        assert!(p.valid());
+        p.charge_speed = p.speed - 0.1;
+        assert!(!p.valid());
+        p.charge_speed = 4.;
         p.hp = 0;
         assert!(!p.valid());
         p.hp = 4;
@@ -741,6 +1046,27 @@ mod tests {
             world.set(fish.with_y(-1), None);
             assert_eq!(habitat_cell(&world, q, species), Some(fish));
         }
+    }
+
+    #[test]
+    fn pheasant_flushes_away_from_a_fox_and_lands() {
+        let w = World::generate(0, default());
+        let p = habitat_cell(&w, IVec2::ZERO, Pheasant).unwrap();
+        let mut wildlife = Wildlife::default();
+        wildlife.animals.push(Animal::new(Pheasant, 1, p, 20));
+        wildlife
+            .animals
+            .push(Animal::new(Fox, 2, p + IVec3::Z * 4, 0));
+        wildlife.decide(&w, 0, center(p) + Vec3::Y * 15., false, 9);
+        let mut path = wildlife.animals[0].path;
+        assert_eq!(path.to, p - IVec3::Z);
+        path.progress = 0.5;
+        assert!(path.position(&w, Pheasant).y > p.y as f32 + 0.4);
+        path.progress = 1.;
+        assert!(
+            path.position(&w, Pheasant)
+                .abs_diff_eq(center(path.to), 0.0001)
+        );
     }
 
     #[test]
@@ -827,7 +1153,7 @@ mod simulation {
             let mut visible = 0;
             for tf in wildlife.lights(eye) {
                 let p = tf.translation;
-                assert!(haunted(&w, p));
+                assert!(in_hollow(&w, p));
                 if p.z < eye.z && clear(&w, eye, p - eye) {
                     occupied = Some(p.floor().as_ivec3());
                     visible += 1;

@@ -1,0 +1,12 @@
+(
+    // Each pair gives satiety first, then hydration. Both pools hold 100.
+    idle_minutes: (30.0, 20.0),
+    per_stamina: (0.14, 0.26),
+    per_mana: (0.05, 0.09),
+    per_hp: (1.5, 1.0),
+    raspberry: (16.0, 6.0),
+    blueberry: (10.0, 12.0),
+    drink: 45.0,
+    heal_interval: 8.0,
+    hunger_interval: 10.0,
+)

@@ -245,6 +245,7 @@ pub fn update(
                 "hint.uses",
                 &[("tool", &(locale.text(&tool(i).key))), ("n", &(n))],
             ),
+            Some(Hint::Block(Block::Bedrock, _)) => locale.text("hint.bedrock").into(),
             Some(Hint::Block(b, None)) if !session.stats.can_mine(b) => locale.format(
                 "hint.requires",
                 &[

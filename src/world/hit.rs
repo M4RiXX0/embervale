@@ -56,7 +56,7 @@ impl Hitbox {
 
 impl World {
     pub(crate) fn solid_boxes(&self, cell: IVec3, mut emit: impl FnMut(Hitbox)) {
-        if let Some(b) = self.block(cell).filter(|b| b.placeable()) {
+        if let Some(b) = self.block(cell).filter(|b| b.solid()) {
             if self.shaped(cell, b) {
                 self.wood_boxes(cell, b, emit);
             } else {
@@ -131,7 +131,7 @@ impl World {
                         }
                         return Some((cell, adjacent, b));
                     }
-                } else if b.placeable() {
+                } else if b.solid() {
                     return Some((cell, previous, b));
                 } else if gather {
                     let size = b.bounds();

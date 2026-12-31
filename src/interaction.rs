@@ -230,6 +230,14 @@ pub fn edit_blocks(
             .rem_euclid(game::DIGITS.len() as i32) as usize;
     }
     if !s.stats.creative {
+        if !s.stats.legacy_terrain && controls.tap(&keys, Key::Drink) {
+            let msg = if world.can_drink(camera.0) {
+                s.stats.drink()
+            } else {
+                "water.aim"
+            };
+            s.notify(msg);
+        }
         if controls.tap(&keys, Key::Heal)
             && let Err(msg) = s.cast(camera.0)
         {

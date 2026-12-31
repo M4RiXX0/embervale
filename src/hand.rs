@@ -1,6 +1,6 @@
 use crate::{
     TerrainMaterial,
-    avatar::{Arm, Body, Look, tool},
+    avatar::{Arm, Body, Look, item_mesh},
     game::Session,
     loot::Models,
     menu::{Menu, Page},
@@ -27,7 +27,6 @@ pub struct Stage {
     pub(crate) tools: [Handle<Mesh>; 10],
     pub(crate) plain: Handle<StandardMaterial>,
     blocks: Handle<StandardMaterial>,
-    pub(crate) sprites: [Handle<StandardMaterial>; Block::ALL.len()],
 }
 #[derive(Default)]
 pub struct Motion {
@@ -164,23 +163,15 @@ pub fn setup(
         MeshMaterial3d(body.clone()),
         layer,
     ));
+    commands.insert_resource(crate::loot::models(&mut meshes, &images, &icons));
     commands.insert_resource(Stage {
         body,
         image,
         plain,
         blocks: mats.add(atlas),
-        sprites: std::array::from_fn(|i| {
-            mats.add(StandardMaterial {
-                base_color_texture: Some(icons.0[i].clone()),
-                alpha_mode: AlphaMode::Mask(0.5),
-                cull_mode: None,
-                unlit: true,
-                ..default()
-            })
-        }),
         tools: std::array::from_fn(|i| {
             let handle = icons.item(crate::game::tool(i % 5).item, i >= 5);
-            meshes.add(tool(images.get(&handle).unwrap()))
+            meshes.add(item_mesh(images.get(&handle).unwrap()))
         }),
     });
 }
@@ -291,14 +282,20 @@ pub fn equip(
         let grip = Vec3::NEG_Y * 8.;
         let wrist = Quat::from_rotation_x(1.45) * Quat::from_rotation_y(std::f32::consts::PI);
         if let Some(i) = tool {
+            let turn = if item == Some(Block::Pickaxe) {
+                0.48
+            } else {
+                0.16
+            };
+            let rotation = wrist * Quat::from_rotation_y(turn) * Quat::from_rotation_z(0.92);
+            let pivot = Vec3::new(-2.125, -2.125, 0.);
             root.with_child((
                 Mesh3d(stage.tools[i].clone()),
                 MeshMaterial3d(stage.plain.clone()),
-                Transform::from_translation(grip + wrist * Vec3::new(-1.75, 1.75, 0.))
-                    .with_rotation(
-                        wrist * Quat::from_rotation_y(0.16) * Quat::from_rotation_z(0.92),
-                    )
-                    .with_scale(Vec3::splat(0.37)),
+                Transform::from_translation(
+                    grip + wrist * Vec3::new(-1.75, 1.75, 0.) - rotation * pivot,
+                )
+                .with_rotation(rotation),
                 bevy::light::NotShadowCaster,
             ));
         } else if let Some(b) = item
@@ -306,10 +303,9 @@ pub fn equip(
         {
             root.with_child((
                 Mesh3d(models.0[b as usize].clone()),
-                MeshMaterial3d(stage.sprites[b as usize].clone()),
+                MeshMaterial3d(stage.plain.clone()),
                 Transform::from_translation(grip + wrist * Vec3::new(-1.5, 2.9, -0.6))
-                    .with_rotation(wrist * Quat::from_rotation_y(0.4))
-                    .with_scale(Vec3::splat(3.8)),
+                    .with_rotation(wrist * Quat::from_rotation_y(0.4)),
                 bevy::light::NotShadowCaster,
             ));
         } else if let Some(b) = item {
@@ -370,10 +366,12 @@ pub fn animate(
     };
     let pitch = camera.rotation.to_euler(EulerRot::YXZ).1;
     let (joint, tf) = &mut *arm;
-    let mut lift = if item.is_some() {
-        1.43 - joint.stride * 0.09
-    } else {
-        1.65 - joint.stride * 0.16 + 0.22 * pitch.min(0.)
+    // Keep the edge of the tool below the reticle without shrinking the model.
+    let mut lift = match item {
+        Some(Block::Pickaxe | Block::Axe | Block::Shovel) => 1.21 - joint.stride * 0.09,
+        Some(b) if !b.placeable() => 1.32 - joint.stride * 0.09,
+        Some(_) => 1.43 - joint.stride * 0.09,
+        None => 1.65 - joint.stride * 0.16 + 0.22 * pitch.min(0.),
     };
     lift += 0.74 * pitch.clamp(-1.54, 0.85) + 0.012 * joint.breath - 0.35 * motion.switch
         + 0.35 * swing;
@@ -404,7 +402,9 @@ pub fn animate(
         };
         let thrust = progress * progress * (3. - 2. * progress);
         let windup = (t / contact * std::f32::consts::PI).sin().max(0.) * f32::from(t < contact);
-        let (sweep, tilt) = match action.blade {
+        let (sweep, tilt) = match action.weapon.map(|(i, _)| i) {
+            Some(0 | 1) => (0.43, 0.62),
+            Some(2) => (0.36, 0.32),
             Some(3) => (0.6, 0.86),
             Some(4) => (0.26, -0.18),
             _ => (0.32, 0.12),
@@ -439,7 +439,6 @@ mod tests {
             tools: default(),
             plain: default(),
             blocks: default(),
-            sprites: std::array::from_fn(|_| default()),
         })
         .insert_resource(materials)
         .init_resource::<Assets<Image>>()

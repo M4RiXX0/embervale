@@ -1,9 +1,67 @@
 use crate::player;
 use bevy::prelude::*;
+
+// Build with ordinary player edits. This fixture never runs in a real world.
+pub(crate) fn cabin(w: &mut crate::World) {
+    use crate::Block::*;
+    for x in -8i32..=8 {
+        for z in 1i32..=11 {
+            let dx = x.abs();
+            let dz = (z - 6).abs();
+            let edge = dx == 8 || dz == 5;
+            let floor = IVec3::new(x, 4, z);
+            assert_eq!(w.block(floor - IVec3::Y), Some(Grass));
+            assert_eq!(w.block(floor), None);
+            w.set(floor, Some(if edge { Slate } else { Planks }));
+            let roof = 14 - dz;
+            let trim = dx == 8 || dz == 0;
+            w.set(
+                IVec3::new(x, roof, z),
+                Some(if trim { Basalt } else { Bricks }),
+            );
+            if edge {
+                if z == 11 && (3..=5).contains(&dx) {
+                    w.set(floor + IVec3::Y, Some(Dirt));
+                    let flower = [Poppy, Daisy, Cornflower][(dx - 3) as usize];
+                    w.set(floor + 2 * IVec3::Y, Some(flower));
+                }
+                continue;
+            }
+            if dx == 7 || dz == 4 {
+                for y in 5..roof {
+                    let doorway = z == 10 && dx <= 1 && y <= 7;
+                    let window = (6..=7).contains(&y)
+                        && ((dz == 4 && (3..=5).contains(&dx)) || (dx == 7 && dz <= 1));
+                    if doorway || window || (dx == 7 && dz == 0 && y == 11) {
+                        continue;
+                    }
+                    let wall = match (dx, dz, y) {
+                        (2 | 7, 4, _) | (7, 2, _) => Spruce,
+                        (_, _, 5 | 9) => Planks,
+                        _ => Limestone,
+                    };
+                    w.set(IVec3::new(x, y, z), Some(wall));
+                }
+            } else {
+                w.set(IVec3::new(x, roof - 1, z), Some(Planks));
+            }
+        }
+    }
+    for y in 5..=16 {
+        w.set(
+            IVec3::new(-5, y, 5),
+            Some(if y == 16 { Basalt } else { Bricks }),
+        );
+    }
+}
+
 // Optional close-up fixture lives only in the unsaved smoke world.
 pub fn scene() -> crate::World {
     use crate::Block;
     let mut w = crate::World::generate(0, default());
+    if std::env::args().any(|a| a == "--cabin-view") {
+        cabin(&mut w);
+    }
     if std::env::args().any(|s| s == "--hud-view") {
         w.set(IVec3::new(0, 3, -14), Some(Block::Grass));
         w.set(IVec3::new(0, 4, -14), Some(Block::RaspberryBush));
@@ -90,9 +148,43 @@ pub fn smoke_test(
     mut session: ResMut<crate::game::Session>,
     mut menu: ResMut<crate::menu::Menu>,
 ) {
+    if *frames == 1
+        && std::env::args().any(|a| {
+            matches!(
+                a.as_str(),
+                "--wildlife-view"
+                    | "--charge-view"
+                    | "--flight-view"
+                    | "--cabin-view"
+                    | "--panorama-view"
+            )
+        })
+    {
+        menu.hide_hud = true;
+    }
     if *frames == 1 && std::env::args().any(|a| a == "--workshop-view" || a == "--forage-view") {
         for b in [crate::Block::Flint, crate::Block::Branch] {
             session.stats.pack.insert(b, 2);
+        }
+    }
+    if *frames == 1 && std::env::args().any(|a| a == "--weapons-view") {
+        for i in 0..crate::game::tool_count() {
+            session
+                .stats
+                .pack
+                .set(i, Some(crate::pack::Stack::tool(i, true, 9)));
+            session
+                .stats
+                .pack
+                .set(i + 9, Some(crate::pack::Stack::tool(i, false, 80)));
+        }
+        session.stats.selected = 3;
+        for b in [
+            crate::Block::Stick,
+            crate::Block::Pebble,
+            crate::Block::Rope,
+        ] {
+            session.stats.pack.insert(b, 4);
         }
     }
     // Change the atlas layout after the original material has reached the GPU.
@@ -135,6 +227,8 @@ pub fn smoke_test(
     if std::env::args().any(|a| a == "--energy-view") {
         cursor.visible = false;
         let empty = std::env::args().any(|a| a == "--exhausted");
+        session.stats.needs.satiety = 17.;
+        session.stats.needs.hydration = 43.;
         session.stats.training.stamina = if empty { 0. } else { 6.2 };
         session.stats.training.exhaustion = if empty { 3. } else { 0. };
         if *frames == 170 && std::env::args().any(|a| a == "--cooldown-view") {
@@ -200,6 +294,8 @@ pub fn smoke_test(
             if cursor.visible {
                 cursor.visible = false;
             }
+            session.stats.needs.satiety = 76.;
+            session.stats.needs.hydration = 57.;
             session.stats.gear.clothes = [true; 4];
             session.stats.gear.outer = [Some(crate::game::Layer::Iron); 4];
             session
@@ -228,7 +324,9 @@ pub fn smoke_test(
                     .stats
                     .pack
                     .set(0, Some(crate::pack::Stack::tool(3, false, 96)));
-                for item in [RawMeat, Hide, Bone, Fur, Tusk, Horn, RawFish, Scales] {
+                for item in [
+                    BoarMeat, BoarHide, Bone, FoxPelt, Tusk, Antler, RawPerch, Scales,
+                ] {
                     session.stats.pack.insert(item, 1);
                 }
                 session.encounter.preview_wildlife(&[(
@@ -238,28 +336,51 @@ pub fn smoke_test(
                 )]);
             }
             Transform::from_xyz(0.5, 5.52, 3.64).looking_at(Vec3::new(0.5, 4.52, 0.5), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--charge-view") {
+            if *frames == 1 {
+                session.encounter.preview_charge();
+            }
+            Transform::from_xyz(2.7, 5.48, 7.23).looking_at(Vec3::new(0.35, 4.52, 4.6), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--flight-view") {
+            if *frames == 1 {
+                session.encounter.preview_flight();
+            }
+            Transform::from_xyz(2.21, 5.52, 7.54).looking_at(Vec3::new(0.35, 4.64, 5.5), Vec3::Y)
         } else if std::env::args().any(|a| a == "--wildlife-view") {
             if *frames == 1 {
                 use crate::life::Species::*;
                 session.encounter.preview_wildlife(&[
+                    (Pheasant, IVec3::new(2, 4, 1), 6),
                     (Fox, IVec3::new(-1, 4, 1), 1),
                     (Boar, IVec3::new(1, 4, 0), 7),
                     (Hare, IVec3::new(0, 4, 1), 0),
                     (Chamois, IVec3::new(-2, 4, -1), 1),
-                    (Deer, IVec3::new(3, 4, -1), 7),
+                    (Deer, IVec3::new(3, 4, -1), 0),
                 ]);
             }
-            Transform::from_xyz(0.5, 5.25, 4.6).looking_at(Vec3::new(0.5, 4.55, 0.5), Vec3::Y)
+            Transform::from_xyz(0.95, 5.25, 4.9).looking_at(Vec3::new(0.95, 4.62, 0.5), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--cave-view") {
+            Transform::from_xyz(177.5, 8.2, -382.5)
+                .looking_at(Vec3::new(186.5, 4., -383.5), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--bedrock-view") {
+            Transform::from_xyz(578.5, -253.35, -400.5)
+                .looking_at(Vec3::new(585., -254.7, -400.), Vec3::Y)
         } else if std::env::args().any(|a| a == "--ranges-view") {
-            Transform::from_xyz(-778., 415., 205.).looking_at(Vec3::new(-825., 355., 156.), Vec3::Y)
+            Transform::from_xyz(-778., 423., 205.).looking_at(Vec3::new(-825., 388., 156.), Vec3::Y)
         } else if std::env::args().any(|a| a == "--cliffs-view") {
             Transform::from_xyz(-374., 54., -566.).looking_at(Vec3::new(-392., 53., -602.), Vec3::Y)
         } else if std::env::args().any(|a| a == "--hollow-view") {
             // Leave wildlife active so this also exercises natural spawning.
             cursor.visible = false;
             Transform::from_xyz(313.5, 4.6, 109.5).looking_at(Vec3::new(313.5, 3.75, 105.), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--cabin-view") {
+            Transform::from_xyz(16.7, 18., 26.3).looking_at(Vec3::new(0.5, 8., 5.7), Vec3::Y)
         } else if std::env::args().any(|a| a == "--panorama-view") {
-            Transform::from_xyz(13., 35., 21.).looking_at(Vec3::new(0., 2., -30.), Vec3::Y)
+            Transform::from_xyz(18., 31., 32.).looking_at(Vec3::new(0., 1., -11.), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--drink-view") {
+            cursor.visible = false;
+            session.stats.needs.hydration = 12.;
+            Transform::from_xyz(-6., 1.4, -30.).with_rotation(Quat::from_rotation_x(-0.54))
         } else if std::env::args().any(|a| a == "--lake-view") {
             Transform::from_xyz(0.5, 6., -10.).looking_at(Vec3::new(-6., 0., -30.), Vec3::Y)
         } else if std::env::args().any(|a| a == "--meadow-view") {
@@ -272,25 +393,26 @@ pub fn smoke_test(
         } else if std::env::args().any(|a| a == "--forage-view") {
             cursor.visible = false;
             Transform::from_xyz(0.5, 8.6, 2.2).looking_at(Vec3::new(0.5, 7.08, 0.5), Vec3::Y)
-        } else if std::env::args().any(|a| a == "--shoal-view") {
+        } else if std::env::args().any(|a| matches!(a.as_str(), "--shoal-view" | "--herring-view"))
+        {
+            use crate::life::Species::{Herring, Perch};
+            let (fish, p) = if std::env::args().any(|a| a == "--herring-view") {
+                (Herring, IVec3::new(-9, -3, 37))
+            } else {
+                (Perch, IVec3::new(-6, -3, -31))
+            };
             if *frames == 1 {
-                use crate::life::Species::Perch;
                 session.encounter.preview_wildlife(&[
-                    (Perch, IVec3::new(-6, -3, -31), 2),
-                    (Perch, IVec3::new(-7, -3, -32), 2),
-                    (Perch, IVec3::new(-5, -2, -33), 1),
+                    (fish, p, 2),
+                    (fish, p + IVec3::new(-1, 0, -1), 2),
+                    (fish, p + IVec3::new(1, 1, -2), 1),
                 ]);
             }
-            Transform::from_xyz(-5.4, -2.16, -28.6)
-                .looking_at(Vec3::new(-5.5, -2.4, -30.5), Vec3::Y)
+            Transform::from_translation(p.as_vec3() + Vec3::new(0.6, 0.84, 2.4))
+                .looking_at(p.as_vec3() + Vec3::new(0.5, 0.6, 0.5), Vec3::Y)
         } else if std::env::args().any(|a| a == "--dive-view") {
             cursor.visible = false;
             Transform::from_xyz(-6., -2., -30.).looking_at(Vec3::new(-12., -1., -40.), Vec3::Y)
-        } else if std::env::args().any(|a| a == "--wisp-view") {
-            cursor.visible = false;
-            session.encounter.hp = crate::life::WISP_HP;
-            session.encounter.pos = Vec3::new(-279.5, 5.55, -97.5);
-            Transform::from_xyz(-279.5, 5.55, -95.5).looking_at(session.encounter.pos, Vec3::Y)
         } else if std::env::args().any(|a| a == "--body-view" || a == "--crouch-view") {
             player.crouched = std::env::args().any(|a| a == "--crouch-view");
             cursor.visible = false;

@@ -20,7 +20,7 @@ mod editor;
 mod inventory;
 use crate::avatar::{Look, Race};
 mod worlds;
-pub use inventory::{Icons, drag_icon, hotbar};
+pub use inventory::{Icons, drag_icon, hotbar, tool_details};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Page {

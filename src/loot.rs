@@ -88,7 +88,7 @@ impl DropItem {
     }
 }
 pub fn spill(stats: &mut Stats, w: &World, mut p: Vec3, b: Block) -> bool {
-    if stats.drops.len() >= MAX_DROPS {
+    if b == Block::Bedrock || stats.drops.len() >= MAX_DROPS {
         return false;
     }
     w.settings.cross(&mut p);
@@ -107,7 +107,9 @@ pub fn spill(stats: &mut Stats, w: &World, mut p: Vec3, b: Block) -> bool {
 }
 /// Reserve the whole yield before removing the source or wearing a tool.
 pub fn scatter(stats: &mut Stats, world: &World, mut p: Vec3, items: &[(Block, u8)]) -> bool {
-    if stats.drops.len() + items.len() > MAX_DROPS {
+    if stats.drops.len() + items.len() > MAX_DROPS
+        || items.iter().any(|&(b, _)| b == Block::Bedrock)
+    {
         return false;
     }
     world.settings.cross(&mut p);
@@ -223,10 +225,19 @@ pub fn simulate(
 
 #[derive(Resource)]
 pub struct Models(pub [Handle<Mesh>; Block::ALL.len()]);
-pub fn models(meshes: &mut Assets<Mesh>) -> Models {
+pub fn models(
+    meshes: &mut Assets<Mesh>,
+    images: &Assets<Image>,
+    icons: &crate::menu::Icons,
+) -> Models {
     Models(Block::ALL.map(|b| {
+        if b.tool_index().is_some() || b == Block::Bedrock {
+            return default();
+        }
         if !b.placeable() {
-            return meshes.add(Rectangle::default());
+            return meshes.add(crate::avatar::item_mesh(
+                images.get(&icons.0[b as usize]).unwrap(),
+            ));
         }
         let mut map = World::default();
         map.set(IVec3::ZERO, Some(b));
@@ -270,26 +281,21 @@ pub fn display(
                 scale: Vec3::splat(0.3),
             };
             let mesh = &models.0[d.item.block as usize];
-            let (tr, mesh, mat) = if let Some(c) = d.item.condition {
-                let i = d.item.block.tool_index().unwrap() + 5 * usize::from(c.basic);
-                (
-                    Transform {
-                        translation: center + Vec3::Y * 0.1,
-                        rotation,
-                        scale: Vec3::splat(0.038),
-                    },
-                    &stage.tools[i],
-                    &stage.plain,
-                )
-            } else if !d.item.block.placeable() {
+            let (tr, mesh, mat) = if !d.item.block.placeable() {
+                let mesh = if let Some(c) = d.item.condition {
+                    let i = d.item.block.tool_index().unwrap() + 5 * usize::from(c.basic);
+                    &stage.tools[i]
+                } else {
+                    mesh
+                };
                 (
                     Transform {
                         translation: center,
                         rotation,
-                        scale: Vec3::splat(0.35),
+                        scale: Vec3::splat(crate::avatar::UNIT),
                     },
                     mesh,
-                    &stage.sprites[d.item.block as usize],
+                    &stage.plain,
                 )
             } else {
                 (tr, mesh, &material.0)
@@ -325,6 +331,7 @@ mod tests {
     fn hunting_a_moving_hare_uses_real_swing_timing_and_delayed_pickup() {
         use crate::life;
         let mut session = Session::default();
+        session.stats.pack.set(0, Some(Stack::tool(3, false, 96)));
         session
             .encounter
             .preview_wildlife(&[(life::Species::Hare, IVec3::new(0, 4, 0), 0)]);
@@ -344,8 +351,14 @@ mod tests {
             app.update();
             app.world_mut()
                 .resource_scope(|ecs, mut session: Mut<Session>| {
-                    life::interact(&mut session, ecs.resource::<World>(), &cam, &mouse);
-                    if frame < 8 {
+                    // Follow the hare's first hop through the slower sword windup.
+                    let aim = if frame < 6 {
+                        cam
+                    } else {
+                        cam.looking_at(Vec3::new(0.5, 4.35, -0.05), Vec3::Y)
+                    };
+                    life::interact(&mut session, ecs.resource::<World>(), &aim, &mouse);
+                    if frame < 10 {
                         assert!(session.stats.drops.is_empty());
                     }
                 });
@@ -360,7 +373,7 @@ mod tests {
         assert_eq!(stats.drops.len(), 3);
         tick(&mut stats, w, eye, 0.1);
         assert!(stats.drops.is_empty());
-        for item in [Block::RawMeat, Block::Fur, Block::Bone] {
+        for item in [Block::HareMeat, Block::HarePelt, Block::Bone] {
             assert_eq!(stats.pack.count(item), 1);
         }
     }

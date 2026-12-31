@@ -51,6 +51,9 @@ impl Stack {
     }
 
     pub fn valid(self) -> bool {
+        if self.block == Block::Bedrock {
+            return false;
+        }
         match (self.block.tool_index(), self.condition) {
             (None, None) if !self.block.stackable() => self.count == 1,
             (None, None) => (1..=LIMIT).contains(&self.count),
@@ -70,7 +73,7 @@ fn fill(
     block: Block,
     mut n: u32,
 ) -> u32 {
-    if block.tool_index().is_some() {
+    if block.tool_index().is_some() || block == Block::Bedrock {
         return n;
     }
     for empty in [false, true] {

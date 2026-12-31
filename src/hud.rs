@@ -71,6 +71,8 @@ pub struct Performance {
     message: i18n::Message,
     barrier: bool,
     swimming: bool,
+    drinking: bool,
+    shortage: Option<&'static str>,
     visible: bool,
 }
 #[allow(clippy::too_many_arguments)]
@@ -98,7 +100,7 @@ pub fn update_hud(
     let (show, panel) = &mut *hud;
     let top = px(if !s.stats.creative && window.width() < 1080. {
         211.
-    } else if !s.stats.creative && s.stats.gear.protection() > 0 {
+    } else if !s.stats.creative {
         170.
     } else {
         128.
@@ -134,6 +136,19 @@ pub fn update_hud(
         perf.elapsed = 0.;
     }
     let swimming = player.swimming(&world, tf.translation);
+    let drinking =
+        !stats.creative && stats.needs.hydration < game::Needs::FULL && world.can_drink(tf);
+    let shortage = if stats.creative {
+        None
+    } else if stats.needs.hydration < f64::from(game::Needs::LOW)
+        && stats.needs.hydration <= stats.needs.satiety
+    {
+        Some("water.low")
+    } else if stats.needs.satiety < f64::from(game::Needs::LOW) {
+        Some("food.low")
+    } else {
+        None
+    };
     let barrier = !world.settings.wrap
         && world.settings.radius as f32 - tf.translation.xz().abs().max_element() < 4.;
     perf.refresh -= time.delta_secs();
@@ -142,6 +157,8 @@ pub fn update_hud(
         && !locale.is_changed()
         && !controls.is_changed()
         && perf.message == s.message
+        && drinking == perf.drinking
+        && shortage == perf.shortage
         && swimming == perf.swimming
         && barrier == perf.barrier
         && (!perf.enabled || perf.refresh > 0.)
@@ -149,6 +166,8 @@ pub fn update_hud(
         return;
     }
     perf.visible = true;
+    perf.drinking = drinking;
+    perf.shortage = shortage;
     perf.swimming = swimming;
     perf.barrier = barrier;
     perf.message.clone_from(&s.message);
@@ -163,6 +182,17 @@ pub fn update_hud(
                 ("sprint", &controls.label(Key::Sprint, &locale)),
             ],
         );
+    }
+    if drinking || shortage.is_some() {
+        if !label.is_empty() {
+            label.push('\n');
+        }
+        let key = if drinking {
+            "water.hint"
+        } else {
+            shortage.unwrap()
+        };
+        label.push_str(&locale.format(key, &[("drink", &controls.label(Key::Drink, &locale))]));
     }
     if barrier {
         if !label.is_empty() {
@@ -458,8 +488,10 @@ pub fn held_item(
         timer.durability = durability;
         icon.image = icons.item(b, basic);
         text.0 = if let Some((i, c)) = s.held() {
+            let attack = s.attack(Some((i, c.basic)));
+            let summary = locale.attack_summary(attack);
             format!(
-                "{}   ·   {} / {}",
+                "{}   ·   {summary}   ·   {} / {}",
                 locale.text(&game::tool(i).key),
                 c.left,
                 c.max()

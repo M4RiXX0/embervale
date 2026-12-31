@@ -109,6 +109,24 @@ impl Locale {
             String::as_str,
         )
     }
+    pub fn decimal(&self, value: f32, places: usize) -> String {
+        let n = format!("{value:.places$}");
+        match self.language {
+            Language::Pl => n.replace('.', ","),
+            Language::En => n,
+        }
+    }
+
+    pub fn attack_summary(&self, attack: crate::game::Attack) -> String {
+        self.format(
+            "tool.summary",
+            &[
+                ("damage", &attack.damage),
+                ("time", &self.decimal(attack.seconds, 2)),
+            ],
+        )
+    }
+
     /// Interpolate only the template, never text inserted by a player.
     pub fn format(&self, key: &str, args: &[(&str, &dyn std::fmt::Display)]) -> String {
         use std::fmt::Write;

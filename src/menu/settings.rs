@@ -365,10 +365,11 @@ impl Style<'_> {
         );
         p.spawn(Node {
             column_gap: px(24),
+            align_items: AlignItems::FlexStart,
             ..row()
         })
         .with_children(|q| {
-            for group in ACTIONS.chunks(11) {
+            for group in ACTIONS.chunks(ACTIONS.len().div_ceil(2)) {
                 q.spawn(column(2.)).with_children(|c| {
                     for &(a, title, _) in group {
                         c.spawn(Node {

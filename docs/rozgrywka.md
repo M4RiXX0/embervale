@@ -53,26 +53,35 @@ Nowe pliki mają format `world-N-HEX.ron`, gdzie HEX to bajty UTF-8 nazwy zapisa
 szesnastkowo. Nie zmieniaj nazw ręcznie. Kosz używa rozszerzenia `.trash`.
 Nie uruchamiaj kilku instancji na tych samych zapisach.
 
-### Biomy i woda
+### Biomy, woda i jaskinie
 
-Wybierz **Nowy świat**, aby odkryć nowe pasma górskie, hale, mokradła i uroczyska. Wcześniejsze zapisy v18
-zachowują dotychczasową rzeźbę terenu, rozmieszczenie drzew i budowle.
+Wybierz **Nowy świat**, aby zobaczyć większe polany, wysokie góry i jaskinie.
+Wcześniejsze zapisy v18 zachowują dawną rzeźbę terenu, podziemia, drzewa i budowle.
 Nazwa biomu pojawia się pod minimapą i na mapie **M**.
 
 - Na polanie i w brzezinie rosną maki, chabry, stokrotki i maliny.
   Las mieszany oraz bór świerkowy mają gęstsze korony, paprocie, borowiki i jagody.
   W gęstych partiach lasu szukaj grzybów, pod świerkami kęp jagód,
   a w podszycie brzeziny paproci i malin.
-- Przy starcie znajdziesz równy teren pod bazę. Na dużych mapach środek polany
-  ma co najmniej 13 × 13 bloków wolnych od drzew. Poza polaną szukaj łagodnych
-  tarasów. Dalej od startu rosną pasma górskie z uskokami i ostańcami.
+- Na mapach o promieniu od 64 kratek wzwyż środek polany ma co najmniej
+  **23 × 23 bloki** równej ziemi bez drzew na Y = 3. Po stronie przeciwnej do
+  jeziora zmieścisz **fundament 17 × 11** bez zbierania roślin i kamieni.
+  Pod kolejne domy szukaj szerokich tarasów w dolinach. W oddali wyrastają
+  pasma z uskokami i ostańcami.
+  Najwyższe szczyty na dużych mapach sięgają **Y = 400**.
   Nad granicą lasu leżą hale, a na grzbietach śnieg przeplata się z odkrytą skałą.
   Na halach wypatruj szarotek i wrzosu. Wrzos rośnie też na prześwitach w borze.
   Małe światy mogą nie pomieścić wszystkich siedlisk.
 - W ścianach klifów widać warstwy wapienia i łupku oraz granit i żyły bazaltu.
-  Każdą skałę można wydobyć kilofem i wykorzystać do budowania. Warsztat
+  Te skały można wydobyć kilofem i wykorzystać do budowania. Warsztat
   przyjmuje je także razem jako kamień do cegieł i części narzędzi. Piaskowiec
   pozostaje oddzielnym materiałem. Żelaza szukaj w zwykłym kamieniu od Y = −5 w dół.
+- Za polaną wypatruj skalnych wejść w zboczach. Opadające korytarze łączą się
+  z bocznymi tunelami i komorami. Część odnóg urywa się pod dnem zbiorników.
+  W głębi robi się ciemno, więc przyda się zaklęcie **Świetlik**.
+  Najniższe jaskinie mają przejścia na **Y = −255**. Pod stopami zobaczysz
+  ciemną, spękaną **skałę macierzystą** na **Y = −256**. Nie da się jej wydobyć
+  ani zastąpić innym blokiem, również w trybie kreatywnym.
 - Na północ od punktu startu znajduje się jezioro, a w małym świecie staw.
   Wzdłuż piaszczystych brzegów rosną trzciny. Pod piaskiem można wydobyć
   piaskowiec. W warsztacie z 4 bloków piasku zrobisz 4 bloki piaskowca.
@@ -87,8 +96,29 @@ Nazwa biomu pojawia się pod minimapą i na mapie **M**.
 - W przetrwaniu **PPM** na dojrzałym krzewie daje trzy owoce. Kolejny zbiór
   jest możliwy po 75 sekundach gry. Zapis przechowuje pozostały czas.
   Wybierz owoce na pasku i naciśnij **PPM** z dala od krzewu i skrzyni.
-  Malina przywraca 3 punkty zdrowia i 2 energii, a jagoda 1 zdrowia i 5 energii.
+  Maliny dają 16 punktów sytości i 6 wody, a jagody 10 sytości i 12 wody.
   Rośliny można też zebrać w całości **LPM** i postawić **PPM** na suchym podłożu.
+
+### Głód i pragnienie
+
+W przetrwaniu pod paskiem energii są dwa mniejsze paski. **Sytość** i **Woda**
+mają po 100 punktów. Gdy stoisz bezczynnie z pełnym zdrowiem i maną,
+sytość wystarcza na 30 minut gry, a woda na 20 minut. Sprint, szybkie pływanie
+i regeneracja zdrowia oraz many przyspieszają zużycie obu zapasów.
+
+- **PPM** z owocami w dłoni uzupełnia zapasy. Zdrowie i energia odnawiają się
+  stopniowo. Przy pełnych obu paskach owoce zostają w plecaku.
+- Aby się napić, spójrz na wodę z odległości do 4,5 bloku i wciśnij **G**.
+  Jeden łyk dodaje 45 punktów wody. Możesz pić też podczas pływania.
+  Skrót zmienisz w menu **Sterowanie**.
+- Przy obu zapasach na poziomie co najmniej 40% odzyskujesz 1 HP co 8 sekund.
+  Koszt każdego odzyskanego punktu to 1,5 sytości i 1 wody.
+- Gdy którykolwiek zapas spadnie poniżej 20%, pasek zmieni kolor, pojawi się
+  podpowiedź, a energia zacznie wracać o połowę wolniej. Pusty pasek blokuje
+  sprint i odbiera 1 HP co 10 sekund, aż zostanie 1 HP.
+
+Po odrodzeniu oba paski są pełne. Pauza zatrzymuje zużycie. Tryb kreatywny
+oraz dawne światy bez biomów, owoców i wody pomijają głód i pragnienie.
 
 ### Obserwacja zwierząt i polowanie
 
@@ -99,29 +129,38 @@ wybrać na pasku miecz lub sztylet. Utrzymaj celownik na zwierzęciu do momentu
 trafienia. W przetrwaniu możesz też wybrać **Iskrę** i rzucić ją klawiszem **R**.
 Celuj w tułów lub głowę. Kamień i inne stałe przeszkody zatrzymują atak.
 
-Trafione zwierzę i jego grupa uciekają. Zwierzęta nie atakują gracza.
-W trybie kreatywnym wystarczy jeden cios. Polowanie daje materiały bez XP.
+**Dzik** może sam zaatakować, gdy podejdziesz do niego na odległość 4,5 bloku.
+Skradaj się w kucki, żeby go nie sprowokować. **Kozica** i **dzik** mogą
+odpowiedzieć szarżą na pierwszy cios, jeśli go przeżyją. Reszta grupy ucieka.
 
-| Zwierzę | HP | Gdzie go szukać | Łup |
-|---|---:|---|---|
-| Lis | 4 | Las mieszany, brzezina, bór świerkowy i polana. Ściga zające. | 1 mięso, 1 futro, 1 kość |
-| Dzik | 10 | Las mieszany, brzezina i mokradła. Bywa w małych grupach. | 4 mięsa, 2 skóry, 2 kości, 2 kły |
-| Zając | 2 | Polana, brzezina, bór świerkowy i hale. Ucieka przed lisem. | 1 mięso, 1 futro, 1 kość |
-| Kozica | 7 | Hale i skalne lub zaśnieżone półki w górach. | 2 mięsa, 1 skóra, 2 kości, 2 rogi |
-| Sarna | 6 | Polana, brzezina, las mieszany i bór świerkowy. Jest szczególnie płochliwa. | 3 mięsa, 2 skóry, 2 kości |
-| Okoń | 2 | Ławice w jeziorach o głębokości co najmniej dwóch bloków. | 1 ryba, 2 łuski |
-| Śledź | 1 | Ocean, pod powierzchnią wody, także nad głębokim dnem. | 1 ryba, 1 łuska |
+Zwierzę kończy krok, obraca się w twoją stronę i przez około pół sekundy
+opuszcza głowę. Potem biegnie prosto. Zrób unik w bok, schowaj się za przeszkodą
+lub rzuć **Osłonę**. Szarża trwa do 1,5 s i może zadać jeden cios o sile 2 HP.
+Po ataku zwierzę ucieka. W trybie kreatywnym każde zwierzę
+pada po jednym trafieniu i nie daje XP.
+
+| Zwierzę | HP | XP | Gdzie go szukać | Łup |
+|---|---:|---:|---|---|
+| Lis | 7 | 3 | Las mieszany, brzezina, bór świerkowy i polana. Ściga zające i bażanty. | 1 mięso lisa, 1 futro lisa, 1 kość |
+| Dzik | 10 | 8 | Las mieszany, brzezina i mokradła. Bywa w małych grupach. | 4 mięsa dzika, 2 skóry dzika, 2 kości, 2 kły |
+| Zając | 5 | 2 | Polana, brzezina, bór świerkowy i hale. Ucieka przed lisem. | 1 mięso zająca, 1 futerko zająca, 1 kość |
+| Kozica | 9 | 5 | Hale i skalne lub zaśnieżone półki w górach. | 2 mięsa kozicy, 1 skóra kozicy, 2 kości, 2 rogi |
+| Jeleń | 8 | 4 | Polana, brzezina, las mieszany i bór świerkowy. Jest szczególnie płochliwy. | 3 porcje jeleniny, 2 skóry jelenia, 2 kości, 2 sztuki poroża |
+| Bażant | 6 | 2 | Polana i brzezina. Dziobie ziemię, a podczas ucieczki podskakuje i trzepocze skrzydłami. | 1 mięso bażanta, 3 pióra, 1 kość |
+| Okoń | 6 | 1 | Ławice w jeziorach o głębokości co najmniej dwóch bloków. | 1 surowy okoń, 2 łuski |
+| Śledź | 5 | 1 | Ocean, pod powierzchnią wody, także nad głębokim dnem. | 1 surowy śledź, 1 łuska |
 
 Podejdź do łupów, żeby je zebrać. W wodzie zdobycze wypływają na powierzchnię.
 Jeśli plecak jest pełny, zostaną w świecie. Gdy zabraknie miejsca na kolejne
 stosy na ziemi, zbierz część przedmiotów przed zadaniem ostatniego ciosu.
-Mięso i ryby są surowe i nie można ich teraz zjeść. Po wczytaniu świata
+Mięso, skóry, futra i ryby różnych gatunków tworzą osobne stosy. Starsze
+zapasy pozostają w plecaku pod dawnymi nazwami. Surowego mięsa i ryb
+nie można jeszcze zjeść. Po wczytaniu świata
 populacja odtwarza się na nowo, a niezebrane łupy pozostają w zapisie.
 
 W **uroczysku** rozpoznasz chłodny odcień trawy, brzozy ze świerkami i skupiska
-chabrów i grzybów. Tylko tam latają świetliki i tylko tam w przetrwaniu można
-spotkać wrogie widmo. Wyjście z uroczyska kończy pościg. Zaklęcie **Świetlik**
-działa we wszystkich biomach. Starsze generatory nie tworzą uroczysk.
+chabrów i grzybów. Tylko tam latają świetliki. Zaklęcie **Świetlik**
+działa we wszystkich biomach. Uroczyska pojawiają się w światach z pasmami górskimi.
 
 ### Grafika, ładowanie i pauza
 
@@ -189,7 +228,10 @@ Domyślny promień to 65 536 kratek (4096 chunków) z pętlą. Pełny świat ma 
 
 ## Rozwój w przetrwaniu — E → Rozwój
 
-Za każde 100 XP dostajesz poziom. Pierwsze 60 awansów daje po 2 punkty.
+Do poziomu 2 potrzebujesz 100 XP. Każdy kolejny awans kosztuje o 25 XP więcej.
+Na poziomie 2 zbierasz 125 XP, na poziomie 3 kolejne 150 XP. Nadwyżka
+przechodzi na kolejny poziom. W zakładce **Rozwój** pasek pokazuje postęp
+od ostatniego awansu. Pierwsze 60 awansów daje po 2 punkty.
 Kliknięcie wiersza z plusem wydaje punkt
 na stałe (maks. 20 na atrybut). Siła zwiększa obrażenia wręcz o 1, Zręczność tempo
 ataków o 2%, Witalność daje 3 HP, Wytrwałość 0,5 energii, Intelekt 3 MP
@@ -203,7 +245,7 @@ kucaniu 1,32 (×1,1), siedzeniu **X** 1,5 (×1,25), leżeniu **Z** 1,8 (×1,5).
 Ponowny nacisk, ruch lub skok kończy odpoczynek, jeśli można wstać. Trzeba
 odzyskać 2 punkty przed kolejnym sprintem. Tryb kreatywny nie ma tego limitu.
 
-Co 5 wykonanych narzędzi, dojrzałych zbiorów lub pokonanych widm rośnie ranga
+Co 5 wykonanych narzędzi, dojrzałych zbiorów lub pokonanych zwierząt rośnie ranga
 odpowiedniej umiejętności (maks. 10). Każda ranga Rzemiosła zwiększa tempo pracy
 pasującym narzędziem o 2,5%, Uprawy przyspiesza wzrost o 3%, a Walki atak o 1%.
 Nagrody XP za zbiory i wytwarzanie maleją wraz z odpowiednią rangą.
@@ -219,7 +261,7 @@ Iskra 0,6 s, Świetlik 1 s, Osłona 4 s, Leczenie 5 s. Nieudana próba nie zuży
 |---|---:|---:|---:|---|
 | Iskra | 2 | 1 | 3 MP | Pocisk leci do 15 bloków, zadaje 6 obrażeń + 1 za każde 2 punkty Intelektu. Zatrzymuje się na stałych blokach. |
 | Świetlik | 1 | 1 | 2 MP | Rozjaśnia powierzchnie terenu do 8 bloków od gracza przez 45 s. Nie rzuca cieni. |
-| Osłona | 1 | 2 | 4 MP | Blokuje jeden atak widma w ciągu 12 s. Nie chroni przed upadkiem. |
+| Osłona | 1 | 2 | 4 MP | Blokuje jedną szarżę dzika lub kozicy w ciągu 12 s. Nie chroni przed upadkiem. |
 | Leczenie | 2 | 2 | 5 MP | Przywraca do 5 HP plus premie Intelektu i Uzdrowiciela. |
 
 Nowa postać zaczyna bez czarów. Po pierwszym awansie możesz wydać po jednym
@@ -244,7 +286,7 @@ Awans dodaje przyrost do obecnych wartości, nie leczy do pełna. Limit każdej
 puli wynosi 9999. Odrodzenie odnawia obie pule. Zmiana rasy
 przelicza zasoby proporcjonalnie (HP w dół, minimum 1 dla żywej postaci).
 
-W przetrwaniu w lewym górnym rogu widać portret, poziom oraz paski życia (HP), many (MP) i energii.
+W przetrwaniu w lewym górnym rogu widać portret, poziom oraz paski życia (HP), many (MP), energii, sytości i wody.
 Mana odnawia się bazowo w tempie 1 MP co 3 sekundy aktywnej gry.
 **F3** pokazuje podpowiedzi i diagnostykę.
 
@@ -256,13 +298,32 @@ kopanie i ścinanie drzew nie dają XP. Doświadczenie zdobywasz wyłącznie w p
   Po maksymalnie 45 sekundach gry pojawiają się złote kłosy. Zbierz je LPM (+1–6 XP, 3 kępy).
   Wcześniejszy zbiór zwraca jedną sadzonkę bez XP. Zniszczenie podłoża niszczy uprawę.
   Możesz mieć do 256 upraw. Wzrost zatrzymuje się w menu, a zapis pamięta wiek roślin.
-- **Walka**: latające widmo ma 12 HP i atakuje z bliska. Celuj i przytrzymaj LPM
-  w odległości do 3,5 bloku. Bazowo miecz zadaje 6 obrażeń co 0,48 s, sztylet 4 co 0,29 s, pięść 2 co 0,4 s. Cel musi być w zasięgu w chwili trafienia (40% zamachu).
-  Miecz lub sztylet trzeba wybrać na pasku. Broń zużywa się przy trafieniu. Pokonanie widma daje 30 XP.
-  Spotkania są tymczasowe, po wczytaniu świata widma pojawiają się na nowo.
+- **Walka** daje 1–8 XP za pokonanie zwierzęcia, również za pomocą Iskry.
+  Nagroda zależy od gatunku. Celuj i przytrzymaj LPM w odległości do 3,5 bloku.
+  Cel musi być w zasięgu w chwili trafienia (40% zamachu). Trafienie zużywa
+  jeden punkt trwałości narzędzia.
+
+### Statystyki narzędzi
+
+Wciśnij **E** i najedź na narzędzie w plecaku, na pasku, w skrzyni lub
+na jego przepis w warsztacie. Karta pokazuje siłę ciosu, odstęp między atakami,
+obrażenia na sekundę przy ciągłym trafianiu i pozostałą trwałość. Uwzględnia
+atrybuty, rangę Walki i talent. Po odsunięciu kursora zobaczysz statystyki
+wybranego przedmiotu lub pięści.
+
+| Narzędzie | Obrażenia prostego | Obrażenia kamiennego | Odstęp bez premii |
+|---|---:|---:|---:|
+| Kilof | 2 | 3 | 0,60 s |
+| Siekiera | 3 | 4 | 0,68 s |
+| Łopata | 2 | 3 | 0,53 s |
+| Miecz | 4 | 5 | 0,48 s |
+| Sztylet | 2 | 3 | 0,32 s |
+
+Pięść zadaje 1 obrażenie co 0,40 s. Bez premii prosty miecz pokonuje
+zdrowego zająca dwoma ciosami, a dzika trzema.
 
 Doświadczenie i mana są zapisywane osobno dla każdego świata.
-Pasek nad widmem wskazuje jego bieżące zdrowie.
+Pasek nad zwierzęciem wskazuje jego bieżące zdrowie.
 Portret pokazuje założoną czapkę lub hełm. Pod portretem widać tarczę z procentem ochrony i ikonami założonej zbroi.
 Etykieta biomu znajduje się pod minimapą. Po wycelowaniu w blok u góry ekranu
 pojawia się jego miniatura z nazwą i podpowiedzią o dostępnej akcji.
@@ -279,7 +340,7 @@ ustawione ręcznie zajmują pełny sześcian.
 i **Warsztat**. Strzałki zmieniają strony: materiały, części, narzędzia proste,
 narzędzia kamienne, ubrania, drewno i żelazo. W trybie kreatywnym dostępne są
 trzy ostatnie strony bez kosztów. E lub Esc zamyka okno.
-W grze widać animowaną rękę z wybranym blokiem, a w przetrwaniu także portret, poziom, ochronę i trzy paski zasobów.
+W grze widać animowaną rękę z wybranym blokiem, a w przetrwaniu także portret, poziom, ochronę i paski zasobów.
 Materiały łączą się w stosy do 64 sztuk. Sprzęt zajmuje osobne pola. Pustą ręką możesz kopać, ale nie stawiać bloków.
 
 - LPM: przeciągnij stos albo kliknij źródło i cel. Zgodne stosy łączą się,

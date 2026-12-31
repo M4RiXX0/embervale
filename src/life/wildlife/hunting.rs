@@ -16,8 +16,8 @@ pub(crate) struct AnimalTarget {
 impl Species {
     // Two local boxes keep the space above the back clear while following
     // the lowered head of a grazing animal. Small targets get a little leeway.
-    fn bounds(self, grazing: bool) -> (f32, Hitbox, Option<Hitbox>) {
-        let Some(shape) = self.body(grazing) else {
+    fn bounds(self, pose: Pose) -> (f32, Hitbox, Option<Hitbox>) {
+        let Some(shape) = self.body(pose) else {
             return (
                 0.5,
                 Hitbox {
@@ -57,7 +57,7 @@ impl Encounter {
                 if tf.translation.distance_squared(eye) > (reach + 2.).powi(2) {
                     return None;
                 }
-                let (height, body, head) = species.bounds(frame == 8);
+                let (height, body, head) = species.bounds(frame);
                 let inv = tf.rotation.inverse();
                 let origin = inv * (eye - tf.translation);
                 let local = inv * dir;
@@ -85,6 +85,7 @@ impl Encounter {
 
 impl Session {
     pub(crate) fn hit_animal(&mut self, w: &World, target: AnimalTarget, damage: u8) -> bool {
+        let mut warning = false;
         let animals = &mut self.encounter.wildlife.animals;
         let group = animals[target.index].group;
         if damage >= target.hp || self.stats.creative {
@@ -102,10 +103,27 @@ impl Session {
             let a = &mut animals[target.index];
             a.hp -= damage;
             a.flash = 2;
+            if a.species.profile().damage > 0 && target.hp == target.max && a.charge == 0 {
+                a.charge = WINDUP_TICKS + RUSH_TICKS;
+                warning = true;
+            }
         }
         for a in animals.iter_mut().filter(|a| a.group == group) {
             a.flee = 15;
             a.pause = 0;
+        }
+        if warning {
+            self.notify(if target.species == Species::Chamois {
+                "reward.chamois_warning"
+            } else {
+                "reward.warning"
+            });
+        } else if damage >= target.hp && !self.stats.creative {
+            let xp = self.stats.practice(
+                crate::game::Discipline::Combat,
+                target.species.profile().combat_xp.into(),
+            );
+            self.reward(xp, target.species.key());
         }
         true
     }
@@ -137,7 +155,7 @@ mod tests {
         swing(&mut s, &w, &cam);
         assert!(interact(&mut s, &w, &cam, &default()));
         let group = &s.encounter.wildlife.animals;
-        assert_eq!((group[0].hp, group[1].hp), (4, 10));
+        assert_eq!((group[0].hp, group[1].hp), (5, 10));
         assert!(group.iter().all(|a| a.flee > 0));
         assert_eq!(s.stats.uses(3), 2);
         assert!(s.stats.drops.is_empty());
@@ -146,8 +164,10 @@ mod tests {
         }
         swing(&mut s, &w, &cam);
         assert_eq!(s.stats.drops.len(), loot::MAX_DROPS - 3);
+        assert_eq!(s.stats.xp, 0);
+        assert_eq!(s.stats.training.practice, [0; 3]);
         assert_eq!(s.stats.uses(3), 2);
-        assert_eq!(s.encounter.wildlife.animals[0].hp, 4);
+        assert_eq!(s.encounter.wildlife.animals[0].hp, 5);
         s.stats.drops.clear();
         s.stats.pack.insert(Block::Dirt, 3000);
         swing(&mut s, &w, &cam);
@@ -155,6 +175,7 @@ mod tests {
         assert_eq!(s.encounter.wildlife.animals.len(), 1);
         assert_eq!(s.stats.uses(3), 1);
         assert_eq!(s.stats.drops.len(), 4);
+        assert_eq!(s.stats.xp, 8);
         assert!(s.stats.drops.iter().all(|d| d.valid(w.settings)));
         assert_eq!(
             s.stats
@@ -163,12 +184,157 @@ mod tests {
                 .map(|d| (d.stack().block, d.stack().count))
                 .collect::<Vec<_>>(),
             [
-                (Block::RawMeat, 4),
-                (Block::Hide, 2),
+                (Block::BoarMeat, 4),
+                (Block::BoarHide, 2),
                 (Block::Bone, 2),
                 (Block::Tusk, 2)
             ]
         );
+    }
+
+    #[test]
+    fn boar_tucks_the_head_instead_of_extending_its_neck() {
+        let upright = Species::Boar.body(Pose::Step(0)).unwrap();
+        for n in 1..=Pose::BEND {
+            let b = Species::Boar.body(Pose::Graze(n)).unwrap();
+            assert!(b.face.z <= upright.face.z);
+            assert!(b.face.y < upright.face.y);
+            assert!(b.face.z - b.head * 0.455 < b.length * 0.5);
+            assert!(b.face.y + b.head * 0.44 > b.belly);
+        }
+    }
+
+    #[test]
+    fn only_a_visible_unstartled_boar_challenges_without_a_hit() {
+        let mut w = World::generate(0, default());
+        let p = IVec3::new(0, 4, 0);
+        let eye = center(p) + Vec3::Z * 3. + Vec3::Y * 1.6;
+        let mut wildlife = Wildlife::default();
+        wildlife
+            .animals
+            .push(Animal::new(Species::Chamois, 1, p, 0));
+        assert!(!wildlife.challenge(&w, eye, false));
+        wildlife.animals.push(Animal::new(Species::Boar, 2, p, 0));
+        assert!(!wildlife.challenge(&w, eye, true));
+        assert!(!wildlife.challenge(&w, eye + 5. * Vec3::Z, false));
+        let wall = p + IVec3::Z;
+        w.set(wall, Some(Block::Bricks));
+        w.set(wall + IVec3::Y, Some(Block::Bricks));
+        assert!(!wildlife.challenge(&w, eye, false));
+        w.set(wall, None);
+        w.set(wall + IVec3::Y, None);
+        assert!(wildlife.challenge(&w, eye, false));
+        assert!(!wildlife.challenge(&w, eye, false));
+        assert_eq!(wildlife.animals[1].charge, WINDUP_TICKS + RUSH_TICKS);
+        wildlife.animals[1].charge = 0;
+        assert!(!wildlife.challenge(&w, eye, false));
+    }
+
+    #[test]
+    fn chamois_retaliates_after_a_hit_and_a_deer_flees() {
+        let w = World::generate(0, default());
+        let p = IVec3::new(0, 4, 0);
+        for species in [Species::Chamois, Species::Deer] {
+            let mut s = Session::default();
+            s.encounter.preview_wildlife(&[(species, p, 0)]);
+            let eye = center(p) + Vec3::Z * 2.5 + Vec3::Y * 1.6;
+            swing(
+                &mut s,
+                &w,
+                &Transform::from_translation(eye).looking_at(center(p) + Vec3::Y * 0.68, Vec3::Y),
+            );
+            let a = &s.encounter.wildlife.animals[0];
+            assert_eq!(a.charge > 0, species == Species::Chamois);
+            assert!(a.flee > 0);
+        }
+    }
+
+    #[test]
+    fn wounded_boar_warns_closes_in_then_flees_after_a_single_hit() {
+        let w = World::generate(0, default());
+        // Find an open trail in a real boar habitat.
+        let p = (-90..90)
+            .find_map(|x| {
+                (-90..90).find_map(|z| {
+                    let p = habitat_cell(&w, IVec2::new(x, z), Species::Boar)?;
+                    (1..=4)
+                        .all(|i| {
+                            habitat_cell(&w, p.xz() + IVec2::Y * i, Species::Boar)
+                                == Some(p + IVec3::Z * i)
+                        })
+                        .then_some(p)
+                })
+            })
+            .unwrap();
+        let mut s = Session::default();
+        s.encounter.preview_wildlife(&[(Species::Boar, p, 4)]);
+        let eye = center(p) + Vec3::Z * 3. + Vec3::Y * 1.6;
+        let cam = Transform::from_translation(eye).looking_at(center(p) + Vec3::Y * 0.52, Vec3::Y);
+        swing(&mut s, &w, &cam);
+        let wildlife = &mut s.encounter.wildlife;
+        assert_eq!(wildlife.charge_contact(&w, center(p)), None);
+        for _ in 1..WINDUP_TICKS {
+            wildlife.tick(&w, 0, &cam, false, STEP);
+            assert_eq!(wildlife.animals[0].path.to, p);
+            assert_eq!(wildlife.animals[0].path.heading, 0);
+            assert_eq!(wildlife.charge_contact(&w, eye), None);
+        }
+        let mut hits = Vec::new();
+        for _ in 0..RUSH_TICKS + 4 {
+            wildlife.tick(&w, 0, &cam, false, STEP);
+            if let Some(hit) = wildlife.charge_contact(&w, eye) {
+                hits.push(hit);
+            }
+        }
+        assert_eq!(hits, [2]);
+        assert_eq!(wildlife.animals[0].charge, 0);
+        assert!(wildlife.animals[0].flee > 0);
+        assert_eq!(s.stats.xp, 0);
+    }
+
+    #[test]
+    fn sidestepping_a_charge_does_not_make_it_follow_the_player() {
+        let w = World::generate(0, default());
+        let p = (-90..90)
+            .find_map(|x| {
+                (-90..90).find_map(|z| {
+                    let from = habitat_cell(&w, IVec2::new(x, z), Species::Boar)?;
+                    (step_to(&w, from, IVec2::Y, Species::Boar) == Some(from + IVec3::Z)
+                        && clear(&w, center(from) + Vec3::Y * 0.4, Vec3::X * 2. + Vec3::Y))
+                    .then_some(from)
+                })
+            })
+            .unwrap();
+        let mut a = Animal::new(Species::Boar, 1, p, 0);
+        a.charge = RUSH_TICKS;
+        a.flee = 15;
+        let mut wildlife = Wildlife::default();
+        wildlife.animals.push(a);
+        let eye = center(p) + Vec3::X * 2. + Vec3::Y * 1.4;
+        wildlife.decide(&w, 0, eye, false, 1);
+        let path = wildlife.animals[0].path;
+        assert_eq!(path.to, p + IVec3::Z);
+        assert!(path.speed > Species::Boar.profile().speed);
+        assert_eq!(wildlife.charge_contact(&w, eye), None);
+    }
+
+    #[test]
+    fn wall_blocks_a_charge_at_close_range() {
+        let mut w = World::default();
+        let mut wildlife = Wildlife::default();
+        let mut boar = Animal::new(Species::Boar, 1, IVec3::ZERO, 0);
+        boar.charge = RUSH_TICKS;
+        wildlife.animals.push(boar);
+        // The player and animal stand in diagonally opposite free cells.
+        let eye = Vec3::new(1.51, 1.65, 1.10);
+        let wall = IVec3::X;
+        w.set(wall, Some(Block::Stone));
+        w.set(wall + IVec3::Y, Some(Block::Stone));
+        assert_eq!(wildlife.charge_contact(&w, eye), None);
+        w.set(wall, None);
+        w.set(wall + IVec3::Y, None);
+        assert_eq!(wildlife.charge_contact(&w, eye), Some(2));
+        assert_eq!(wildlife.charge_contact(&w, eye), None);
     }
 
     #[test]
@@ -194,7 +360,84 @@ mod tests {
         assert!(s.stats.drops.is_empty());
         swing(&mut s, &w, &cam);
         assert_eq!(s.stats.uses(4), 2);
-        assert!(s.stats.drops.iter().any(|d| d.stack().block == Block::Fur));
+        assert!(s.stats.drops.is_empty());
+        swing(&mut s, &w, &cam);
+        assert_eq!(s.stats.uses(4), 1);
+        assert!(
+            s.stats
+                .drops
+                .iter()
+                .any(|d| d.stack().block == Block::HarePelt)
+        );
+    }
+
+    #[test]
+    fn each_tool_hits_for_the_advertised_damage_and_uses_one_charge() {
+        let w = World::generate(0, default());
+        let p = IVec3::new(0, 4, 0);
+        let cam = Transform::from_xyz(0.5, 4.52, 2.5);
+        for i in 0..crate::game::tool_count() {
+            for basic in [true, false] {
+                let mut s = Session::default();
+                s.stats.pack.set(0, Some(Stack::tool(i, basic, 2)));
+                s.encounter.preview_wildlife(&[(Species::Boar, p, 0)]);
+                let attack = s.stats.attack(Some((i, basic)));
+                assert!(attack.damage > s.stats.attack(None).damage);
+                swing(&mut s, &w, &cam);
+                let a = &s.encounter.wildlife.animals[0];
+                assert_eq!(a.hp, Species::Boar.profile().hp - attack.damage);
+                assert_eq!(s.encounter.strike.unwrap().attack, attack);
+                assert_eq!(s.stats.uses(i), 1);
+                assert_eq!(s.stats.xp, 0);
+                swing(&mut s, &w, &cam);
+                assert_eq!(s.stats.held(), None);
+            }
+        }
+    }
+
+    #[test]
+    fn every_species_survives_the_first_basic_sword_hit_then_rewards_once() {
+        let w = World::generate(0, default());
+        let p = IVec3::new(0, 4, 0);
+        for species in Species::ALL {
+            let mut s = Session::default();
+            s.stats.pack.set(0, Some(Stack::tool(3, true, 12)));
+            s.encounter.preview_wildlife(&[(species, p, 0)]);
+            let eye = center(p) + Vec3::Y * species.bounds(Pose::Step(0)).0 + Vec3::Z * 2.;
+            let cam = Transform::from_translation(eye);
+            swing(&mut s, &w, &cam);
+            assert_eq!(s.encounter.wildlife.animals.len(), 1, "{species:?}");
+            assert_eq!(s.stats.xp, 0);
+            let reward = species.profile().combat_xp;
+            assert!((1..=8).contains(&reward));
+            let hits = species.profile().hp.div_ceil(4);
+            for _ in 1..hits {
+                swing(&mut s, &w, &cam);
+            }
+            assert!(s.encounter.wildlife.animals.is_empty());
+            assert_eq!(s.stats.training.practice, [0, 0, 1]);
+            assert_eq!(s.stats.xp, u64::from(reward));
+            assert_eq!(s.stats.uses(3), 12 - hits);
+        }
+    }
+
+    #[test]
+    fn swapping_material_during_a_swing_cancels_the_old_hit() {
+        let mut s = Session::default();
+        let w = World::generate(0, default());
+        s.encounter
+            .preview_wildlife(&[(Species::Boar, IVec3::new(0, 4, 0), 0)]);
+        let cam = Transform::from_xyz(0.5, 4.52, 2.5);
+        s.stats.pack.set(0, Some(Stack::tool(3, true, 5)));
+        let mut mouse = ButtonInput::default();
+        mouse.press(MouseButton::Left);
+        interact(&mut s, &w, &cam, &mouse);
+        s.encounter.strike.as_mut().unwrap().phase = Strike::CONTACT;
+        s.stats.pack.set(0, Some(Stack::tool(3, false, 96)));
+        interact(&mut s, &w, &cam, &mouse);
+        assert_eq!(s.encounter.wildlife.animals[0].hp, 10);
+        assert_eq!(s.stats.uses(3), 96);
+        assert_eq!(s.encounter.strike.unwrap().phase, 0.);
     }
 
     #[test]
@@ -206,14 +449,27 @@ mod tests {
             s.stats.pack.set(0, Some(Stack::tool(3, false, 5)));
             let p = IVec3::new(0, 4, 0);
             s.encounter.preview_wildlife(&[(species, p, 2)]);
-            let eye = center(p) + Vec3::Y * species.bounds(false).0 + Vec3::Z * 2.;
+            let eye = center(p) + Vec3::Y * species.bounds(Pose::Step(0)).0 + Vec3::Z * 2.;
             swing(&mut s, &w, &Transform::from_translation(eye));
             assert_eq!(s.stats.uses(3), 5);
+            assert_eq!(s.stats.xp, 0);
             assert!(s.encounter.wildlife.animals.is_empty());
             assert!(s.stats.drops.iter().all(|d| d.valid(w.settings)));
             let has = |b| s.stats.drops.iter().any(|d| d.stack().block == b);
-            assert_eq!(has(Block::RawFish) && has(Block::Scales), species.swims());
-            assert_eq!(has(Block::RawMeat) && has(Block::Bone), !species.swims());
+            use Block::*;
+            let (meat, skin) = match species {
+                Species::Fox => (FoxMeat, FoxPelt),
+                Species::Pheasant => (PheasantMeat, Feather),
+                Species::Hare => (HareMeat, HarePelt),
+                Species::Boar => (BoarMeat, BoarHide),
+                Species::Chamois => (ChamoisMeat, ChamoisHide),
+                Species::Deer => (Venison, DeerHide),
+                Species::Perch => (RawPerch, Scales),
+                Species::Herring => (RawHerring, Scales),
+            };
+            assert!(has(meat) && has(skin));
+            assert_eq!(has(Bone), !species.swims());
+            assert_eq!(has(Antler), species == Species::Deer);
             assert_eq!(has(Block::Horn), species == Species::Chamois);
             assert_eq!(has(Block::Tusk), species == Species::Boar);
         }
@@ -223,7 +479,7 @@ mod tests {
     fn spark_hits_first_fish_only_and_stops_at_stone() {
         let mut w = World::generate(0, default());
         let mut s = Session::default();
-        s.stats.xp = 200;
+        s.stats.xp = 225;
         s.stats.training.attributes = [0, 0, 0, 0, 2, 2];
         let p = IVec3::new(-6, -3, -31);
         let near = p + IVec3::Z;
@@ -242,7 +498,7 @@ mod tests {
         assert_eq!(s.encounter.wildlife.animals.len(), 1);
         assert_eq!(s.encounter.wildlife.animals[0].path.to, p);
         assert_eq!(s.stats.drops.len(), 2);
-        assert_eq!(s.stats.xp, 200);
+        assert_eq!(s.stats.xp, 226);
     }
 
     #[test]
@@ -258,7 +514,9 @@ mod tests {
         let p = IVec3::new(0, 30, 15);
         s.encounter.preview_wildlife(&[(Species::Hare, p, 2)]);
         let cam = Transform::from_xyz(0.5, 30.23, -14.5);
-        swing(&mut s, &w, &cam);
+        for _ in 0..Species::Hare.profile().hp {
+            swing(&mut s, &w, &cam);
+        }
         assert!(s.encounter.wildlife.animals.is_empty());
         assert_eq!(s.stats.drops.len(), 3);
         assert!(s.stats.drops.iter().all(|d| d.valid(w.settings)));

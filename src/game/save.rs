@@ -12,9 +12,13 @@ pub(super) const SAVE_VERSION: u8 = 18;
 pub(super) struct Save {
     pub(super) version: u8,
     #[serde(default)]
+    pub(super) scaling_xp: bool,
+    #[serde(default)]
     pub(super) biomes: bool,
     #[serde(default)]
     pub(super) ranges: bool,
+    #[serde(default)]
+    pub(super) highlands: bool,
     pub(super) forest: crate::world::Forest,
     pub(super) depleted: Vec<[i32; 3]>,
     pub(super) chests: Vec<([i32; 3], Chest)>,
@@ -57,12 +61,20 @@ impl Save {
     pub(super) fn read(path: &Path) -> io::Result<(Self, World)> {
         let mut save: Self = ron::de::from_bytes(&crate::paths::read_limited(path, MAX_BYTES)?)
             .map_err(io::Error::other)?;
+        // Preserve the old level and its fractional progress before validating
+        // learned talents, attribute budgets, spells and resource pools.
+        if !save.scaling_xp {
+            let old = u32::try_from(save.stats.xp).map_err(io::Error::other)?;
+            save.stats.xp = Stats::migrate_flat_xp(old);
+            save.scaling_xp = true;
+        }
         let pools = save.stats.pools();
         let eye = Vec3::from_array(save.pos);
         let bad = || io::Error::other("Nieprawidlowy zapis");
         if save.version != SAVE_VERSION
             || save.stats.spell.level() > save.stats.level()
             || !save.stats.valid_training()
+            || !save.stats.needs.valid()
             || !save.stats.pack.valid()
             || save.stats.guard >= 100
             || !save.stats.gear.valid()
@@ -88,12 +100,17 @@ impl Save {
         }
         let mut world = World::generate(save.stats.seed, settings);
         use crate::world::Generator;
-        world.generator = match (save.biomes, save.ranges) {
-            (false, false) => Generator::Legacy,
-            (true, false) => Generator::Biomes,
-            (true, true) => Generator::Ranges,
-            (false, true) => return Err(bad()),
+        world.generator = match (save.biomes, save.ranges, save.highlands) {
+            (false, false, false) => Generator::Legacy,
+            (true, false, false) => Generator::Biomes,
+            (true, true, false) => Generator::Ranges,
+            (true, true, true) => Generator::Highlands,
+            _ => return Err(bad()),
         };
+        save.stats.legacy_terrain = world.generator == Generator::Legacy;
+        if save.stats.legacy_terrain {
+            save.stats.needs = default();
+        }
         for &xyz in &save.depleted {
             let p = IVec3::from_array(xyz);
             if !(MIN_Y + 1..=MAX_Y).contains(&p.y)
@@ -207,8 +224,10 @@ impl Session {
     ) -> Save {
         Save {
             version: SAVE_VERSION,
+            scaling_xp: true,
             biomes: world.generator != crate::world::Generator::Legacy,
-            ranges: world.generator == crate::world::Generator::Ranges,
+            ranges: world.generator.ranges(),
+            highlands: world.generator == crate::world::Generator::Highlands,
             forest: world.forest.clone(),
             depleted: world.depleted.iter().map(|p| p.to_array()).collect(),
             chests: self

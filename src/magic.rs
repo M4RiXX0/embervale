@@ -177,15 +177,6 @@ impl Session {
             if !world.editable(p) || world.solid_at(bolt.pos).is_some() {
                 return;
             }
-            let mut d = self.encounter.pos - bolt.pos;
-            world.settings.cross(&mut d);
-            if self.encounter.hp > 0
-                && d.length_squared() <= 0.33
-                && crate::life::clear(world, bolt.pos, d)
-            {
-                self.hit_spirit(bolt.damage);
-                return;
-            }
         }
         if let Some(hit) = animal {
             self.hit_animal(world, hit, bolt.damage);

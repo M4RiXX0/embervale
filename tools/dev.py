@@ -14,8 +14,9 @@ TARGET = ROOT / "target"
 VIEWS = ("fixed", "stream", "grove", "sun", "lantern", "oak", "species", "windfall",
          "body", "crouch", "stance", "level", "block", "item", "tool", "portrait", "outfit", "armor",
          "editor", "features", "reskin", "rear", "training",
-         "energy", "wisp", "spellbook", "hud", "lake", "meadow", "panorama", "map", "dive",
-         "swim", "forage", "workshop", "ranges", "cliffs", "hollow", "wildlife", "shoal", "hunt")
+         "energy", "bindings", "drink", "spellbook", "hud", "lake", "meadow", "panorama", "cabin", "map", "dive",
+         "swim", "forage", "workshop", "weapons", "ranges", "cliffs", "cave", "bedrock", "hollow", "wildlife",
+         "flight", "charge", "shoal", "herring", "hunt")
 
 
 def run(*cmd, env=None, log=None):

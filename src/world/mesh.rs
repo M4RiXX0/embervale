@@ -72,6 +72,9 @@ impl Occlusion {
             mask.0[..top / 64].fill(u64::MAX);
             mask.0[top / 64] = u64::MAX >> (63 - top % 64);
         }
+        for (bits, air) in mask.0.iter_mut().zip(column.caves.air) {
+            *bits &= !air;
+        }
         // Column::block prefers ground, then the first feature at a given height.
         for &(y, block) in column.features.iter().rev() {
             if column.height.is_none_or(|h| y > h) {
@@ -91,7 +94,7 @@ impl Occlusion {
         }
         let i = (y - MIN_Y) as usize;
         let bit = 1u64 << (i % 64);
-        if block.is_some_and(|b| b.placeable() && !b.leaf()) {
+        if block.is_some_and(|b| b.solid() && !b.leaf()) {
             self.0[i / 64] |= bit;
         } else {
             self.0[i / 64] &= !bit;
@@ -490,8 +493,11 @@ impl World {
                 let q = start_col + IVec2::new(i % stride, i / stride) - IVec2::ONE;
                 let pos = self.settings.canonical(IVec3::new(q.x, 0, q.y))?.xz();
                 Some((
-                    self.seed
-                        .map_or_else(Column::default, |seed| self.cached_ground(seed, pos)),
+                    self.seed.map_or_else(Column::default, |seed| {
+                        let mut col = self.cached_ground(seed, pos);
+                        self.carve(&mut col, seed, pos);
+                        col
+                    }),
                     self.edits.get(&pos),
                 ))
             })
@@ -577,10 +583,14 @@ impl World {
                 let (col, _) = columns[index(q)].as_ref().unwrap();
                 candidates.clear();
                 let mut low = col.height.unwrap_or(SEA);
+                let mut sides = caves::Air::default();
                 for d in [IVec2::ZERO, IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y] {
                     if let Some((other, edits)) = &columns[index(q + d)] {
                         if let Some(h) = other.height {
                             low = low.min(h + 1);
+                        }
+                        for (bits, air) in sides.iter_mut().zip(other.caves.air) {
+                            *bits |= air;
                         }
                         if let Some(e) = edits {
                             for &y in e.keys() {
@@ -591,6 +601,9 @@ impl World {
                             }
                         }
                     }
+                }
+                if col.caves.has_bedrock {
+                    col.caves.faces(sides, &mut candidates);
                 }
                 if let Some(h) = col.height {
                     candidates.extend(low..=h);
@@ -626,7 +639,7 @@ impl World {
                         );
                         continue;
                     }
-                    if !block.placeable() {
+                    if !block.solid() {
                         // Crossed cutouts share the chunk mesh, with a low, flat twig on the ground.
                         let center = p.as_vec3() + Vec3::new(0.5, 0., 0.5);
                         let size = if self.seed.is_none() {
@@ -647,7 +660,7 @@ impl World {
                                     normals.push(normal.as_vec3().to_array());
                                     // Project onto the two face axes at native texel density.
                                     let point = size * local;
-                                    uvs.push(Tile::Stone.project(point.dot(v), point.dot(u)));
+                                    uvs.push(Tile::RockChip.project(point.dot(v), point.dot(u)));
                                     // A blue-black core with a pale chipped edge.
                                     colors.push(if block == Block::Flint {
                                         if d.y > 0. && d.x == 0. && d.z == 0. {
@@ -708,7 +721,7 @@ impl World {
                         }
                         let neighbor = get(p + normal);
                         if neighbor.is_some_and(|b| {
-                            b.placeable() && !shaped(p + normal, b) && (!b.leaf() || block.leaf())
+                            b.solid() && !shaped(p + normal, b) && (!b.leaf() || block.leaf())
                         }) {
                             continue;
                         }
@@ -897,8 +910,7 @@ fn occlusion_matches_column_and_edit_precedence() {
                     .unwrap_or_else(|| c.block(y));
                 assert_eq!(
                     mask.contains(y),
-                    (MIN_Y..=MAX_Y).contains(&y)
-                        && block.is_some_and(|b| b.placeable() && !b.leaf()),
+                    (MIN_Y..=MAX_Y).contains(&y) && block.is_some_and(|b| b.solid() && !b.leaf()),
                     "height={height:?} y={y}"
                 );
             }
@@ -913,7 +925,7 @@ pub(super) fn corner_light(
     u: IVec3,
     v: IVec3,
 ) -> f32 {
-    let opaque = |d| get(p + normal + d).is_some_and(|b| b.placeable() && !b.leaf());
+    let opaque = |d| get(p + normal + d).is_some_and(|b| b.solid() && !b.leaf());
     let a = opaque(u);
     let b = opaque(v);
     let occlusion = if a && b {

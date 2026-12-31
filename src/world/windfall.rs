@@ -232,7 +232,7 @@ impl World {
                     .rev()
                     .find(|&y| {
                         self.block(p.with_y(y))
-                            .is_some_and(|b| b.placeable() && !b.leaf() && !b.log())
+                            .is_some_and(|b| b.solid() && !b.leaf() && !b.log())
                     })
                     .unwrap_or(MIN_Y)
             })

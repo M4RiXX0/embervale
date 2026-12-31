@@ -812,3 +812,190 @@ fn terrain_beyond_the_start_has_building_plots() {
         assert!(plots >= 12);
     }
 }
+
+#[test]
+fn highlands_have_a_level_home_site_and_a_400_block_summit() {
+    for seed in [0, 1, 42, 123, 789, u32::MAX] {
+        for radius in [64, MAX_RADIUS] {
+            let w = World::generate(seed, Settings { radius, wrap: true });
+            for x in -11..=11 {
+                for z in -11..=11 {
+                    let p = IVec2::new(x, z);
+                    assert_eq!(w.map_surface(p), Some((3, Block::Grass, Biome::Meadow)));
+                    assert_eq!(w.water_depth(p), 0);
+                    if x.abs() <= 8 && (1..=11).contains(&z) {
+                        assert!(w.block(IVec3::new(x, 4, z)).is_none());
+                    }
+                    for y in -2..=3 {
+                        assert!(w.solid(IVec3::new(x, y, z)));
+                    }
+                }
+            }
+        }
+    }
+    let w = World::generate(0, default());
+    let peak = IVec2::new(-825, 147);
+    assert_eq!(w.habitat(peak), Some((400, Biome::Peaks)));
+    assert!(w.solid(IVec3::new(peak.x, 400, peak.y)));
+    assert!(!w.solid(IVec3::new(peak.x, 401, peak.y)));
+}
+
+#[test]
+fn cave_faces_reach_the_floor_in_both_mesh_lods() {
+    let mut w = World::generate(0, default());
+    let p = IVec3::new(578, -255, -401);
+    assert_eq!(w.block(p), None);
+    assert!(!w.has_iron(p));
+    assert_eq!(w.block(p - IVec3::Y), Some(Block::Bedrock));
+    assert_eq!(w.block(p - IVec3::Y * 2), None);
+    let k = chunk_of(p);
+    for edit in [None, Some(Block::Bricks), None] {
+        w.set(p, edit);
+        let snap = w.mesh_snapshot(k);
+        assert_eq!(snap.block(p), edit);
+        for far in [false, true] {
+            let mesh = snap.build_mesh::<CHUNK>(k, far);
+            let xyz = mesh
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap()
+                .as_float3()
+                .unwrap();
+            let normals = mesh
+                .attribute(Mesh::ATTRIBUTE_NORMAL)
+                .unwrap()
+                .as_float3()
+                .unwrap();
+            let target = p.as_vec3() + Vec3::new(0.5, f32::from(edit.is_some()), 0.5);
+            assert!(
+                xyz.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(normals.as_chunks::<4>().0)
+                    .any(|(face, n)| {
+                        let [a, _, b, _] = face.map(Vec3::from);
+                        n[0] == Vec3::Y.to_array()
+                            && a.y == target.y
+                            && a.min(b).cmple(target).all()
+                            && a.max(b).cmpge(target).all()
+                    }),
+                "floor missing at {target}, far={far}"
+            );
+        }
+    }
+    assert!(w.edits.is_empty());
+}
+
+#[test]
+fn wrapped_cave_mesh_matches_exposed_voxels_after_edits() {
+    // At a partial chunk boundary a cave wall can live across the world seam.
+    let mut w = World::generate(
+        42,
+        Settings {
+            radius: 19,
+            wrap: true,
+        },
+    );
+    let edge = IVec3::new(18, -128, 4);
+    w.set(edge, None);
+    w.set(edge + IVec3::X, Some(Block::Bricks));
+    w.set(edge + IVec3::Y, None);
+    w.set(edge + IVec3::X + IVec3::Y, None);
+    let directions = [
+        IVec3::X,
+        IVec3::Y,
+        IVec3::Z,
+        IVec3::NEG_X,
+        IVec3::NEG_Y,
+        IVec3::NEG_Z,
+    ];
+    for k in [IVec2::X, IVec2::new(-2, 0)] {
+        let snapshot = w.mesh_snapshot(k);
+        let mut expected = HashSet::new();
+        let base = k * CHUNK;
+        for x in base.x.max(-19)..(base.x + CHUNK).min(19) {
+            for z in 0..CHUNK {
+                for y in MIN_Y..=-40 {
+                    let p = IVec3::new(x, y, z);
+                    if w.solid(p) {
+                        for d in directions {
+                            if y + d.y >= MIN_Y && !w.solid(p + d) {
+                                expected.insert((p, d));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(!expected.is_empty());
+        for far in [false, true] {
+            let mesh = snapshot.build_mesh::<CHUNK>(k, far);
+            let xyz = mesh
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap()
+                .as_float3()
+                .unwrap();
+            let normals = mesh
+                .attribute(Mesh::ATTRIBUTE_NORMAL)
+                .unwrap()
+                .as_float3()
+                .unwrap();
+            let mut remaining = expected.clone();
+            for (face, n) in xyz
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(normals.as_chunks::<4>().0)
+            {
+                let a = Vec3::from(face[0]);
+                if a.y > -35. {
+                    continue;
+                }
+                let u = Vec3::from(face[1]) - a;
+                let v = Vec3::from(face[3]) - a;
+                let normal = Vec3::from(n[0]);
+                for i in 0..u.length() as i32 {
+                    for j in 0..v.length() as i32 {
+                        let p = (a
+                            + u.normalize() * (i as f32 + 0.5)
+                            + v.normalize() * (j as f32 + 0.5)
+                            - 0.5 * normal)
+                            .floor()
+                            .as_ivec3();
+                        if p.y <= -40 {
+                            assert!(
+                                remaining.remove(&(p, normal.as_ivec3())),
+                                "{p} {normal}, far={far}"
+                            );
+                        }
+                    }
+                }
+            }
+            assert!(
+                remaining.is_empty(),
+                "missing {:?} far={far}",
+                remaining.iter().next()
+            );
+        }
+    }
+}
+
+#[test]
+fn drinking_requires_visible_water_in_reach() {
+    let mut w = World::generate(0, default());
+    let wet = Vec3::new(-5.5, -0.5, -30.5);
+    let above = Transform::from_translation(wet + 3. * Vec3::Y).looking_at(wet, Vec3::Z);
+    assert!(w.can_drink(&above));
+    assert!(w.can_drink(&Transform::from_translation(wet)));
+    assert!(!w.can_drink(&Transform::from_translation(above.translation)));
+    assert!(
+        !w.can_drink(&Transform::from_translation(wet + 6. * Vec3::Y).looking_at(wet, Vec3::Z))
+    );
+    for height in [0, 1, 2] {
+        let p = wet.floor().as_ivec3() + height * IVec3::Y;
+        w.set(p, Some(Block::Bricks));
+        assert!(!w.can_drink(&above));
+        w.set(p, None);
+        assert!(w.can_drink(&above));
+    }
+    assert!(!w.can_drink(&Transform::from_xyz(0.5, 2., 0.5).looking_to(Vec3::NEG_Y, Vec3::Z)));
+}

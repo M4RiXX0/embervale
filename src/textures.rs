@@ -22,9 +22,9 @@ pub(crate) const REPEAT: usize = 4;
 const PAD: usize = 8;
 const STRIDE: usize = SIZE * REPEAT + 2 * PAD;
 const MIPS: u32 = 5;
-const COUNT: usize = Tile::Scales as usize + 1;
+const COUNT: usize = Tile::Bedrock as usize + 1;
 // Square-ish grid keeps both dimensions below the GPU texture limit.
-const COLS: usize = 9;
+const COLS: usize = 10;
 const ROWS: usize = COUNT.div_ceil(COLS);
 const WIDTH: usize = COLS * STRIDE;
 const HEIGHT: usize = ROWS * STRIDE;
@@ -43,9 +43,9 @@ const FILES: [&str; COUNT + 1] = [
     "textures/blocks/planks",
     "textures/blocks/bricks",
     "textures/blocks/chest",
-    "textures/blocks/stick",
-    "textures/blocks/pebble",
-    "textures/blocks/tuft",
+    "textures/field/stick",
+    "textures/field/pebble",
+    "textures/field/tuft",
     "textures/items/rope",
     "textures/items/pick_head",
     "textures/items/axe_head",
@@ -69,33 +69,33 @@ const FILES: [&str; COUNT + 1] = [
     "textures/blocks/spruce",
     "textures/blocks/birch_leaves",
     "textures/blocks/spruce_leaves",
-    "textures/blocks/oak_sapling",
-    "textures/blocks/birch_sapling",
-    "textures/blocks/spruce_sapling",
+    "textures/field/oak_sapling",
+    "textures/field/birch_sapling",
+    "textures/field/spruce_sapling",
     "textures/items/bark",
     "textures/blocks/birch_sprigs",
     "textures/blocks/spruce_sprigs",
     "textures/blocks/sand",
     "textures/blocks/sandstone",
     "textures/blocks/snow",
-    "textures/blocks/poppy",
-    "textures/blocks/daisy",
-    "textures/blocks/cornflower",
-    "textures/blocks/fern",
-    "textures/blocks/reed",
-    "textures/blocks/bush",
-    "textures/blocks/raspberry_bush",
-    "textures/blocks/blueberry_bush",
-    "textures/blocks/mushroom",
+    "textures/field/poppy",
+    "textures/field/daisy",
+    "textures/field/cornflower",
+    "textures/field/fern",
+    "textures/field/reed",
+    "textures/field/bush",
+    "textures/field/raspberry_bush",
+    "textures/field/blueberry_bush",
+    "textures/field/mushroom",
     "textures/items/raspberry",
     "textures/items/blueberry",
     "textures/blocks/granite",
     "textures/blocks/basalt",
     "textures/blocks/limestone",
     "textures/blocks/slate",
-    "textures/blocks/waterweed",
-    "textures/blocks/heather",
-    "textures/blocks/edelweiss",
+    "textures/field/waterweed",
+    "textures/field/heather",
+    "textures/field/edelweiss",
     "textures/items/raw_meat",
     "textures/items/hide",
     "textures/items/bone",
@@ -104,6 +104,23 @@ const FILES: [&str; COUNT + 1] = [
     "textures/items/horn",
     "textures/items/raw_fish",
     "textures/items/scales",
+    "textures/items/fox_meat",
+    "textures/items/boar_meat",
+    "textures/items/hare_meat",
+    "textures/items/chamois_meat",
+    "textures/items/venison",
+    "textures/items/fox_pelt",
+    "textures/items/hare_pelt",
+    "textures/items/boar_hide",
+    "textures/items/deer_hide",
+    "textures/items/chamois_hide",
+    "textures/items/antler",
+    "textures/items/raw_perch",
+    "textures/items/raw_herring",
+    "textures/items/pheasant_meat",
+    "textures/items/feather",
+    "textures/field/rock_chip",
+    "textures/blocks/bedrock",
     GRASS_OVERLAY,
 ];
 const GRASS: [u8; 3] = [244, 237, 248];
@@ -183,6 +200,23 @@ pub enum Tile {
     Horn,
     RawFish,
     Scales,
+    FoxMeat,
+    BoarMeat,
+    HareMeat,
+    ChamoisMeat,
+    Venison,
+    FoxPelt,
+    HarePelt,
+    BoarHide,
+    DeerHide,
+    ChamoisHide,
+    Antler,
+    RawPerch,
+    RawHerring,
+    PheasantMeat,
+    Feather,
+    RockChip,
+    Bedrock,
 }
 pub const WEAR: [Tile; 12] = [
     Tile::Wear0,
@@ -202,12 +236,27 @@ pub const WEAR: [Tile; 12] = [
 // Ground cutouts use only the upper-left rectangle of their atlas cell.
 // Shape and physical resolution stay independent of the GUI sprites.
 impl Tile {
-    pub fn extent(self) -> [usize; 2] {
-        match self {
-            Tile::Tuft => [32, 19],
-            _ => [resolution(FILES[self as usize]); 2],
-        }
+    fn extents() -> &'static [[usize; 2]; COUNT] {
+        // A crossed plant spans the diagonal of its footprint. Keep both
+        // physical axes on the sprite grid regardless of source aspect ratio.
+        static EXTENTS: std::sync::OnceLock<[[usize; 2]; COUNT]> = std::sync::OnceLock::new();
+        EXTENTS.get_or_init(|| {
+            let mut sizes = std::array::from_fn(|i| [resolution(FILES[i]); 2]);
+            for b in crate::world::Block::ALL {
+                if b.flora() || b.sapling() || b == crate::world::Block::Tuft {
+                    let size = b.bounds();
+                    sizes[b.tile(IVec3::Y) as usize] =
+                        [size.xz().length(), size.y].map(|v| (v * SPRITE as f32).round() as usize);
+                }
+            }
+            sizes
+        })
     }
+
+    pub fn extent(self) -> [usize; 2] {
+        Self::extents()[self as usize]
+    }
+
     fn coords(self, x: f32, y: f32) -> [f32; 2] {
         let [u, v] = origin(self as usize);
         [
@@ -216,7 +265,8 @@ impl Tile {
         ]
     }
     pub fn project(self, u: f32, v: f32) -> [f32; 2] {
-        self.coords((0.5 + u) * SIZE as f32, (0.5 - v) * SIZE as f32)
+        let side = resolution(FILES[self as usize]) as f32;
+        self.coords((0.5 + u) * side, (0.5 - v) * side)
     }
     fn region(self, corner: usize, width: usize, height: usize) -> [f32; 2] {
         let [u, v] = [[0., 1.], [0., 0.], [1., 0.], [1., 1.]][corner];
@@ -344,37 +394,31 @@ fn build(files: &[Vec<u8>]) -> Vec<u8> {
     overlay(&mut tiles[Tile::GrassSide as usize], &layer);
     tint(&mut tiles[Tile::Leaves as usize], FOLIAGE);
     tint(&mut tiles[Tile::Sprigs as usize], FOLIAGE);
-    {
-        let tile = Tile::Tuft;
-        let [w, h] = tile.extent();
-        let pixels = &mut tiles[tile as usize];
-        let source =
-            image::RgbaImage::from_raw(SIZE as u32, SIZE as u32, std::mem::take(pixels)).unwrap();
-        let patch = image::imageops::resize(
-            &source,
-            w as u32,
-            h as u32,
-            image::imageops::FilterType::Nearest,
-        );
-        for y in 0..SIZE {
-            for x in 0..SIZE {
-                pixels.extend_from_slice(
-                    &patch.get_pixel(x.min(w - 1) as u32, y.min(h - 1) as u32).0,
-                );
-            }
+    let mut data = vec![0; WIDTH * HEIGHT * 4];
+    for (tile, pixels) in tiles.iter_mut().enumerate() {
+        let [w, h] = Tile::extents()[tile];
+        let field = FILES[tile].starts_with("textures/field/");
+        if field && [w, h] != [SPRITE; 2] {
+            let source =
+                image::RgbaImage::from_raw(SPRITE as u32, SPRITE as u32, std::mem::take(pixels))
+                    .unwrap();
+            *pixels = image::imageops::resize(
+                &source,
+                w as u32,
+                h as u32,
+                image::imageops::FilterType::Nearest,
+            )
+            .into_raw();
         }
-    }
-    let width = WIDTH;
-    let mut data = vec![0; width * HEIGHT * 4];
-    for (tile, pixels) in tiles.iter().enumerate() {
-        // Keep the 128 px patch and UV boundaries fixed: four blocks or two sprites.
-        let side = resolution(FILES[tile]);
-        let coord = |v: usize| v.saturating_sub(PAD).min(SIZE * REPEAT - 1) % side;
+        let [u, v] = origin(tile);
+        let coord = |v: usize, side: usize| {
+            let t = v.saturating_sub(PAD).min(SIZE * REPEAT - 1);
+            if field { t.min(side - 1) } else { t % side }
+        };
         for y in 0..STRIDE {
             for x in 0..STRIDE {
-                let source = (coord(y) * side + coord(x)) * 4;
-                let [u, v] = origin(tile);
-                let target = ((y + v) * width + u + x) * 4;
+                let source = (coord(y, h) * w + coord(x, w)) * 4;
+                let target = ((y + v) * WIDTH + u + x) * 4;
                 data[target..target + 4].copy_from_slice(&pixels[source..source + 4]);
             }
         }
@@ -419,7 +463,7 @@ pub fn atlas() -> Image {
     };
     let files = FILES.map(read_texture);
     let mut hash = DefaultHasher::new();
-    (8u8, FILES, SIZE, SPRITE, GRASS, FOLIAGE, &files).hash(&mut hash);
+    (9u8, FILES, Tile::extents(), GRASS, FOLIAGE, &files).hash(&mut hash);
     let key = hash.finish().to_string();
     let width = WIDTH;
     let dir = crate::paths::data().join(".cache");
@@ -473,19 +517,23 @@ pub fn atlas() -> Image {
 /// Inverse project a cube onto a transparent sprite using the exact terrain atlas.
 pub fn icon(atlas: &Image, block: crate::world::Block) -> Image {
     // Gatherables can have a separate inventory/hand sprite while their world
-    // cutout and targeting mask keep using the original block texture.
+    // cutout and targeting mask share the same field texture.
     use crate::world::Block;
-    let sprite = match block {
+    let override_name = match block {
         Block::Flint => Some("flint"),
         Block::Branch => Some("branch"),
-        b if b.gather() => FILES[b.tile(IVec3::Y) as usize].strip_prefix("textures/blocks/"),
+        b if b.gather() => FILES[b.tile(IVec3::Y) as usize].strip_prefix("textures/field/"),
         _ => None,
     };
-    if let Some(base) = sprite {
+    if let Some(base) = override_name {
         let name = format!("textures/items/{base}");
         let bytes = read_texture(&name);
         if !bytes.is_empty() {
             return sprite_image(decode(&bytes, &name));
+        }
+        let source = FILES[block.tile(IVec3::Y) as usize];
+        if source.starts_with("textures/field/") {
+            return sprite(source);
         }
     }
     let pixels = atlas.data.as_ref().unwrap();
@@ -495,7 +543,7 @@ pub fn icon(atlas: &Image, block: crate::world::Block) -> Image {
     for (i, out) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let x = (i % SPRITE) as f32 + 0.5 - half;
         let y = (i / SPRITE) as f32 + 0.5;
-        let (normal, u, v, shade) = if !block.placeable() {
+        let (normal, u, v, shade) = if !block.solid() {
             (IVec3::Y, (x + half) / side, y / side, 1.)
         } else if y < half - x.abs() * 0.5 {
             (IVec3::Y, (y + x * 0.5) / half, (y - x * 0.5) / half, 1.12)
@@ -548,10 +596,10 @@ mod tests {
             (Tile::Rope, 64, 64),
             (Tile::Wear0, 64, 64),
             (Tile::Blueberry, 64, 64),
-            (Tile::Stick, 32, 32),
-            (Tile::Tuft, 32, 19),
+            (Tile::Stick, 64, 64),
+            (Tile::Tuft, 69, 37),
             (Tile::Stone, 32, 32),
-            (Tile::Pebble, 32, 32),
+            (Tile::Pebble, 64, 64),
         ] {
             let a = tile.uv(0);
             let b = tile.uv(2);
@@ -563,6 +611,27 @@ mod tests {
         assert_eq!(((b[0] - a[0]) * WIDTH as f32).round(), 13.);
         assert_eq!(((a[1] - b[1]) * HEIGHT as f32).round(), 6.);
     }
+    #[test]
+    fn cutouts_and_pebbles_use_the_world_sprite_grid() {
+        use crate::world::Block;
+        for block in Block::ALL {
+            if block.flora() || block.sapling() || block == Block::Tuft {
+                let [w, h] = block.tile(IVec3::Y).extent();
+                let size = block.bounds();
+                assert!(
+                    (size.xz().length() * 64. - w as f32).abs() < 0.0001,
+                    "{block:?}"
+                );
+                assert_eq!(size.y * 64., h as f32);
+                assert!(w <= SIZE * REPEAT && h <= SIZE * REPEAT);
+            }
+        }
+        let left = Tile::RockChip.project(-0.25, 0.);
+        let right = Tile::RockChip.project(0.25, 0.25);
+        assert_eq!(((right[0] - left[0]) * WIDTH as f32).round(), 32.);
+        assert_eq!(((left[1] - right[1]) * HEIGHT as f32).round(), 16.);
+    }
+
     pub(super) fn pixels() -> Vec<u8> {
         build(&FILES.map(|name| {
             crate::paths::read_limited(
@@ -577,6 +646,7 @@ mod tests {
         for (dir, side) in [
             ("blocks", 32),
             ("items", 64),
+            ("field", 64),
             ("characters", 64),
             ("mobs", 64),
         ] {
@@ -594,7 +664,8 @@ mod tests {
             }
         }
         for name in [
-            "textures/mobs/wisp",
+            "textures/mobs/scales",
+            "textures/mobs/plumage",
             "textures/mobs/fur",
             "textures/characters/weave",
         ] {
@@ -633,7 +704,7 @@ mod tests {
     #[test]
     fn shadow_fast_path_covers_only_opaque_tiles() {
         // Keep the UV cutoff in terrain_depth.wgsl in sync with the atlas.
-        assert_eq!((Tile::Leaves as usize, COLS, ROWS, COUNT), (6, 9, 8, 71));
+        assert_eq!((Tile::Leaves as usize, COLS, ROWS, COUNT), (6, 10, 9, 88));
         for row in &pixels().as_chunks::<{ WIDTH * 4 }>().0[..STRIDE] {
             assert!(
                 row[..6 * STRIDE * 4]

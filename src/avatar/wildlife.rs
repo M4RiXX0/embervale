@@ -1,7 +1,7 @@
 //! Baked poses share the avatar palette pipeline. The feet rest at y=0,
 //! the muzzle faces +Z. One mesh per animal, including markings and hooves.
 use super::*;
-use crate::life::Species;
+use crate::life::{Pose, Species};
 
 pub(crate) fn firefly() -> Mesh {
     let mut m = Model::default();
@@ -13,19 +13,28 @@ pub(crate) fn firefly() -> Mesh {
     m.mesh.unwrap()
 }
 
-fn fish(perch: bool, frame: usize) -> Mesh {
+fn fish(perch: bool, frame: Pose) -> Mesh {
     let mut m = Model::default();
     let (back, side, fin) = if perch {
         (0x324831, 0xa9b54d, 0xf16c29)
     } else {
         (0x1d526e, 0x93d9ed, 0x4ea2c7)
     };
-    let flick = (frame as f32 * std::f32::consts::FRAC_PI_4).sin();
+    let flick = frame.phase().sin();
     m.add(side, [0., 0.5, 0.], [0.14, 0.15, 0.42]);
     m.add(back, [0., 0.575, 0.], [0.125, 0.05, 0.41]);
     m.add(0xffedc5, [0., 0.432, 0.], [0.12, 0.033, 0.35]);
     m.add(side, [0., 0.51, 0.226], [0.11, 0.104, 0.071]);
-    m.add(back, [0., 0.623, -0.04], [0.023, 0.065, 0.14]);
+    // Stepped dorsal rays, lateral line and two lobes of the caudal fin.
+    for (i, h) in [0.03, 0.06, 0.08, 0.09, 0.05].into_iter().enumerate() {
+        let h = if perch { h } else { h * 0.55 };
+        m.add(
+            back,
+            [0., 0.59 + h * 0.5, -0.13 + i as f32 * 0.03125],
+            [0.02, h, 0.034],
+        );
+    }
+    m.add(0x273342, [0., 0.479, 0.264], [0.086, 0.016, 0.016]);
     m.add(side, [0.025 * flick, 0.5, -0.249], [0.074, 0.095, 0.13]);
     for s in [-1., 1.] {
         m.add(
@@ -36,6 +45,14 @@ fn fish(perch: bool, frame: usize) -> Mesh {
         m.add(fin, [0.081 * s, 0.454, 0.07], [0.044, 0.034, 0.076]);
         m.add(0xffde81, [s * 0.072, 0.525, 0.16], [0.012, 0.055, 0.052]);
         m.add(0x101e29, [s * 0.078, 0.525, 0.164], [0.01, 0.033, 0.031]);
+        m.add(0xd0e6c6, [s * 0.071, 0.474, -0.044], [0.014, 0.016, 0.30]);
+        m.add(back, [s * 0.072, 0.511, 0.103], [0.016, 0.092, 0.019]);
+        m.add(0xffffcc, [s * 0.087, 0.538, 0.17], [0.01, 0.014, 0.014]);
+        m.add(
+            fin,
+            [flick * 0.074, 0.5 + s * 0.085, -0.38],
+            [0.026, 0.049, 0.056],
+        );
         if perch {
             for z in [-0.14, -0.05, 0.04] {
                 m.add(back, [s * 0.07, 0.526, z], [0.012, 0.10, 0.037]);
@@ -45,10 +62,115 @@ fn fish(perch: bool, frame: usize) -> Mesh {
     m.mesh.unwrap()
 }
 
-pub(crate) fn animal(species: Species, frame: usize) -> Mesh {
+fn pheasant(frame: Pose) -> Mesh {
+    let mut m = Model::default();
+    let body = Species::Pheasant.body(frame).unwrap();
+    let phase = frame.phase();
+    let spread = if matches!(frame, Pose::Flutter(_)) {
+        0.5 - 0.5 * phase.cos()
+    } else {
+        0.
+    };
+    let chest = body.belly + body.depth * 0.5;
+    let neck = Vec3::new(0., chest, 0.12);
+    let face = body.face;
+    let green = 0x126258;
+    let copper = 0xb85121;
+    let gold = 0xefab4a;
+    let ink = 0x331f2f;
+    m.add(
+        copper,
+        [0., chest, 0.],
+        [body.width, body.depth * 0.8, body.length],
+    );
+    m.add(0x743338, [0., chest, -0.01], [0.2, body.depth, 0.32]);
+    m.add(0xf28639, [0., chest, 0.17], [0.19, 0.17, 0.11]);
+    // The white collar follows the neck down when the bird pecks.
+    for (i, c) in [copper, 0xffefd4, green, green].into_iter().enumerate() {
+        let p = neck.lerp(face, (i as f32 + 0.5) * 0.25);
+        m.add(c, p.to_array(), [0.128, 0.095, 0.13]);
+    }
+    m.add(green, face.to_array(), [body.head, 0.16, 0.18]);
+    m.add(
+        0xe4b972,
+        [0., face.y - 0.024, face.z + 0.11],
+        [0.085, 0.055, 0.08],
+    );
+    m.add(
+        0xffda8b,
+        [0., face.y - 0.034, face.z + 0.158],
+        [0.05, 0.031, 0.045],
+    );
+    for s in [-1., 1.] {
+        m.add(
+            0xc5202d,
+            [s * 0.082, face.y, face.z + 0.018],
+            [0.035, 0.092, 0.132],
+        );
+        m.add(
+            0xc5202d,
+            [s * 0.060, face.y, face.z + 0.09],
+            [0.066, 0.09, 0.02],
+        );
+        m.add(
+            ink,
+            [s * 0.088, face.y + 0.013, face.z + 0.067],
+            [0.04, 0.051, 0.049],
+        );
+        m.add(
+            0xffedb5,
+            [s * 0.105, face.y + 0.026, face.z + 0.084],
+            [0.015, 0.015, 0.015],
+        );
+        m.add(
+            0x15353f,
+            [s * 0.063, face.y + 0.079, face.z - 0.06],
+            [0.038, 0.072, 0.073],
+        );
+        let step = s * phase.sin();
+        let lift = 0.065 * step.max(0.);
+        m.add(
+            0xcd8138,
+            [s * 0.065, 0.12 + lift * 0.5, step * 0.032],
+            [0.03, 0.20 - lift, 0.034],
+        );
+        m.add(
+            gold,
+            [s * 0.065, 0.016 + lift, 0.026 + step * 0.045],
+            [0.061, 0.031, 0.126],
+        );
+        let joint = Vec3::new(s * 0.115, chest + 0.07, 0.063);
+        let turn = Quat::from_rotation_z(s * spread * 1.98);
+        for (i, c) in [gold, 0xcb7034, 0x904537, 0x522733, ink]
+            .into_iter()
+            .enumerate()
+        {
+            let t = i as f32;
+            let feather = m.make_cube(
+                c,
+                [s * 0.025, -0.025 - t * 0.039, -0.072 - t * 0.029],
+                [0.056, 0.057, 0.26 - t * 0.016],
+                None,
+            );
+            m.merge(feather.transformed_by(Transform::from_translation(joint).with_rotation(turn)));
+        }
+    }
+    for i in 0..10 {
+        let t = i as f32;
+        m.add(
+            if i % 3 == 1 { ink } else { 0xb07344 },
+            [0., chest + 0.066 + t * 0.013, -0.17 - t * 0.046],
+            [0.128 - t * 0.009, 0.047, 0.055],
+        );
+    }
+    m.mesh.unwrap()
+}
+
+pub(crate) fn animal(species: Species, frame: Pose) -> Mesh {
     use Species::*;
     let mut m = Model::default();
     let (coat, dark, light) = match species {
+        Pheasant => return pheasant(frame),
         Perch | Herring => return fish(species == Perch, frame),
         Fox => (0xd35b22, 0x462b31, 0xffe6bc),
         Boar => (0x795044, 0x3e2d32, 0xc79172),
@@ -57,13 +179,15 @@ pub(crate) fn animal(species: Species, frame: usize) -> Mesh {
         Chamois => (0x92704a, 0x382a29, 0xffe1ad),
     };
     let long_neck = matches!(species, Deer | Chamois);
-    let body = species.body(frame == 8).expect("quadruped body");
+    let body = species.body(frame).expect("quadruped body");
     let (width, length, belly, depth, head) =
         (body.width, body.length, body.belly, body.depth, body.head);
-    let swing = (frame as f32 * std::f32::consts::FRAC_PI_4).sin();
+    let swing = frame.phase().sin();
     let y = belly + depth * 0.5;
     let rear = -length * 0.5;
-    m.add(coat, [0., y, 0.], [width, depth, length]);
+    // Inset the upper and lower edges to round the ribcage in cross section.
+    m.add(coat, [0., y, 0.], [width, depth * 0.78, length]);
+    m.add(coat, [0., y, 0.], [width * 0.86, depth, length * 0.94]);
     m.add(
         if species == Boar { dark } else { light },
         [0., belly + 0.02, 0.02],
@@ -102,6 +226,31 @@ pub(crate) fn animal(species: Species, frame: usize) -> Mesh {
                 [0.018, 0.052, length * 0.7],
             );
         }
+        if species == Deer {
+            for (i, z) in [-0.35, -0.24, -0.13, -0.02, 0.09].into_iter().enumerate() {
+                let rise = if i % 2 == 0 { 0.09 } else { 0.045 };
+                m.add(
+                    light,
+                    [side * width * 0.5, y + rise, z],
+                    [0.016, 0.032, 0.048],
+                );
+                m.add(
+                    0xd58b4c,
+                    [side * width * 0.5, y + rise - 0.09, z + 0.03],
+                    [0.016, 0.033, 0.03],
+                );
+            }
+        }
+        if species == Boar {
+            for i in 0..5 {
+                let z = i as f32 * 0.08 - 0.38;
+                m.add(
+                    0x593838,
+                    [side * 0.277, y + 0.15 - (i % 3) as f32 * 0.03, z],
+                    [0.02, 0.085, 0.03],
+                );
+            }
+        }
         if species == Fox {
             m.add(light, [side * 0.135, 0.32, 0.25], [0.063, 0.12, 0.19]);
         }
@@ -128,26 +277,47 @@ pub(crate) fn animal(species: Species, frame: usize) -> Mesh {
                 [x, (joint + lift) * 0.5, z + dz * 0.72],
                 [size * 0.82, joint - lift + 0.02, size],
             );
-            m.add(
-                0x302327,
-                [x, lift + 0.025, z + dz * 0.72 + size * 0.15],
-                [size, 0.05, size * 1.3],
-            );
+            let foot_z = z + dz * 0.72 + size * 0.15;
+            if long_neck || species == Boar {
+                for toe in [-1., 1.] {
+                    m.add(
+                        0x302327,
+                        [x + toe * size * 0.27, lift + 0.03125, foot_z],
+                        [size * 0.46, 0.0625, size * 1.35],
+                    );
+                }
+            } else {
+                let paw = if species == Hare { light } else { dark };
+                m.add(
+                    paw,
+                    [x, lift + 0.0234375, foot_z],
+                    [size, 0.046875, size * 1.5],
+                );
+            }
         }
     }
     match species {
         Fox => {
-            for (i, c) in [coat, coat, light].into_iter().enumerate() {
+            for (i, width) in [0.13, 0.18, 0.22, 0.23, 0.21, 0.16, 0.09]
+                .into_iter()
+                .enumerate()
+            {
                 let t = i as f32;
+                let x = swing * t * 0.018;
+                let h = y - 0.09 + (t - 1.5).powi(2) * 0.012;
+                let z = rear - 0.028 - t * 0.08;
                 m.add(
-                    c,
-                    [
-                        swing * t * 0.034,
-                        y - 0.09 + t * 0.06,
-                        rear - 0.09 - t * 0.17,
-                    ],
-                    [0.20, 0.21, 0.22],
+                    if i < 5 { coat } else { light },
+                    [x, h, z],
+                    [width, width, 0.112],
                 );
+                if i < 5 {
+                    m.add(
+                        0x9b3b22,
+                        [x, h - width * 0.44, z],
+                        [width * 0.76, 0.048, 0.10],
+                    );
+                }
             }
         }
         Boar => {
@@ -162,20 +332,35 @@ pub(crate) fn animal(species: Species, frame: usize) -> Mesh {
     }
     let face = body.face;
     let (hy, hz) = (face.y, face.z);
-    let base = Vec3::new(0., y, length * 0.35);
-    let axis = face - base;
-    let joint = m
-        .make_cube(
+    if species == Boar {
+        // A solid, tapering ruff overlaps the skull throughout the rooting cycle.
+        let tuck = frame.bend();
+        m.add(
             coat,
-            [0.; 3],
-            [head * 0.76, head * 0.77, axis.length()],
-            None,
-        )
-        .transformed_by(
-            Transform::from_translation(base + axis * 0.5)
-                .with_rotation(Quat::from_rotation_arc(Vec3::Z, axis.normalize())),
+            [0., y + 0.025 - 0.075 * tuck, 0.43],
+            [0.50, 0.48, 0.22],
         );
-    m.merge(joint);
+        m.add(
+            dark,
+            [0., y + 0.23 - 0.075 * tuck, 0.42],
+            [0.26, 0.12, 0.18],
+        );
+    } else {
+        let base = body.shoulder;
+        let axis = face - base;
+        let joint = m
+            .make_cube(
+                coat,
+                [0.; 3],
+                [head * 0.76, head * 0.77, axis.length()],
+                None,
+            )
+            .transformed_by(
+                Transform::from_translation(base + axis * 0.5)
+                    .with_rotation(Quat::from_rotation_arc(Vec3::Z, axis.normalize())),
+            );
+        m.merge(joint);
+    }
     let mut detail = |c, x, y, z, w, h, d| {
         m.add(
             c,
@@ -184,20 +369,28 @@ pub(crate) fn animal(species: Species, frame: usize) -> Mesh {
         );
     };
     detail(coat, 0., 0., 0., 1., 0.88, 0.91);
-    detail(light, 0., -0.19, 0.51, 0.64, 0.39, 0.43);
-    detail(dark, 0., -0.295, 0.73, 0.30, 0.035, 0.02);
+    let snout = if species == Boar {
+        frame.bend() * 0.17
+    } else {
+        0.
+    };
+    detail(light, 0., -0.19 - snout, 0.51, 0.64, 0.39, 0.43);
+    detail(dark, 0., -0.295 - snout, 0.73, 0.30, 0.035, 0.02);
     if species == Fox {
         detail(light, 0., -0.28, 0.18, 1.08, 0.27, 0.63);
     }
     detail(
         if species == Boar { 0xbf8073 } else { 0x30242c },
         0.,
-        -0.13,
+        -0.13 - snout,
         0.75,
         if species == Boar { 0.58 } else { 0.28 },
         0.22,
         0.14,
     );
+    if species == Hare {
+        detail(0xe59a88, 0., -0.10, 0.82, 0.20, 0.12, 0.08);
+    }
     for s in [-1., 1.] {
         if long_neck || species == Fox {
             detail(light, s * 0.32, 0.245, 0.47, 0.18, 0.073, 0.045);
@@ -205,14 +398,42 @@ pub(crate) fn animal(species: Species, frame: usize) -> Mesh {
         if species == Boar {
             detail(dark, s * 0.38, 0.22, 0.48, 0.27, 0.09, 0.08);
         }
+        if species == Deer {
+            // Branched beams sit behind the ears, clear of the muzzle while grazing.
+            for (i, (x, y, z)) in [
+                (0.23, 0.54, -0.20),
+                (0.34, 0.72, -0.27),
+                (0.48, 0.88, -0.35),
+                (0.62, 1.04, -0.43),
+                (0.71, 1.23, -0.47),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let bone = if i < 3 { 0x835437 } else { 0xc5925e };
+                detail(bone, s * x, y, z, 0.17, 0.26, 0.15);
+                if i == 1 || i == 3 {
+                    detail(0xcd9d69, s * x, y + 0.15, z + 0.08, 0.10, 0.32, 0.10);
+                    detail(0xffdf9f, s * x, y + 0.31, z + 0.15, 0.075, 0.14, 0.09);
+                }
+            }
+        }
+        if species == Hare {
+            detail(light, s * 0.22, -0.18, 0.58, 0.35, 0.30, 0.29);
+            for offset in [-0.08, 0.08] {
+                detail(0x795044, s * 0.47, -0.17 + offset, 0.60, 0.40, 0.06, 0.06);
+            }
+        }
         if species == Chamois {
             detail(light, s * 0.31, 0.12, 0.46, 0.26, 0.55, 0.04);
             detail(dark, s * 0.25, 0.75, -0.05, 0.13, 0.76, 0.15);
             detail(dark, s * 0.25, 1.10, -0.18, 0.13, 0.15, 0.29);
         }
         if species == Boar {
-            detail(0xffebc6, s * 0.37, -0.09, 0.67, 0.13, 0.36, 0.16);
-            detail(dark, s * 0.14, -0.13, 0.83, 0.10, 0.11, 0.03);
+            detail(0xdab788, s * 0.36, -0.21 - snout, 0.64, 0.18, 0.16, 0.19);
+            detail(0xffebc6, s * 0.42, -0.09 - snout, 0.70, 0.12, 0.21, 0.13);
+            detail(0xfff4d2, s * 0.46, 0.045 - snout, 0.75, 0.07, 0.16, 0.08);
+            detail(dark, s * 0.14, -0.13 - snout, 0.83, 0.10, 0.11, 0.03);
         }
         let ear = match species {
             Hare => 1.24,
@@ -233,8 +454,38 @@ pub(crate) fn animal(species: Species, frame: usize) -> Mesh {
             ear * 0.73,
             0.05,
         );
+        let iris = if species == Fox { 0xe78c2b } else { 0x814231 };
+        detail(iris, s * 0.34, 0.027, 0.494, 0.18, 0.14, 0.075);
         detail(0x201c2b, s * 0.34, 0.08, 0.47, 0.16, 0.19, 0.09);
         detail(0xfff8d8, s * 0.36, 0.13, 0.52, 0.05, 0.06, 0.02);
     }
     m.mesh.unwrap()
+}
+
+#[test]
+fn each_pose_uses_64_texels_per_block_even_on_rotated_necks() {
+    use bevy::mesh::VertexAttributeValues;
+    for species in Species::ALL {
+        for frame in Pose::sequence(species) {
+            let mesh = animal(species, frame);
+            let xyz = mesh
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap()
+                .as_float3()
+                .unwrap();
+            let Some(VertexAttributeValues::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+            else {
+                panic!()
+            };
+            assert_eq!(xyz.len(), uv.len());
+            assert!(uv.iter().flatten().all(|v| (0.0..=1.).contains(v)));
+            for (points, tex) in xyz.as_chunks::<4>().0.iter().zip(uv.as_chunks::<4>().0) {
+                for i in 1..4 {
+                    let d = Vec3::from(points[0]).distance(points[i].into());
+                    let t = Vec2::from(tex[0]).distance(tex[i].into());
+                    assert!((d - t).abs() < 0.00001, "{species:?} {frame:?}");
+                }
+            }
+        }
+    }
 }

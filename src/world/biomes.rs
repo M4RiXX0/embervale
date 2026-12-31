@@ -88,7 +88,8 @@ impl World {
         let mut h = coast.min(6. + basin * 15. + land.max(0.) * 19.);
         let mut lake = coast > -1.;
         // The first few steps are level and dry for all seeds, including tiny worlds.
-        let ranges = self.generator == Generator::Ranges;
+        let ranges = self.generator.ranges();
+        let highlands = self.generator == Generator::Highlands;
         let mut exposed = false;
         if ranges {
             let radius = self.settings.radius as f32;
@@ -96,7 +97,20 @@ impl World {
             // Reserve a flat core and ease into the coastal plain. The lake
             // has its own smaller footprint on pocket-sized maps.
             let clearing = (radius * 0.25).clamp(4., 10.);
-            h = 3_f32.lerp(h, smooth((distance - clearing) / (radius * 0.55).min(31.)));
+            if highlands && h > 1. {
+                // Coherent lowland basins blend into broad grassy benches. Preserve
+                // beaches, marshes and the natural approach to each mountain belt.
+                let plain = smooth((noise(85, 1737) + 0.34) * 1.9)
+                    * smooth((h - 1.) / 3.)
+                    * smooth((20. - h) / 8.)
+                    * smooth((distance - 45.) / 38.);
+                h = h.lerp(6. + 1.3 * land + 0.32 * folds, plain);
+            }
+            let mut transition = smooth((distance - clearing) / (radius * 0.55).min(31.));
+            if highlands && radius >= 64. {
+                transition *= smooth((distance - 18.) / 13.);
+            }
+            h = 3_f32.lerp(h, transition);
             // Lower the ocean floor away from the sand shelf.
             h -= 38. * smooth((-land - 0.48) * 2.) * smooth((distance - 24.) / 48.) * scale;
             // Keep the entire starter lake clear of the mountain envelope.
@@ -106,13 +120,23 @@ impl World {
                 // lets ridges continue across valleys instead of forming spikes.
                 let province = noise(287, 9346);
                 let belt = smooth((province - 0.15) / 0.81) * smooth((distance - 55.) / 240.);
-                let uplift = smooth((land - 0.19) / 0.76);
+                let belt = if highlands {
+                    belt * (0.25 + 0.75 * belt)
+                } else {
+                    belt
+                };
+                let uplift = if highlands {
+                    smooth((land - 0.34) / 0.61)
+                } else {
+                    smooth((land - 0.19) / 0.76)
+                };
                 if belt > 0. {
                     let spine = (noise(144, 4035) + folds * 0.085).abs();
                     let crest = smooth(1. - spine);
                     let ridge = 1. - (folds + 0.13 * grain).abs().min(1.);
                     let base = 0.47 + 0.53 * smooth((land + 0.8) / 1.6);
-                    h += inland * belt * base * (62. + 255. * crest + 41. * ridge + grain * 4.);
+                    let lift = if highlands { 298. } else { 255. };
+                    h += inland * belt * base * (62. + lift * crest + 41. * ridge + grain * 4.);
                 }
                 // Displaced layers break out in narrow scarps and isolated tors.
                 let relief = inland * uplift.max(belt * 0.55);
@@ -138,11 +162,33 @@ impl World {
             let shore = bed.clamp(-7. * scale.sqrt(), 4.);
             let blend = smooth((r - 18.) / 9.);
             h = if ranges {
-                h.lerp(shore, (1. - blend) * smooth((distance / scale - 9.) / 6.))
+                let shore_weight = if highlands && scale == 1. {
+                    smooth((p.abs().max_element() as f32 - 11.) / 6.)
+                } else {
+                    smooth((distance / scale - 9.) / 6.)
+                };
+                h.lerp(shore, (1. - blend) * shore_weight)
             } else {
                 shore.lerp(h, blend)
             };
             lake = true;
+        }
+        if highlands {
+            // Compress the highest ridges before the cap so only tips reach 400.
+            if h > 350. {
+                let t = ((h - 350.) / 64.).min(1.);
+                h = 350. + 50. * t * (1.28 + 0.44 * t - 0.72 * t * t);
+            }
+            if (3.0..36.).contains(&h)
+                && distance > 55.
+                && let Some((floor, roof)) = self.gallery(seed, p)
+                && floor >= 2
+                && floor <= h.round() as i32
+                && roof >= h.round() as i32
+            {
+                h = floor as f32 - 1.;
+                exposed = true;
+            }
         }
         Relief {
             elevation: h,
@@ -168,8 +214,10 @@ impl World {
             exposed,
         } = self.relief(seed, p, land);
         let h = elevation.round() as i32;
-        let ranges = self.generator == Generator::Ranges;
+        let ranges = self.generator.ranges();
         let scale = (self.settings.radius as f32 / 64.).min(1.);
+        let meadow =
+            self.generator == Generator::Highlands && self.settings.radius >= 64 && distance <= 18.;
         let biome = if h < SEA - 1 {
             if lake { Biome::Lake } else { Biome::Ocean }
         } else if h <= SEA {
@@ -180,7 +228,7 @@ impl World {
             Biome::Alpine
         } else if !ranges && h >= 18 + (grain * 3.) as i32 {
             Biome::Peaks
-        } else if distance < 10. * scale.max(0.55) {
+        } else if meadow || distance < 10. * scale.max(0.55) {
             Biome::Meadow
         } else {
             let woods = noise(38, 772) + grain * 0.16;
@@ -252,7 +300,7 @@ impl World {
         let roll = hash(seed ^ 0x3d87, p.x, p.y) % 1000;
         let kind = hash(seed ^ 0x1dfa, p.x, p.y);
         let under_tree = !c.features.is_empty();
-        let ranges = self.generator == Generator::Ranges;
+        let ranges = self.generator.ranges();
         // Thin out the herb layer in coherent patches without affecting
         // the rolls of starter resources or the geography of earlier saves.
         let patch = if ranges && (48..380).contains(&roll) {
@@ -426,6 +474,37 @@ mod tests {
         ] {
             assert!(plants.contains(&b), "{b:?}");
         }
+    }
+
+    #[test]
+    fn lake_stays_sealed_until_a_shaft_meets_a_cave() {
+        let mut w = World::generate(0, default());
+        let p = IVec2::new(-12, -34);
+        let (bed, biome) = w.habitat(p).unwrap();
+        assert_eq!(biome, Biome::Lake);
+        let at = |y| IVec3::new(p.x, y, p.y);
+        let roof = (MIN_Y..bed).rev().find(|&y| !w.solid(at(y))).unwrap();
+        assert!(bed - roof >= 6);
+        assert!(!w.submerged(at(roof).as_vec3()));
+        let floor = (MIN_Y..roof).rev().find(|&y| w.solid(at(y))).unwrap();
+        for y in (roof + 1..=bed).rev() {
+            assert!(w.solid(at(y)));
+            assert!(!w.submerged(at(roof).as_vec3()));
+            w.set(at(y), None);
+        }
+        let k = chunk_of(at(bed));
+        let snapshot = w.mesh_snapshot(k);
+        for world in [&w, &snapshot] {
+            assert_eq!(world.map_surface(p).unwrap().0, floor);
+            assert_eq!(world.water_depth(p), SEA - 1 - floor);
+            assert!(world.submerged(at(roof).as_vec3()));
+            assert!(!world.submerged(at(floor).as_vec3()));
+            assert!(world.water_mesh(k).is_some());
+        }
+        w.set(at(roof + 1), Some(Block::Bricks));
+        assert_eq!(w.water_depth(p), SEA - 2 - roof);
+        assert!(!w.submerged(at(roof).as_vec3()));
+        assert!(w.dirty.contains(&k) && w.map_dirty.contains(&p));
     }
 
     #[test]

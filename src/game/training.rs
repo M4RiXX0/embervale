@@ -76,14 +76,22 @@ impl Stats {
             self.sprinting = wants;
             return wants;
         }
+        let reserve = self.needs.lowest();
+        let recovery = if reserve < f64::from(super::Needs::LOW) {
+            recovery * 0.5
+        } else {
+            recovery
+        };
         let paused = self.training.exhaustion.min(dt);
         self.training.exhaustion -= paused;
         // Hysteresis prevents flickering between walking and sprinting at zero.
         self.sprinting = paused == 0.
+            && reserve > 0.
             && wants
             && (self.sprinting || self.training.stamina >= 2.)
             && self.training.stamina > 0.;
         if self.sprinting {
+            let before = self.training.stamina;
             self.training.stamina = (self.training.stamina
                 - dt * if self.training.talent == Some(0) {
                     0.7
@@ -91,6 +99,9 @@ impl Stats {
                     1.
                 })
             .max(0.);
+            if !self.legacy_terrain {
+                self.needs.exert(before - self.training.stamina);
+            }
         } else {
             self.training.stamina =
                 (self.training.stamina + (dt - paused) * 1.2 * recovery).min(self.max_stamina());
@@ -125,7 +136,7 @@ mod tests {
     fn progression_budget_and_limits() {
         let mut s = Stats {
             hp: 20,
-            xp: 200,
+            xp: 225,
             ..Default::default()
         };
         for i in [2, 3, 4, 5, 0] {

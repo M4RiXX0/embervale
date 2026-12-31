@@ -1,5 +1,9 @@
-//! Character badge and three separate survival meters.
-use crate::{avatar::Look, game::Session, menu::Menu};
+//! Character badge and survival meters.
+use crate::{
+    avatar::Look,
+    game::{Needs, Session},
+    menu::Menu,
+};
 use bevy::{
     asset::RenderAssetUsages,
     prelude::*,
@@ -21,6 +25,9 @@ struct Values {
     max_mp: u32,
     stamina: u32,
     max_stamina: u32,
+    legacy_terrain: bool,
+    satiety: u32,
+    hydration: u32,
 }
 
 #[derive(Default)]
@@ -200,6 +207,73 @@ fn bar(
         });
 }
 
+fn need(
+    parent: &mut ChildSpawnerCommands,
+    font: &Handle<Font>,
+    icon: Handle<Image>,
+    title: &str,
+    value: u32,
+    tint: Color,
+) {
+    let color = if value < Needs::LOW {
+        Color::srgb_u8(255, 103, 84)
+    } else {
+        tint
+    };
+    parent
+        .spawn((
+            Node {
+                width: px(130),
+                height: px(36),
+                padding: UiRect::horizontal(px(6)),
+                border: UiRect::all(px(1)),
+                align_items: AlignItems::Center,
+                column_gap: px(5),
+                ..default()
+            },
+            BackgroundColor(PANEL_BG),
+            BorderColor::all(if value < Needs::LOW { color } else { RIM }),
+            BorderRadius::all(px(7)),
+        ))
+        .with_children(|row| {
+            row.spawn((ImageNode::new(icon), crate::hud::square(23.)));
+            row.spawn(Node {
+                flex_direction: FlexDirection::Column,
+                flex_grow: 1.,
+                row_gap: px(2),
+                ..default()
+            })
+            .with_children(|col| {
+                col.spawn(Node {
+                    justify_content: JustifyContent::SpaceBetween,
+                    ..default()
+                })
+                .with_children(|line| {
+                    text(line, font, title, 14., Color::WHITE);
+                    text(line, font, format!("{value}%"), 14., color);
+                });
+                col.spawn((
+                    Node {
+                        height: px(6),
+                        overflow: Overflow::clip(),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb_u8(8, 16, 30)),
+                    BorderRadius::all(px(3)),
+                ))
+                .with_child((
+                    Node {
+                        width: percent(value as f32),
+                        height: percent(100),
+                        ..default()
+                    },
+                    BackgroundColor(color),
+                    BorderRadius::all(px(3)),
+                ));
+            });
+        });
+}
+
 pub fn update(
     mut commands: Commands,
     state: (Res<Session>, Res<Menu>, Single<&CursorOptions>),
@@ -215,6 +289,9 @@ pub fn update(
         let pools = stats.pools();
         let max_stamina = stats.max_stamina().round() as u32;
         Values {
+            legacy_terrain: stats.legacy_terrain,
+            satiety: Needs::percent(stats.needs.satiety),
+            hydration: Needs::percent(stats.needs.hydration),
             level: stats.level(),
             hp: stats.hp,
             max_hp: pools.hp,
@@ -266,6 +343,33 @@ pub fn update(
             },
         ))
         .with_children(|hud| {
+            if !values.legacy_terrain {
+                hud.spawn(Node {
+                    position_type: PositionType::Absolute,
+                    top: px(93),
+                    left: px(156),
+                    column_gap: px(4),
+                    ..default()
+                })
+                .with_children(|row| {
+                    need(
+                        row,
+                        &font,
+                        assets.load("ui/hud/satiety.png"),
+                        locale.text("hud.satiety"),
+                        values.satiety,
+                        Color::srgb_u8(255, 169, 81),
+                    );
+                    need(
+                        row,
+                        &font,
+                        assets.load("ui/hud/hydration.png"),
+                        locale.text("hud.water"),
+                        values.hydration,
+                        Color::srgb_u8(72, 226, 239),
+                    );
+                });
+            }
             hud.spawn((
                 Node {
                     width: px(154),

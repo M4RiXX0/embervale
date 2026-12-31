@@ -2,10 +2,10 @@
     basic_durability: 12,
     durability: 96,
     tools: [
-        (item: Pickaxe, key: "tool.pickaxe", head: PickHead),
-        (item: Axe, key: "tool.axe", head: AxeHead),
-        (item: Shovel, key: "tool.shovel", head: SpadeHead),
-        (item: Sword, key: "tool.sword", head: SwordBlade),
-        (item: Dagger, key: "tool.dagger", head: KnifeBlade),
+        (item: Pickaxe, key: "tool.pickaxe", head: PickHead, basic_damage: 2, damage: 3, swing_seconds: 0.6),
+        (item: Axe, key: "tool.axe", head: AxeHead, basic_damage: 3, damage: 4, swing_seconds: 0.68),
+        (item: Shovel, key: "tool.shovel", head: SpadeHead, basic_damage: 2, damage: 3, swing_seconds: 0.53),
+        (item: Sword, key: "tool.sword", head: SwordBlade, basic_damage: 4, damage: 5, swing_seconds: 0.48),
+        (item: Dagger, key: "tool.dagger", head: KnifeBlade, basic_damage: 2, damage: 3, swing_seconds: 0.32),
     ],
 )

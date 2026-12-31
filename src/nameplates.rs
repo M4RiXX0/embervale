@@ -147,17 +147,12 @@ pub fn update(
             used += 1;
         };
         let e = &session.encounter;
-        show(
-            e.pos,
-            locale.text("mob.wisp"),
-            e.hp.into(),
-            crate::life::WISP_HP.into(),
-            0.62,
-        );
         if let Some(hit) = e.animal_target(&world, eye, *tf.forward(), 18.) {
             let height = match hit.species {
                 crate::life::Species::Perch | crate::life::Species::Herring => 0.26,
-                crate::life::Species::Hare | crate::life::Species::Fox => 0.56,
+                crate::life::Species::Hare
+                | crate::life::Species::Fox
+                | crate::life::Species::Pheasant => 0.56,
                 _ => 0.86,
             };
             show(

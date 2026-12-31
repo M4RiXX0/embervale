@@ -208,6 +208,7 @@ fn tint(b: Block, biome: Biome) -> [u8; 3] {
         Block::Sand | Block::Sandstone => [239, 207, 137],
         Block::Dirt => [148, 103, 63],
         Block::Granite => [174, 131, 117],
+        Block::Bedrock => [40, 45, 60],
         Block::Basalt => [69, 68, 87],
         Block::Slate => [86, 109, 133],
         Block::Limestone => [205, 194, 162],

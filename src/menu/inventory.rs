@@ -1,3 +1,5 @@
+mod combat;
+pub use combat::tool_details;
 mod sidebar;
 mod training;
 use super::*;
@@ -455,6 +457,9 @@ impl Style<'_> {
                 } else {
                     self.text(r, self.locale.text("inventory.click"), 16., CREAM);
                 }
+                if !stats.creative {
+                    combat::card(r);
+                }
                 r.spawn(column(5.)).with_children(|grid| {
                     for row in 1..4 {
                         self.slots(grid, stats, icons, row * WIDTH, Some(m), &stats.pack.0[row]);
@@ -480,6 +485,7 @@ impl Style<'_> {
                                 ("n", &(n)),
                             ],
                         ),
+                        None if !stats.creative => self.locale.text("inventory.inspect").into(),
                         None => self.locale.text("inventory.pick").into(),
                     }
                 };

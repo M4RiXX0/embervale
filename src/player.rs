@@ -476,7 +476,7 @@ pub fn movement(
         **state = Player::default();
         transform.rotation = Quat::IDENTITY;
         session.stats.restore();
-        session.encounter = crate::life::Encounter::fresh();
+        session.encounter = default();
         session.notify("play.respawn");
     }
 }

@@ -339,7 +339,15 @@ impl Style<'_> {
                         |q| {
                             q.spawn(row()).with_children(|t| {
                                 self.item_sprite(t, icons, definition.item, basic, 38.);
-                                self.text(t, self.locale.text(&definition.key), 17., CREAM);
+                                t.spawn(Node {
+                                    align_items: AlignItems::FlexStart,
+                                    ..column(2.)
+                                })
+                                .with_children(|info| {
+                                    let attack = s.attack(Some((i, basic)));
+                                    self.text(info, self.locale.text(&definition.key), 17., CREAM);
+                                    self.text(info, self.locale.attack_summary(attack), 13., GOLD);
+                                });
                             });
                             q.spawn(row()).with_children(|t| {
                                 for (b, need) in [(Block::Stick, 1), (Block::Rope, 1), (part, n)] {

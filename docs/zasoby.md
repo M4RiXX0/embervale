@@ -15,23 +15,34 @@
 
 | Katalog w `assets/textures` | Rozmiar | Zastosowanie |
 |---|---|---|
-| `blocks/` | 32 × 32 px | Ściany bloków i roślinność w świecie |
+| `blocks/` | 32 × 32 px | Ściany bloków, pnie i liście |
+| `field/` | 64 × 64 px | Rośliny, sadzonki, patyki i kamyki w świecie |
 | `items/` | 64 × 64 px | Ikony, modele narzędzi, części, odzież, żywność |
 | `characters/` | 64 × 64 px | Wzór postaci i ubrań |
-| `mobs/` | 64 × 64 px | Wzór widma w `wisp.png`, nakładany na każdą ścianę modelu i barwiony kolorem bryły |
+| `mobs/` | 64 × 64 px | Sierść ssaków, upierzenie bażanta i łuski ryb |
 
 Ikony bloków powstają w 64 × 64 px z widocznych ścian 32 × 32 px.
 Dla zbieranych roślin, patyka i otoczaka można dodać osobny PNG w `items/`
-pod taką samą nazwą jak w `blocks/`. Przykładowo `items/stick.png` zmienia
+pod taką samą nazwą jak w `field/`. Przykładowo `items/stick.png` zmienia
 patyk w plecaku, dłoni i jako upuszczony przedmiot. Bez tego pliku gra używa
-grafiki z atlasu. Maska celowania w świecie zawsze korzysta z wariantu bloku.
+grafiki z `field/`. Maska celowania w patyk korzysta z `field/stick.png`.
 
-Narzędzia korzystają z jednego obrazu dla ikony i bryły 3D. Piksele o alfie
-co najmniej 128 tworzą bryłę. Rozmiar modelu i punkt chwytu są stałe.
+Modele zwierząt, postaci i przedmiotów stosują **64 piksele na blok**.
+Krawędź łapy długości ¼ bloku zajmuje 16 pikseli wzoru. Każdy gatunek ma
+osiem klatek ruchu. Zwierzęta lądowe mają też cztery pozy opuszczania głowy,
+a bażant osobny cykl ośmiu klatek trzepotania skrzydłami. Dzik i kozica mają
+dodatkowo po osiem klatek szarży z opuszczoną głową. Model zwierzęcia pobiera
+fragment maski odpowiadający rozmiarowi ściany. Barwy i ułożenie części
+określa `src/avatar/wildlife.rs`.
+
+Przedmioty w dłoni i łupy na ziemi korzystają ze wspólnej bryły 3D.
+Gra próbkuje ikonę 64 × 64 px na powierzchni o boku ⅜ bloku (24 piksele)
+i nadaje konturowi grubość 2 pikseli. Próg alfa wynosi 128.
 Chmury, efekty i elementy UI zachowują własne rozmiary.
 
-Podgląd w osobnych katalogach testowych wykonasz poleceniem
-`python3 tools/dev.py smoke hud item portrait wisp --shot`.
+Podgląd w osobnych katalogach testowych wykonasz poleceniami
+`python3 tools/dev.py smoke hud energy drink item portrait --shot` i
+`python3 tools/dev.py smoke wildlife flight charge hunt shoal herring forage --shot`.
 
 ## Modele postaci
 
@@ -95,6 +106,7 @@ uruchamiać skryptów z `tools` – mogą nadpisać Twoje zmiany.
 | --- | --- |
 | `ui/hud/crosshair.png` | Celownik wyświetlany na środku ekranu w rozmiarze 16 × 16 |
 | `ui/hud/heart.png`, `crystal.png`, `bolt.png` | Ikony HP, MP i energii. Paski, portret i napisy powstają w `src/vitals.rs`. |
+| `ui/hud/satiety.png`, `hydration.png` | Sytość i woda. Obie ikony tworzy `tools/hud_icons.py`. |
 | `ui/hud/shield.png`, `ui/hud/lake.png`, `ui/hud/legacy.png` i pozostałe ikony biomów | Ochrona postaci, bieżący biom i symbol dawnego generatora |
 | `ui/hud/sigil0.png`–`sigil3.png`, `wheel0.png`–`wheel4.png`, `medallion.png` | Symbole zaklęć, koło wyboru i medalion |
 | `textures/characters/*.png` | [Tekstury modeli postaci](#modele-postaci) |
@@ -114,14 +126,17 @@ uruchamiać skryptów z `tools` – mogą nadpisać Twoje zmiany.
 | PNG | Zastosowanie |
 | --- | --- |
 | `textures/blocks/sand.png`, `sandstone.png`, `snow.png` | Podłoże plaż, dna i szczytów |
-| `textures/blocks/poppy.png`, `cornflower.png`, `daisy.png`, `reed.png`, `fern.png`, `mushroom.png` | Kwiaty, trzciny, paprocie i grzyby |
-| `textures/blocks/bush.png`, `blueberry_bush.png`, `raspberry_bush.png` | Pusty krzew i krzewy z owocami |
-| `textures/items/raw_meat.png`, `hide.png`, `bone.png`, `fur.png`, `tusk.png`, `horn.png` | Łupy ze ssaków, generowane przez `tools/items.py` |
-| `textures/items/raw_fish.png`, `scales.png` | Ryby i łuski |
+| `textures/field/poppy.png`, `cornflower.png`, `daisy.png`, `reed.png`, `fern.png`, `mushroom.png` | Kwiaty, trzciny, paprocie i grzyby |
+| `textures/field/bush.png`, `blueberry_bush.png`, `raspberry_bush.png` | Pusty krzew i krzewy z owocami |
+| `textures/field/oak_sapling.png`, `birch_sapling.png`, `spruce_sapling.png` | Sadzonki |
+| `textures/items/*_meat.png`, `venison.png`, `*_hide.png`, `*_pelt.png` | Mięsa, skóry i futra |
+| `textures/items/bone.png`, `tusk.png`, `horn.png`, `antler.png`, `feather.png` | Kość, kieł, róg, poroże i pióro |
+| `textures/items/raw_perch.png`, `raw_herring.png`, `scales.png` | Ryby i łuski |
 | `textures/items/blueberry.png`, `raspberry.png` | Owoce |
-| `textures/blocks/waterweed.png`, `heather.png`, `edelweiss.png` | Roślina wodna, wrzos i szarotka |
+| `textures/field/waterweed.png`, `heather.png`, `edelweiss.png` | Roślina wodna, wrzos i szarotka |
 | `textures/blocks/granite.png`, `basalt.png`, `limestone.png`, `slate.png` | Skały i ich ikony w plecaku |
-| `textures/mobs/fur.png` | Wspólny wzór sierści 64 × 64 px. Kolory i pozy gatunków określa `src/avatar/wildlife.rs` |
+| `textures/mobs/fur.png`, `plumage.png`, `scales.png` | Wzór sierści, piór i łusek |
+| `textures/blocks/bedrock.png` | Skała macierzysta na spodzie nowych światów |
 | `textures/blocks/stone.png`, `textures/blocks/dirt.png`, `textures/blocks/planks.png`, `textures/blocks/bricks.png` | Pełny kolor na wszystkich ścianach kamienia, ziemi, desek i cegieł |
 | `textures/blocks/grass_block_top.png` | Kolorowa góra trawy |
 | `textures/blocks/grass_block_side.png` | Kolorowa baza boku. Spód bloku korzysta z ziemi |
@@ -131,7 +146,7 @@ uruchamiać skryptów z `tools` – mogą nadpisać Twoje zmiany.
 | `textures/blocks/birch_sprigs.png`, `textures/blocks/spruce_sprigs.png` | Wystające gałązki brzozy i świerku. Nasada na dole tekstury |
 | `textures/blocks/birch_leaves.png`, `textures/blocks/spruce_leaves.png` | Liście brzozy i igliwie świerku z przezroczystymi prześwitami |
 | `textures/blocks/oak_leaves.png` | Kolorowe liście, alfa poniżej 128 tworzy otwory |
-| `textures/blocks/chest.png`, `textures/items/rope.png`, `textures/blocks/stick.png`, `textures/blocks/pebble.png`, `textures/blocks/tuft.png` | Skrzynia, lina, patyk, kamyk i kępka trawy |
+| `textures/blocks/chest.png`, `textures/items/rope.png`, `textures/field/stick.png`, `textures/field/pebble.png`, `textures/field/tuft.png` | Skrzynia, lina, patyk, kamyk i kępka trawy |
 | `textures/items/pick_head.png`, `textures/items/axe_head.png`, `textures/items/spade_head.png`, `textures/items/sword_blade.png`, `textures/items/knife_blade.png` | Części narzędzi i broni |
 
 4. Uruchom ponownie grę. Nie trzeba kompilować po zmianie PNG. Przy pierwszym
@@ -144,23 +159,25 @@ uruchamiać skryptów z `tools` – mogą nadpisać Twoje zmiany.
 Dodaj `Tile` i ścieżkę bez rozszerzenia w `FILES` w `src/textures.rs`
 (w tej samej kolejności, nakładka ostatnia, zaktualizuj `COUNT`), `Block`, `ALL`,
 `name_key` i `tile` w `src/world.rs`, klucze PL i EN oraz źródło surowca.
-Atlas ma 9 kolumn i 8 rzędów po 144 px na kafelek. W `assets/shaders/terrain_depth.wgsl`
+Atlas ma 10 kolumn i 9 rzędów po 144 px na kafelek. W `assets/shaders/terrain_depth.wgsl`
 tylko pierwsze sześć kafelków pierwszego rzędu pomija próbkowanie alfa
-(`u < 6/9` i `v < 1/8`).
+(`u < 6/10` i `v < 1/9`).
 Po zmianie ich kolejności lub liczby sprawdź próg i uruchom
 `cargo test --locked textures`. Ikony bloków powstają
 automatycznie z tekstur atlasu, więc nie trzeba podmieniać ich osobno.
 
-Patyk zajmuje pełne 32 × 32 piksele bloku. Obrót o wielokrotność 90° jest stały dla danego
-miejsca i dotyczy także maski celowania. Kępa trawy zajmuje nadal 32 × 19 pikseli. Otoczak próbkuje kamień w skali 32 pikseli na blok,
-z pionowymi bokami i kwadratową podstawą.
+Patyk zajmuje 64 × 64 piksele. Obrót o wielokrotność 90° jest stały dla danego
+miejsca i dotyczy także maski celowania. Szerokość każdej z dwóch płaszczyzn
+rośliny odpowiada przekątnej jej podstawy. Kępa trawy zajmuje 69 × 37 pikseli
+w atlasie. Otoczak i krzemień pobierają fragmenty `field/rock_chip.png`
+w skali 64 pikseli na blok. Starsze grafiki roślin w `blocks/` mają 32 × 32 px.
 
 ## Generatory
 
 Uruchom `python3 tools/generate.py all` w katalogu projektu. Skrypt tworzy
 podgląd w `target/generated-*` i porównuje piksele z bieżącymi obrazami.
 Grupy `textures`, `biomes`, `ui` i `logo` można sprawdzić osobno.
-`python3 tools/generate.py biomes` tworzy tekstury podłoża, skał, roślin, owoców i sierści.
+`python3 tools/generate.py biomes` tworzy tekstury podłoża, skał, roślin, owoców, sierści, piór i łusek.
 Za wodę odpowiada [shader](graphics.md). Wersje skryptowe
 części tekstur i logo różnią się od tych w grze. Przed użyciem `--apply`
 przejrzyj listę różnic. [Instalacja Pillow i kolejność generatorów](../CONTRIBUTING.md).

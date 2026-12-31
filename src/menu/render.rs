@@ -19,7 +19,7 @@ pub struct View {
     capture: Option<CommandKey>,
     workshop: Option<usize>,
     magic: crate::magic::Spell,
-    training: (bool, crate::game::Training, u32),
+    training: (bool, crate::game::Training, u64),
     picked: Option<inventory::Pick>,
     chest: Option<crate::pack::Chest>,
     pack: crate::pack::Pack,
@@ -44,7 +44,7 @@ pub fn render(
     mut previous: Local<Option<View>>,
 ) {
     if matches!(m.page, Page::Play | Page::Map)
-        || (s.slot == 0 && !matches!(m.page, Page::Inventory | Page::Editor))
+        || (s.slot == 0 && !matches!(m.page, Page::Inventory | Page::Editor | Page::Help))
     {
         if previous.take().is_some() {
             for id in &roots {
@@ -61,7 +61,7 @@ pub fn render(
         Page::Create => (740., 780.),
         Page::Editor => (1210., 690.),
         Page::Home => (1050., 710.),
-        Page::Help => (720., 890.),
+        Page::Help => (720., 940.),
         Page::Graphics => (720., 1095.),
         Page::Settings => (720., 520.),
         _ => (720., 700.),

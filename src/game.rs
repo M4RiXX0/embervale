@@ -1,7 +1,9 @@
 //! Player state and session lifecycle. File format concerns belong to save.
 mod gear;
 pub use gear::{Gear, Layer};
+mod needs;
 mod progression;
+pub use needs::Needs;
 mod training;
 pub use training::{Discipline, Training};
 mod save;
@@ -26,6 +28,11 @@ use serde::{Deserialize, Serialize};
 pub struct Stats {
     pub pack: Pack,
     pub training: Training,
+    #[serde(default)]
+    pub needs: Needs,
+    // Derived from the world on load. The original generator lacks food and water.
+    #[serde(skip)]
+    pub legacy_terrain: bool,
     pub spell: crate::magic::Spell,
     #[serde(skip)]
     pub sprinting: bool,
@@ -35,7 +42,7 @@ pub struct Stats {
     pub creative: bool,
     pub hp: u32,
     pub race: crate::avatar::Race,
-    pub xp: u32,
+    pub xp: u64,
     pub crops: Vec<crate::life::Crop>,
     pub mana: Mana,
     pub selected: usize,
@@ -46,6 +53,9 @@ pub struct ToolDefinition {
     pub item: Block,
     pub key: String,
     pub head: Block,
+    basic_damage: u8,
+    damage: u8,
+    swing_seconds: f32,
 }
 
 #[derive(Deserialize)]
@@ -65,10 +75,11 @@ fn tool_catalog() -> &'static ToolCatalog {
             catalog.tools.len() == Block::EQUIPMENT_COUNT
                 && catalog.basic_durability > 0
                 && catalog.durability >= catalog.basic_durability
-                && catalog
-                    .tools
-                    .iter()
-                    .all(|tool| !tool.key.is_empty() && tool.head.stackable())
+                && catalog.tools.iter().all(|tool| !tool.key.is_empty()
+                    && tool.head.stackable()
+                    && (1..=100).contains(&tool.basic_damage)
+                    && (tool.basic_damage..=100).contains(&tool.damage)
+                    && (0.1..=3.).contains(&tool.swing_seconds))
                 && catalog.tools.iter().enumerate().all(|(index, tool)| {
                     tool.item.tool_index() == Some(index)
                         && catalog.tools[..index]
@@ -109,7 +120,29 @@ impl Default for Mana {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Attack {
+    pub damage: u8,
+    pub seconds: f32,
+}
+
 impl Stats {
+    // All item previews and the actual strike use the same bonuses and timings.
+    pub fn attack(&self, weapon: Option<(usize, bool)>) -> Attack {
+        let (base, seconds) = weapon.map_or((1, 0.4), |(i, basic)| {
+            let t = tool(i);
+            (
+                if basic { t.basic_damage } else { t.damage },
+                t.swing_seconds,
+            )
+        });
+        let haste = self.attribute(1) * 2 + self.rank(Discipline::Combat);
+        Attack {
+            damage: base + self.attribute(0) as u8 + u8::from(self.training.talent == Some(2)),
+            seconds: seconds / (1. + haste as f32 / 100.),
+        }
+    }
+
     pub fn held(&self) -> Option<(usize, crate::pack::Condition)> {
         let item = self.pack.get(self.selected)?;
         Some((item.block.tool_index()?, item.condition?))
@@ -175,23 +208,8 @@ impl Stats {
         (self.uses(i) > 0).then_some(i)
     }
     pub fn can_mine(&self, b: Block) -> bool {
-        self.creative || Self::required(b).is_none() || self.tool(b).is_some()
-    }
-    pub fn eat_berries(&mut self) -> &'static str {
-        let (health, energy) = match self.at(self.selected) {
-            Some(Block::Raspberry) => (3, 2.),
-            Some(Block::Blueberry) => (1, 5.),
-            _ => return "crop.select",
-        };
-        let max = self.pools().hp;
-        let stamina = self.max_stamina();
-        if self.hp >= max && self.training.stamina >= stamina {
-            return "biome.full";
-        }
-        self.pack.remove(self.selected, 1);
-        self.hp = (self.hp + health).min(max);
-        self.training.stamina = (self.training.stamina + energy).min(stamina);
-        "biome.snack"
+        b != Block::Bedrock
+            && (self.creative || Self::required(b).is_none() || self.tool(b).is_some())
     }
     pub fn at(&self, i: usize) -> Option<Block> {
         self.pack.get(i).map(|s| s.block)
@@ -212,6 +230,9 @@ impl Stats {
         }
     }
     pub fn pick(&mut self, b: Block) {
+        if !b.catalog() {
+            return;
+        }
         if let Some(i) = (0..SLOTS).find(|&i| self.at(i) == Some(b)) {
             if i < WIDTH {
                 self.selected = i;
@@ -373,7 +394,7 @@ pub fn manage(
         commands
             .entity(*entity)
             .insert((Camera3d::default(), crate::lighting::camera()));
-        s.encounter = crate::life::Encounter::fresh();
+        s.encounter = default();
         menu.loading();
         s.message.clear();
         s.menu = false;
@@ -382,7 +403,6 @@ pub fn manage(
     } else {
         if !cursor.visible {
             s.elapsed += time.delta_secs();
-            s.stats.regenerate(time.delta_secs());
         } else {
             s.mining = None;
         }

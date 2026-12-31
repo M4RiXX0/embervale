@@ -1,6 +1,6 @@
 """64-pixel stonework, handles and gathering sprites."""
 from random import Random
-from sprites import item_sprite
+from sprites import field_sprite, item_sprite
 from generate import output_dir
 from PIL import Image, ImageDraw, ImageFilter
 
@@ -92,6 +92,7 @@ d.line([(17,13),(17,7),(19,5)],wood[2],2)
 d.line([(2,28),(4,30)],wood[3],2)
 d.line([(23,9),(30,9)],wood[2],2)
 outline(stick,wood[0]).save(blocks/'stick.png')
+field_sprite(outline(stick,wood[0]), 'stick')
 pebble = blank()
 d = ImageDraw.Draw(pebble)
 d.polygon([(2,15),(8,8),(19,5),(27,10),(29,19),(21,25),(8,24),(2,20)], rock[1])
@@ -100,17 +101,7 @@ d.polygon([(3,14),(9,8),(19,5),(25,10),(17,14),(9,15)],rock[3])
 d.line([(5,13),(10,9),(17,7)],rock[4],2)
 d.line([(18,18),(22,16)],rock[3],2)
 outline(pebble,rock[0]).save(blocks/'pebble.png')
-
-# A pale, tintable pattern. The wisp mesh supplies the violet and amber hues.
-
-rng = Random(812)
-wisp = Image.new("RGB", (64, 64))
-for y in range(64):
-    for x in range(64):
-        edge = min(x, y, 63-x, 63-y)
-        shade = 217 + min(edge, 8)*4 + rng.randrange(-8, 7)
-        wisp.putpixel((x, y), (shade, shade, min(255, shade+6)))
-wisp.save(output_dir("textures/mobs") / "wisp.png")
+field_sprite(outline(pebble,rock[0]), 'pebble')
 
 # Knapped flint with a dark core, cool fracture planes and a chalky edge.
 flint = blank()
@@ -141,3 +132,15 @@ d.ellipse((2,24,8,30), fill=wood[4], outline=wood[1])
 d.line([(4,26),(6,28)], '#fff0aa', 2)
 d.line([(24,3),(27,6)], wood[4], 2)
 item_sprite(outline(branch,wood[0])).save(items/'branch.png')
+
+# Small loose stones have their own fine mineral grain, separate from terrain.
+chips = Random(621)
+mineral = Image.new('RGB', (64,64), '#888994')
+grain = ImageDraw.Draw(mineral)
+for i in range(510):
+    x,y = chips.randrange(64),chips.randrange(64)
+    c = chips.choice(['#666676','#747682','#b6b5b7','#9899a8','#808091'])
+    grain.line((x,y,x+chips.randrange(1,5),y),c,chips.randrange(1,4))
+    if i % 4 == 0:
+        grain.point((x, y-1), '#c5c6c7')
+mineral.save(output_dir('textures/field') / 'rock_chip.png')

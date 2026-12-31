@@ -1,5 +1,5 @@
 """Generate Embervale's 32 px terrain and botanical sprites."""
-from sprites import item_sprite
+from sprites import field_sprite, item_sprite
 from generate import output_dir
 from random import Random
 from math import sin, tau
@@ -15,6 +15,9 @@ def canvas():
     draw = ImageDraw.Draw(im)
 
 def save(name, item=False):
+    if name in {"poppy", "daisy", "cornflower", "fern", "reed", "bush", "raspberry_bush",
+                "blueberry_bush", "mushroom", "heather", "edelweiss", "waterweed"}:
+        field_sprite(im, name)
     (item_sprite(im) if item else im).save((items if item else blocks) / (name + ".png"))
 
 for name, colors in [
@@ -204,3 +207,40 @@ for x, y in [(5, 11), (11, 4), (17, 15), (21, 7), (27, 16)]:
             draw.line((cx, row, cx+s*4, row-3), "#1b8261", 3)
             draw.line((cx, row-1, cx+s*3, row-3), "#a3d56b")
 save("waterweed")
+
+# Overlapping silver scales, one texel per 1/64 of a block.
+scales = Image.new("RGB", (64, 64), "#f0f3ff")
+pattern = ImageDraw.Draw(scales)
+for y in range(0, 64, 2):
+    for x in range((y % 4), 64, 4):
+        pattern.point((x, y), "#ffffff")
+        for dx in (1, 2):
+            pattern.point(((x+dx) % 64, y+1), "#cfd6e2")
+scales.save(output_dir("textures/mobs") / "scales.png")
+
+# A seamless breccia floor. Dark seams divide angular blue-black fragments.
+canvas()
+fractures = Random(13473)
+stones = [(x+fractures.randrange(6), y+fractures.randrange(6), fractures.randrange(4))
+          for x in range(0, 32, 8) for y in range(0, 32, 8)]
+for y in range(32):
+    for x in range(32):
+        distances = sorted((((x-u+16) % 32-16)**2 + ((y-v+16) % 32-16)**2, k)
+                           for u, v, k in stones)
+        dist, k = distances[0]
+        gap = distances[1][0] - dist
+        value = 35 + k*6 + fractures.randrange(9)
+        if gap < 7:
+            value = 14
+        elif gap < 15:
+            value += 21
+        draw.point((x,y), (value, value+5, value+15))
+save("bedrock")
+
+plumage = Image.new("RGB", (64, 64), "#f6f3eb")
+pattern = ImageDraw.Draw(plumage)
+for y in range(0, 64, 4):
+    for x in range(y % 8, 64, 8):
+        pattern.line((x, y, x+3, y+2, x+6, y), "#cfc5c3")
+        pattern.line((x+1, y+2, x+3, y+3, x+5, y+2), "#ffffff")
+plumage.save(output_dir("textures/mobs") / "plumage.png")

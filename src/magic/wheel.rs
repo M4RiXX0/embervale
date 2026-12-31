@@ -503,7 +503,7 @@ pub fn hud(
 #[test]
 fn release_selects_only_unlocked_sectors() {
     let mut stats = crate::game::Stats {
-        xp: 200,
+        xp: 225,
         ..default()
     };
     stats.training.attributes = [0, 0, 0, 0, 2, 2];

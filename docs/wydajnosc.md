@@ -44,6 +44,14 @@ pięciu ziarnach trawiaste działki 11 × 11 oddalone o co najmniej 128 pól od
 startu. Dopuszcza różnicę dwóch bloków między najwyższym a najniższym
 punktem działki, pomija drzewa i inne obiekty na gruncie.
 
+Polecenie `cargo test --locked world::caves -- --nocapture` sprawdza
+przecięcia tuneli, prześwit nad skałą macierzystą i przykładową drogę
+na dno. Na domyślnej mapie z ziarnem 0 test rozpoczyna się przy
+(178, 6, −383). Szuka sąsiednich pól z dwoma wolnymi blokami nad podłożem
+i różnicą wysokości co najwyżej jednej kratki. To test geometrii przejścia.
+Widoki wejścia, dna, szczytu i polany można porównać poleceniem
+`python3 tools/dev.py smoke cave bedrock ranges panorama --shot`.
+
 ## Pomiar odczytów świata
 
 `cargo test --locked --release local_read_benchmark -- --ignored --nocapture`

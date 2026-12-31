@@ -1,5 +1,6 @@
 use crate::textures::Tile;
 mod biomes;
+mod caves;
 mod hit;
 mod mesh;
 pub(crate) use hit::Hitbox;
@@ -128,6 +129,22 @@ pub enum Block {
     Horn,
     RawFish,
     Scales,
+    FoxMeat,
+    BoarMeat,
+    HareMeat,
+    ChamoisMeat,
+    Venison,
+    FoxPelt,
+    HarePelt,
+    BoarHide,
+    DeerHide,
+    ChamoisHide,
+    Antler,
+    RawPerch,
+    RawHerring,
+    PheasantMeat,
+    Feather,
+    Bedrock,
     Pickaxe,
     Axe,
     Shovel,
@@ -159,9 +176,9 @@ impl Block {
         Some((crate::game::Layer::ALL[n / 4], n % 4))
     }
     pub fn stackable(self) -> bool {
-        (self as usize) < Self::Pickaxe as usize
+        (self as usize) < Self::Bedrock as usize
     }
-    pub const ALL: [Self; 75] = [
+    pub const ALL: [Self; 91] = [
         Self::Grass,
         Self::Dirt,
         Self::Stone,
@@ -220,6 +237,22 @@ impl Block {
         Self::Horn,
         Self::RawFish,
         Self::Scales,
+        Self::FoxMeat,
+        Self::BoarMeat,
+        Self::HareMeat,
+        Self::ChamoisMeat,
+        Self::Venison,
+        Self::FoxPelt,
+        Self::HarePelt,
+        Self::BoarHide,
+        Self::DeerHide,
+        Self::ChamoisHide,
+        Self::Antler,
+        Self::RawPerch,
+        Self::RawHerring,
+        Self::PheasantMeat,
+        Self::Feather,
+        Self::Bedrock,
         Self::Pickaxe,
         Self::Axe,
         Self::Shovel,
@@ -243,6 +276,10 @@ impl Block {
             self,
             Self::Stone | Self::Granite | Self::Basalt | Self::Limestone | Self::Slate
         )
+    }
+    /// Includes terrain that stops movement and rays but cannot be built.
+    pub fn solid(self) -> bool {
+        self == Self::Bedrock || self.placeable()
     }
     pub fn placeable(self) -> bool {
         (self as usize) <= Self::Chest as usize
@@ -302,8 +339,8 @@ impl Block {
     pub fn food(self) -> bool {
         matches!(self, Self::Blueberry | Self::Raspberry)
     }
-    fn bounds(self) -> Vec3 {
-        match self {
+    pub(crate) fn bounds(self) -> Vec3 {
+        let size = match self {
             Self::Heather => Vec3::new(0.82, 0.68, 0.82),
             Self::Edelweiss => Vec3::new(0.5, 0.5, 0.5),
             Self::Waterweed => Vec3::new(0.78, 0.90, 0.78),
@@ -317,6 +354,16 @@ impl Block {
             b if b.sapling() => Vec3::new(0.78, 0.9, 0.78),
             Self::Tuft => Vec3::new(0.76, 0.58, 0.76),
             _ => Vec3::ONE,
+        };
+        // A plant's two quads span the diagonals of its square footprint.
+        // Match the visible silhouette and target box to whole sprite texels.
+        if self.flora() || self.sapling() || self == Self::Tuft {
+            let density = crate::textures::SPRITE as f32;
+            let diagonal = density * std::f32::consts::SQRT_2;
+            let side = (size.x * diagonal).round() / diagonal;
+            Vec3::new(side, (size.y * density).round() / density, side)
+        } else {
+            size
         }
     }
 
@@ -373,6 +420,22 @@ impl Block {
             Self::Horn => "item.horn",
             Self::RawFish => "item.raw_fish",
             Self::Scales => "item.scales",
+            Self::FoxMeat => "item.fox_meat",
+            Self::BoarMeat => "item.boar_meat",
+            Self::HareMeat => "item.hare_meat",
+            Self::ChamoisMeat => "item.chamois_meat",
+            Self::Venison => "item.venison",
+            Self::FoxPelt => "item.fox_pelt",
+            Self::HarePelt => "item.hare_pelt",
+            Self::BoarHide => "item.boar_hide",
+            Self::DeerHide => "item.deer_hide",
+            Self::ChamoisHide => "item.chamois_hide",
+            Self::Antler => "item.antler",
+            Self::RawPerch => "item.raw_perch",
+            Self::RawHerring => "item.raw_herring",
+            Self::PheasantMeat => "item.pheasant_meat",
+            Self::Feather => "item.feather",
+            Self::Bedrock => "item.bedrock",
             Self::Bark => "item.bark",
             Self::Rope => "item.rope",
             Self::PickHead => "item.pick_head",
@@ -453,6 +516,22 @@ impl Block {
             Self::Horn => Tile::Horn,
             Self::RawFish => Tile::RawFish,
             Self::Scales => Tile::Scales,
+            Self::FoxMeat => Tile::FoxMeat,
+            Self::BoarMeat => Tile::BoarMeat,
+            Self::HareMeat => Tile::HareMeat,
+            Self::ChamoisMeat => Tile::ChamoisMeat,
+            Self::Venison => Tile::Venison,
+            Self::FoxPelt => Tile::FoxPelt,
+            Self::HarePelt => Tile::HarePelt,
+            Self::BoarHide => Tile::BoarHide,
+            Self::DeerHide => Tile::DeerHide,
+            Self::ChamoisHide => Tile::ChamoisHide,
+            Self::Antler => Tile::Antler,
+            Self::RawPerch => Tile::RawPerch,
+            Self::RawHerring => Tile::RawHerring,
+            Self::PheasantMeat => Tile::PheasantMeat,
+            Self::Feather => Tile::Feather,
+            Self::Bedrock => Tile::Bedrock,
             Self::Bark => Tile::Bark,
             Self::Rope => Tile::Rope,
             Self::PickHead => Tile::PickHead,
@@ -474,6 +553,12 @@ pub(crate) enum Generator {
     Legacy,
     Biomes,
     Ranges,
+    Highlands,
+}
+impl Generator {
+    pub(crate) fn ranges(self) -> bool {
+        matches!(self, Self::Ranges | Self::Highlands)
+    }
 }
 
 #[derive(Resource, Default)]
@@ -502,6 +587,7 @@ struct Strata {
 
 #[derive(Default)]
 struct Column {
+    caves: caves::Caves,
     rocky: bool,
     strata: Option<Strata>,
     biome: Biome,
@@ -510,12 +596,23 @@ struct Column {
 }
 impl Column {
     // Gently folded beds cut across slopes instead of following the surface.
-    // Leave deep mining and its iron distribution unchanged.
-    fn bedrock(&self, y: i32) -> Block {
+    fn rock_at(&self, y: i32) -> Block {
         let Some(bed) = self.strata else {
             return Block::Stone;
         };
         if y < -4 {
+            // Narrow folded layers break up long underground walls. Keep
+            // the old generators and the first iron-bearing levels intact.
+            if self.caves.has_bedrock && y < -28 {
+                let depth = -y + i32::from(bed.shift) / 3;
+                return match depth.rem_euclid(59) {
+                    5..=9 => Block::Slate,
+                    31..=34 if depth < 128 => Block::Limestone,
+                    31..=34 => Block::Granite,
+                    46..=51 if bed.intrusion < 18. => Block::Basalt,
+                    _ => Block::Stone,
+                };
+            }
             return Block::Stone;
         }
         // Below the high massif, sedimentary beds follow folded strata.
@@ -537,6 +634,12 @@ impl Column {
         if let Some(h) = self.height
             && y <= h
         {
+            if self.caves.has_bedrock && y == MIN_Y {
+                return Some(Block::Bedrock);
+            }
+            if self.caves.contains(y) {
+                return None;
+            }
             return Some(if self.rocky && self.biome.sandy() && y >= h - 5 {
                 if self.biome == Biome::Ocean {
                     Block::Basalt
@@ -552,13 +655,13 @@ impl Column {
             {
                 Block::Snow
             } else if self.rocky {
-                self.bedrock(y)
+                self.rock_at(y)
             } else if y == h {
                 Block::Grass
             } else if y >= h - 3 {
                 Block::Dirt
             } else {
-                self.bedrock(y)
+                self.rock_at(y)
             });
         }
         self.features
@@ -589,6 +692,8 @@ struct CachedColumn {
 const GROUND_SIDE: usize = 32;
 const GROUND_SIZE: usize = GROUND_SIDE * GROUND_SIDE;
 const TREE_SIZE: usize = 128;
+// Independent scales for the surface and cave networks share this cache.
+const NOISE_SIZE: usize = 128;
 struct CachedGround {
     generator: Generator,
     seed: u32,
@@ -616,8 +721,8 @@ struct NoiseCell {
 }
 thread_local! {
     // Consecutive columns usually share all four lattice values for a scale.
-    static NOISE_CELLS: std::cell::RefCell<[Option<NoiseCell>;16]> = const {
-        std::cell::RefCell::new([const {None};16])
+    static NOISE_CELLS: std::cell::RefCell<[Option<NoiseCell>;NOISE_SIZE]> = const {
+        std::cell::RefCell::new([const {None};NOISE_SIZE])
     };
     static COLUMNS: std::cell::RefCell<[Option<CachedColumn>;256]> = const {
         std::cell::RefCell::new([const {None};256])
@@ -632,7 +737,8 @@ thread_local! {
 impl World {
     // Only natural, never player-placed deep stone yields a nugget.
     pub fn has_iron(&self, p: IVec3) -> bool {
-        p.y <= -5
+        p.y > MIN_Y
+            && p.y <= -5
             && !self.depleted.contains(&p)
             && !self
                 .edits
@@ -641,13 +747,14 @@ impl World {
             && self
                 .seed
                 .is_some_and(|seed| hash(seed ^ (p.y as u32), p.x, p.z).is_multiple_of(3))
+            && self.block(p) == Some(Block::Stone)
     }
 
     pub fn generate(seed: u32, settings: Settings) -> Self {
         assert!(settings.valid());
         Self {
             seed: Some(seed),
-            generator: Generator::Ranges,
+            generator: Generator::Highlands,
             settings,
             ..default()
         }
@@ -666,7 +773,7 @@ impl World {
         };
         let key = (seed ^ salt, n, cell);
         let [a, b, c, d] = NOISE_CELLS.with_borrow_mut(|cells| {
-            let slot = &mut cells[salt as usize % 16];
+            let slot = &mut cells[salt as usize % NOISE_SIZE];
             if let Some(hit) = slot
                 && hit.key == key
             {
@@ -698,6 +805,7 @@ impl World {
     fn column(&self, p: IVec2) -> Column {
         let mut c = self.landscape(p);
         if let Some(seed) = self.seed {
+            self.carve(&mut c, seed, p);
             self.scatter(&mut c, seed, p);
         }
         c
@@ -726,6 +834,7 @@ impl World {
         }
         let h = self.height(seed, p);
         Column {
+            caves: default(),
             biome: Biome::Legacy,
             strata: None,
             rocky: h > 16
@@ -809,10 +918,15 @@ impl World {
             Biome::Forest | Biome::Taiga => 0.89,
             _ => return None,
         };
-        if self.generator == Generator::Ranges {
+        if self.generator.ranges() {
             let stand = self.noise(seed, root, 16, 3166);
             density *= (0.78 + stand * 0.68).clamp(0.12, 1.15);
-            if root.abs().max_element() < 10 && self.settings.radius >= 32 {
+            let clearing = if self.generator == Generator::Highlands && self.settings.radius >= 64 {
+                16
+            } else {
+                10
+            };
+            if root.abs().max_element() < clearing && self.settings.radius >= 32 {
                 return None;
             }
         }
@@ -820,7 +934,7 @@ impl World {
             return None;
         }
         let h = ground.height.unwrap();
-        if (self.generator != Generator::Ranges && h >= 19) || ground.rocky {
+        if (!self.generator.ranges() && h >= 19) || ground.rocky {
             return None;
         }
         let v = variant >> 8;
@@ -842,7 +956,7 @@ impl World {
                     .settings
                     .canonical(IVec3::new(root.x + x, 0, root.y + z))
                 {
-                    if self.generator == Generator::Ranges
+                    if self.generator.ranges()
                         && h > 10
                         && (self.cached_ground(seed, q.xz()).height.unwrap() - h).abs() > 2
                     {
@@ -877,6 +991,15 @@ impl World {
         forest_column(c, h, variant, dx, dz, false);
     }
     fn scatter(&self, c: &mut Column, seed: u32, p: IVec2) {
+        // Leave an oval of open turf behind the two starter kits. A 17x11
+        // foundation fits without harvesting flowers or picking up stones.
+        if self.generator == Generator::Highlands
+            && self.settings.radius >= 64
+            && p.y > 0
+            && ((p.as_vec2() - Vec2::new(0., 6.)) / Vec2::new(12., 7.)).length_squared() <= 1.
+        {
+            return;
+        }
         let y = c.height.unwrap() + 1;
         if c.block(y).is_none() {
             if self.generator != Generator::Legacy && p.abs().max_element() > 3 {
@@ -916,8 +1039,13 @@ impl World {
     /// Highest solid surface, including trees, excavations and placed blocks.
     pub fn map_surface(&self, pos: IVec2) -> Option<(i32, Block, Biome)> {
         let p = self.settings.canonical(IVec3::new(pos.x, 0, pos.y))?.xz();
-        let col = self.landscape(p);
+        let mut col = self.landscape(p);
         let edits = self.edits.get(&p);
+        if edits.is_some()
+            && let Some(seed) = self.seed
+        {
+            self.carve(&mut col, seed, p);
+        }
         let ceiling = col
             .height
             .into_iter()
@@ -929,7 +1057,7 @@ impl World {
                 .and_then(|e| e.get(&y))
                 .copied()
                 .unwrap_or_else(|| col.block(y))
-                && b.placeable()
+                && b.solid()
             {
                 return Some((y, b, col.biome));
             }
@@ -991,7 +1119,7 @@ impl World {
         })
     }
     pub fn solid(&self, p: IVec3) -> bool {
-        self.block(p).is_some_and(Block::placeable)
+        self.block(p).is_some_and(Block::solid)
     }
     pub(crate) fn supports_gatherable(&self, p: IVec3, item: Block) -> bool {
         self.solid(p - IVec3::Y) && self.submerged(p.as_vec3()) == (item == Block::Waterweed)
@@ -1003,14 +1131,14 @@ impl World {
         self.set_block(p, block, true);
     }
     fn set_block(&mut self, p: IVec3, block: Option<Block>, prune_twigs: bool) {
-        if !self.editable(p) {
+        if !self.editable(p) || block == Some(Block::Bedrock) {
             return;
         }
         let p = self.settings.canonical(p).unwrap();
         if block.is_none() && self.block(p + IVec3::Y).is_some_and(Block::gather) {
             self.set(p + IVec3::Y, None);
         }
-        if block.is_none() && self.has_iron(p) && self.block(p) == Some(Block::Stone) {
+        if block.is_none() && self.has_iron(p) {
             self.depleted.insert(p);
         }
         // A log or leaf replaced by a builder is no longer part of a wild tree.
@@ -1057,25 +1185,18 @@ impl World {
         if !(near..=far).contains(&t) {
             return false;
         }
-        static MASK: std::sync::OnceLock<[u32; 32]> = std::sync::OnceLock::new();
+        static MASK: std::sync::OnceLock<[u64; 64]> = std::sync::OnceLock::new();
         let rows = MASK.get_or_init(|| {
-            let mut rows = [0u32; 32];
-            let path = crate::paths::assets().join("textures/blocks/stick.png");
-            let Some(image) = crate::paths::read_limited(&path, 4194304)
-                .ok()
-                .and_then(|b| crate::textures::png(&b, 512, 512).ok())
-            else {
-                return [u32::MAX; 32];
-            };
-            for (x, y, pixel) in image
-                .resize_exact(32, 32, image::imageops::FilterType::Nearest)
-                .to_rgba8()
-                .enumerate_pixels()
-            {
+            let mut rows = [0u64; 64];
+            let image = crate::textures::sprite("textures/field/stick");
+            for (i, pixel) in image.data.unwrap().as_chunks::<4>().0.iter().enumerate() {
                 if pixel[3] >= 128 {
-                    let bit = 1u32 << x;
-                    for row in &mut rows[y.saturating_sub(2) as usize..=(y + 2).min(31) as usize] {
-                        *row |= bit | bit << 1 | bit >> 1 | bit << 2 | bit >> 2;
+                    let y = i / 64;
+                    let bit = 1u64 << (i % 64);
+                    for row in &mut rows[y.saturating_sub(4)..=(y + 4).min(63)] {
+                        for shift in 0..=4 {
+                            *row |= bit << shift | bit >> shift;
+                        }
                     }
                 }
             }
@@ -1083,8 +1204,8 @@ impl World {
         });
         let (up, across) = self.stick_axes(cell);
         let q = origin - cell.as_vec3() - Vec3::splat(0.5) + dir * t;
-        let x = ((q.dot(across) + 0.5) * 32.).clamp(0., 31.) as usize;
-        let y = ((0.5 - q.dot(up)) * 32.).clamp(0., 31.) as usize;
+        let x = ((q.dot(across) + 0.5) * 64.).clamp(0., 63.) as usize;
+        let y = ((0.5 - q.dot(up)) * 64.).clamp(0., 63.) as usize;
         rows[y] & (1 << x) != 0
     }
 }

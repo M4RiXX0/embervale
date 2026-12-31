@@ -82,7 +82,7 @@ impl bevy::pbr::MaterialExtension for TerrainLighting {
 
 fn main() {
     let smoke = std::env::args().any(|a| a == "--smoke-test");
-    let hud_preview = smoke && std::env::args().any(|a| a == "--hud-view");
+    let hud_preview = smoke && std::env::args().any(|a| a == "--hud-view" || a == "--drink-view");
     let preview = smoke && std::env::args().any(|a| a == "--training-view");
     let book = smoke && std::env::args().any(|a| a == "--spellbook-view");
     let mut ui = menu::Menu::start();
@@ -114,8 +114,15 @@ fn main() {
         };
         ui.angle = 0.35;
     }
+    if smoke && std::env::args().any(|a| a == "--bindings-view") {
+        ui.page = menu::Page::Help;
+    }
     if smoke && std::env::args().any(|a| a == "--map-view") {
         ui.page = menu::Page::Map;
+    }
+    if smoke && std::env::args().any(|a| a == "--weapons-view") {
+        ui.page = menu::Page::Inventory;
+        ui.workshop = Some(2);
     }
     if smoke && std::env::args().any(|a| a == "--workshop-view") {
         ui.page = menu::Page::Inventory;
@@ -143,11 +150,6 @@ fn main() {
         .insert_resource(ui)
         .insert_resource(game::Session {
             menu: !smoke,
-            encounter: if hud_preview {
-                life::Encounter::fresh()
-            } else {
-                default()
-            },
             slot: usize::from(!smoke),
             stats: game::Stats {
                 creative: !(preview
@@ -156,10 +158,15 @@ fn main() {
                         && std::env::args().any(|a| {
                             matches!(
                                 a.as_str(),
-                                "--energy-view" | "--map-view" | "--hud-view" | "--workshop-view"
+                                "--energy-view"
+                                    | "--drink-view"
+                                    | "--map-view"
+                                    | "--hud-view"
+                                    | "--workshop-view"
+                                    | "--weapons-view"
                             )
                         }))),
-                xp: if preview || book { 490 } else { 0 },
+                xp: if preview || book { 640 } else { 0 },
                 hp: 20,
                 ..default()
             },
@@ -294,7 +301,7 @@ fn main() {
         .add_systems(Update, menu::render.in_set(FramePhase::Presentation))
         .add_systems(
             Update,
-            menu::drag_icon
+            (menu::drag_icon, menu::tool_details)
                 .after(menu::render)
                 .in_set(FramePhase::Presentation),
         )
@@ -353,7 +360,7 @@ type TerrainAssets<'w> = (
 fn setup(
     mut commands: Commands,
     (mut materials, mut terrain, mut water): TerrainAssets,
-    (mut images, mut meshes): (ResMut<Assets<Image>>, ResMut<Assets<Mesh>>),
+    mut images: ResMut<Assets<Image>>,
     world: Res<World>,
     mut session: ResMut<game::Session>,
     graphics: Res<graphics::Graphics>,
@@ -362,7 +369,7 @@ fn setup(
         if std::env::args()
             .any(|arg| matches!(arg.as_str(), "--spellbook-view" | "--cooldown-view"))
         {
-            session.stats.xp = session.stats.xp.max(200);
+            session.stats.xp = session.stats.xp.max(225);
             session.stats.training.attributes[4..].copy_from_slice(&[2, 2]);
         }
         if std::env::args().any(|a| a == "--outfit-view" || a == "--armor-view") {
@@ -372,11 +379,10 @@ fn setup(
             }
         }
         session.stats.init_hotbar();
-        if std::env::args().any(|arg| arg == "--lantern-view") {
+        if std::env::args().any(|arg| matches!(arg.as_str(), "--lantern-view" | "--bedrock-view")) {
             session.encounter.magic.light = 45.;
         }
     }
-    commands.insert_resource(loot::models(&mut meshes));
     let atlas = textures::atlas();
     commands.insert_resource(menu::Icons(
         Block::ALL.map(|b| {

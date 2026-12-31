@@ -66,16 +66,18 @@ rejestruje zasoby, kamery i kolejność systemów Bevy. Fazy `Update` to kolejno
 | Obszar | Pliki w `src/` |
 | --- | --- |
 | Stan sesji, statystyki, narzędzia | `game.rs`, `game/progression.rs`, `game/training.rs`, `game/gear.rs`, `game/tests.rs` |
+| Sytość, pragnienie, regeneracja, picie | `game/needs.rs`, `world/water.rs`, `../assets/data/survival.ron` |
 | Format świata, walidacja, kopie | `game/save.rs` |
 | Lista światów, nazwy plików i kosz | `library.rs`, `menu/worlds.rs` |
 | Katalogi zasobów i danych | `paths.rs` |
 | Bloki, generowanie, edycja i granice | `world.rs`, `world/trees.rs`, `world/windfall.rs`, `world/tests.rs` |
+| Rzeźba terenu, jaskinie i siatki | `world/biomes.rs`, `world/caves.rs`, `world/mesh.rs` |
 | Biomy, roślinność, woda i pływanie | `world/biomes.rs`, `world/trees.rs`, `world/water.rs`, `player.rs` |
 | Siatki terenu i wody, oświetlenie wierzchołków, zadania | `world/mesh.rs`, `streaming.rs` |
 | Ruch, interakcje, walka i uprawy | `player.rs`, `interaction.rs`, `life.rs` |
 | Dzika fauna, polowanie i animacje | `life/wildlife.rs`, `life/wildlife/hunting.rs`, `avatar/wildlife.rs`, `../assets/data/wildlife.ron` |
 | Magia i zaklęcia | `magic.rs`, `magic/wheel.rs`, `magic/tests.rs` |
-| Plecak, receptury, przedmioty na ziemi | `pack.rs`, `loot.rs`, `menu/inventory.rs`, `menu/inventory/sidebar.rs`, `menu/inventory/training.rs` |
+| Plecak, receptury, przedmioty na ziemi | `pack.rs`, `loot.rs`, `menu/inventory.rs`, `menu/inventory/sidebar.rs`, `menu/inventory/combat.rs`, `menu/inventory/training.rs` |
 | Nawigacja i wspólne widżety | `menu.rs` |
 | Wejście, zdarzenia i odświeżanie menu | `menu/input.rs`, `menu/render.rs` |
 | Widoki ustawień i tworzenia świata | `menu/settings.rs` |
@@ -92,7 +94,9 @@ tylko wersję v18. Przy zmianie schematu uwzględnij `SAVE_VERSION` i `SAVE_DIR`
 Przetestuj odtworzenie stanu, kopie oraz odrzucanie nieobsługiwanej wersji bez
 nadpisania pliku. W starszych światach v18 brak pola `biomes` oznacza dawny
 generator, a brak `berries` oznacza pusty zbiór czasów odrastania owoców.
-Chroni to test `old_world_without_biome_fields_keeps_its_generator`.
+Pola `ranges` i `highlands` rozróżniają kolejne [wersje generatora](docs/game-data.md#zgodność-świata-v18).
+Po zmianach uruchom `cargo test --locked game::` oraz
+`python3 tools/dev.py smoke ranges cave bedrock --shot`.
 
 Przy zmianach wyglądu dopisuj warianty do list `FEATURES` w `avatar/head.rs`.
 Profil postaci zapisuje indeksy stylów. Sprawdź podgląd w edytorze i portret w HUD.

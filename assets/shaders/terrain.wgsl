@@ -26,7 +26,11 @@ fn fragment(v: VertexOutput) -> @location(0) vec4<f32> {
     let bounce = vec3(0.064, 0.052, 0.040);
     let sky = vec3(0.070, 0.099, 0.145);
     var light = mix(bounce, sky, n.y * 0.5 + 0.5) * (0.50 + 0.58 * noon) * visuals.w;
-    let incidence = dot(n,l);
+    // Below the deepest seabed there is no direct sunlight. Fade towards
+    // cool reflected light before adding the local lantern contribution.
+    let daylight = smoothstep(-66.0, -44.0, v.world_position.y);
+    light *= mix(vec3(0.52,0.61,0.76), vec3(1.0), daylight);
+    let incidence = dot(n,l) * daylight;
     if incidence > 0.0 && scene::lights.n_directional_lights > 0u {
         var visibility = 1.0;
         if ((*sun).flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {

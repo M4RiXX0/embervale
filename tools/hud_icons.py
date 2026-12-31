@@ -170,3 +170,19 @@ for x,y in [(5,7),(15,4),(18,14)]:
     draw.line((x,y-3,x,y+3),"#ce93ff",2)
     draw.rectangle((x-1,y-1,x+1,y+1),"#fff5b4")
 save("hud/hollow")
+
+# A warm loaf with three scores and a cool, faceted water drop.
+canvas()
+poly([(1,14),(3,10),(10,4),(16,3),(21,6),(22,11),(20,15),(12,20),(6,21),(2,19)], "#b35627")
+draw.polygon([(2,14),(4,10),(11,5),(16,4),(20,6),(20,10),(14,15),(7,18),(3,17)], "#f79a38")
+draw.line([(4,13),(10,7),(15,5),(18,6)], "#ffe8a1", 2)
+for x,y in [(6,11),(10,8),(14,6)]:
+    draw.line((x,y,x+3,y+4), "#a54f25", 2)
+    draw.line((x-1,y+1,x+1,y+4), "#ffe495")
+save("hud/satiety")
+canvas()
+poly([(11,0),(13,0),(19,10),(20,15),(18,20),(14,23),(9,23),(5,20),(3,15),(4,11)], "#147dac")
+draw.polygon([(12,2),(18,12),(18,16),(15,19),(10,20),(6,17),(5,13)], "#35d6eb")
+draw.line([(7,15),(7,12),(11,6)], "#d7ffff", 2)
+draw.point((9,17), "#ffffff")
+save("hud/hydration")

@@ -6,14 +6,14 @@ impl Style<'_> {
         let mint = Color::srgb_u8(115, 228, 192);
         let blue = Color::srgb_u8(149, 197, 228);
         let points = s.available();
+        let (earned, required) = s.xp_progress();
         let label = |k| self.locale.text(k);
         self.text(
             p,
             format!(
-                "{} {}   ·   {} / 100 XP   ·   {}: {}",
+                "{} {}   ·   {earned} / {required} XP   ·   {}: {}",
                 label("hud.level"),
                 s.level(),
-                s.xp % 100,
                 label("rpg.points"),
                 points
             ),
@@ -31,7 +31,7 @@ impl Style<'_> {
         ))
         .with_child((
             Node {
-                width: percent((s.xp % 100) as f32),
+                width: percent(100. * earned as f32 / required as f32),
                 height: percent(100),
                 ..default()
             },

@@ -2,7 +2,7 @@
 
 Jednoosobowy prototyp voxelowego RPG fantasy w Rust i Bevy 0.17.3.
 W przetrwaniu przemierzasz górskie hale i mokradła, tropisz zwierzęta i polujesz,
-pływasz w jeziorach, składasz narzędzia, uprawiasz rośliny i walczysz z widmami w uroczyskach. W trybie kreatywnym możesz latać i budować bez limitu materiałów.
+pływasz w jeziorach, składasz narzędzia, uprawiasz rośliny i odkrywasz podziemne korytarze. W trybie kreatywnym możesz latać i budować bez limitu materiałów.
 Gra działa na komputerze, w polskiej i angielskiej wersji językowej.
 Multiplayer, maszyny i dungeony należą do [planów rozwoju](DESIGN.md).
 
@@ -57,6 +57,7 @@ LPM i PPM oznaczają lewy i prawy przycisk myszy. Klawisze zmienisz w menu **Ste
 | Ctrl (przytrzymaj) | Sprint (12 kratek/s) lub turbo w locie |
 | Shift (przytrzymaj) | Kucanie (1,8 kratki/s) z ochroną krawędzi, opadanie w locie lub nurkowanie |
 | E | Postać i plecak |
+| G | Napij się, patrząc na wodę (przetrwanie) |
 | Q / Ctrl + Q | Wyrzuć przedmiot / cały stos |
 | LPM / PPM | Kopanie / stawianie bloku lub interakcja, np. zbiór owoców z krzewu |
 | 1–9 / rolka | Wybór miejsca na pasku |
@@ -85,7 +86,7 @@ zapisywane lokalnie obok zasobów. Możesz wymusić inny katalog zmienną `EMBER
 Aby przenieść dane, zamknij grę i skopiuj katalog `saves-v18` oraz istniejące
 pliki `graphics.ron`, `controls.ron`, `character.ron` i `language.ron`.
 Gra odczytuje światy w formacie v18. Starsze światy v18 zachowują swój generator.
-Aby zobaczyć nowe pasma górskie, mokradła i uroczyska, utwórz nowy świat. Zachowaj kopię przed zmianą wersji.
+Utwórz nowy świat, aby znaleźć większe polany pod budowę, szczyty sięgające Y = 400 i jaskinie prowadzące do skały macierzystej na Y = −256. Zachowaj kopię przed zmianą wersji.
 Nie uruchamiaj dwóch instancji na tych samych zapisach.
 
 ## Instalatory i archiwa przenośne
@@ -115,9 +116,12 @@ Instrukcje dla agentów AI są w pliku `AGENTS.md` w repozytorium.
 | Katalog projektu, gałąź, zmiany i kopie robocze | `python3 tools/dev.py status` |
 | Szybka kontrola kompilacji i formatu | `python3 tools/dev.py check --quick` |
 | Pełna kontrola jak w CI | `python3 tools/dev.py check` |
-| Zrzuty HUD-u i koła zaklęć | `python3 tools/dev.py smoke hud spellbook --shot` |
+| Zrzuty HUD-u i koła zaklęć | `python3 tools/dev.py smoke hud energy drink spellbook bindings --shot` |
 | Szczyty, odsłonięte skały i uroczysko | `python3 tools/dev.py smoke ranges cliffs hollow --shot` |
-| Fauna, pasek zdrowia i łupy | `python3 tools/dev.py smoke hunt wildlife shoal wisp --shot` |
+| Statystyki narzędzi i postęp poziomu | `python3 tools/dev.py smoke weapons training --shot` |
+| Fauna, pasek zdrowia i łupy | `python3 tools/dev.py smoke hunt charge wildlife flight shoal herring --shot` |
+| Polana przed budową i po postawieniu domu testowego | `python3 tools/dev.py smoke panorama cabin --shot` |
+| Zejście do jaskini i skała macierzysta | `python3 tools/dev.py smoke cave bedrock --shot` |
 | Podgląd biomów, wody i mapy | `python3 tools/dev.py smoke lake dive map --shot` |
 | Podgląd generowanych tekstur bez nadpisywania zasobów | `python3 tools/generate.py all` |
 | Pomiary CPU z medianami | `python3 tools/dev.py bench` |

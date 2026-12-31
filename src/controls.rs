@@ -25,10 +25,11 @@ pub enum CommandKey {
     Lie,
     Map,
     Hud,
+    Drink,
 }
 use CommandKey::*;
 use KeyCode::*;
-pub const ACTIONS: [(CommandKey, &str, KeyCode); 22] = [
+pub const ACTIONS: [(CommandKey, &str, KeyCode); 23] = [
     (Forward, "controls.forward", KeyW),
     (Back, "controls.back", KeyS),
     (Left, "controls.left", KeyA),
@@ -51,6 +52,7 @@ pub const ACTIONS: [(CommandKey, &str, KeyCode); 22] = [
     (Lie, "controls.lie", KeyZ),
     (Map, "controls.map", KeyM),
     (Hud, "controls.hud", F1),
+    (Drink, "controls.drink", KeyG),
 ];
 
 // Store stable physical key names, not platform-specific scan codes.
@@ -208,6 +210,8 @@ impl Controls {
     fn decode(text: &str) -> Option<Self> {
         let names = if let Ok(names) = ron::from_str::<[String; ACTIONS.len()]>(text) {
             names.to_vec()
+        } else if let Ok(names) = ron::from_str::<[String; 22]>(text) {
+            names.to_vec()
         } else if let Ok(names) = ron::from_str::<[String; 20]>(text) {
             names.to_vec()
         } else if let Ok(names) = ron::from_str::<[String; 18]>(text) {
@@ -256,6 +260,15 @@ mod tests {
         let migrated = Controls::decode(&ron::to_string(&old).unwrap()).unwrap();
         assert_eq!(migrated.label(Bag, &crate::i18n::Locale::default()), "Q");
         assert_ne!(migrated.label(Throw, &crate::i18n::Locale::default()), "Q");
+    }
+    #[test]
+    fn old_binding_survives_drink_key() {
+        let mut keys = Controls::default();
+        keys.assign(Bag, KeyG);
+        let old: [String; 22] = std::array::from_fn(|i| format!("{:?}", keys.0[i]));
+        let migrated = Controls::decode(&ron::to_string(&old).unwrap()).unwrap();
+        assert_eq!(migrated.0[Bag as usize], KeyG);
+        assert_ne!(migrated.0[Drink as usize], KeyG);
     }
     #[test]
     fn old_r_binding_survives_heal() {

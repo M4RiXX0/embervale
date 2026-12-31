@@ -140,10 +140,10 @@ fn mana_and_level_progress_roundtrip() {
     };
     assert!(s.gain(5));
     assert_eq!(s.level(), 2);
-    assert_eq!(s.xp % 100, 3);
+    assert_eq!(s.xp_progress(), (3, 125));
     assert_eq!(s.heal(), Err("error.heal_locked"));
     assert_eq!(s.mana.0, 12.);
-    assert!(s.gain(100));
+    assert!(s.gain(125));
     assert_eq!(s.heal(), Err("error.heal_locked"));
     s.training.attributes[4..].copy_from_slice(&[2, 2]);
     assert!(s.heal().is_ok());
@@ -153,7 +153,7 @@ fn mana_and_level_progress_roundtrip() {
     s.regenerate(3.);
     let mut s: Stats = ron::from_str(&ron::to_string(&s).unwrap()).unwrap();
     assert!((s.mana.0 - 10.2).abs() < 0.001);
-    assert_eq!(s.xp, 203);
+    assert_eq!(s.xp, 228);
     s.regenerate(40.);
     assert_eq!(s.mana.0, 20.);
     s.mana.0 = 4.;
@@ -162,7 +162,7 @@ fn mana_and_level_progress_roundtrip() {
     assert_eq!(s.hp, 10);
     s.creative = true;
     assert!(!s.gain(100));
-    assert_eq!(s.xp, 203);
+    assert_eq!(s.xp, 228);
 }
 #[test]
 fn starting_hotbar_depends_on_mode() {
@@ -277,8 +277,10 @@ fn save_roundtrip_and_reject_floor_edit() {
         forest: default(),
         depleted: vec![],
         version: SAVE_VERSION,
+        scaling_xp: true,
         biomes: world.generator != crate::world::Generator::Legacy,
-        ranges: world.generator == crate::world::Generator::Ranges,
+        ranges: world.generator.ranges(),
+        highlands: world.generator == crate::world::Generator::Highlands,
         chests: vec![],
         settings: world.settings,
         stats: Stats {
@@ -644,13 +646,14 @@ fn berries_require_space_and_are_kept_when_full() {
     assert_eq!(s.eat_berries(), "biome.full");
     assert_eq!(s.pack, before);
     s.training.stamina = 0.;
+    s.needs.hydration = 20.;
     assert_eq!(s.eat_berries(), "biome.snack");
-    assert_eq!(s.training.stamina, 5.);
+    assert_eq!((s.training.stamina, s.needs.hydration), (0., 32.));
     w.pick_berries(p, &mut s.pack).unwrap();
     assert_eq!(w.block(p), Some(Block::Bush));
 }
 #[test]
-fn berry_harvest_persists_regrows_and_restores_pools() {
+fn berry_harvest_persists_regrows_and_restores_needs() {
     let path = std::env::temp_dir().join(format!("ev-berries-{}.ron", std::process::id()));
     let (save, mut w) = fixture();
     let mut session = Session {
@@ -670,7 +673,7 @@ fn berry_harvest_persists_regrows_and_restores_pools() {
         .unwrap();
     let (mut loaded, mut w) = Save::read(&path).unwrap();
     fs::remove_file(path).unwrap();
-    assert_eq!(w.generator, crate::world::Generator::Ranges);
+    assert_eq!(w.generator, crate::world::Generator::Highlands);
     assert_eq!(w.block(p), Some(Block::Bush));
     w.advance_forest(1.1, Vec3::ZERO);
     assert_eq!(w.block(p), Some(Block::RaspberryBush));
@@ -680,8 +683,9 @@ fn berry_harvest_persists_regrows_and_restores_pools() {
         .unwrap();
     s.hp = 10;
     s.training.stamina = 1.;
+    s.needs.satiety = 50.;
     assert_eq!(s.eat_berries(), "biome.snack");
-    assert_eq!((s.hp, s.training.stamina), (13, 3.));
+    assert_eq!((s.hp, s.training.stamina, s.needs.satiety), (10, 1., 66.));
     assert_eq!(s.pack.count(Block::Raspberry), 2);
     w.pick_berries(p, &mut s.pack).unwrap();
     w.set(p - IVec3::Y, None);
@@ -701,12 +705,17 @@ fn old_world_without_biome_fields_keeps_its_generator() {
     let old = ron::to_string(&snapshot)
         .unwrap()
         .replace("biomes:false,", "")
+        .replace("highlands:false,", "")
         .replace("ranges:false,", "")
         .replace("berries:{},", "");
     assert!(!old.contains("biomes:"));
     fs::write(&path, old).unwrap();
-    let (_, loaded) = Save::read(&path).unwrap();
+    let (mut data, loaded) = Save::read(&path).unwrap();
     fs::remove_file(path).unwrap();
+    assert!(data.stats.legacy_terrain);
+    data.stats.metabolism(60.);
+    data.stats.sprint(true, 1., 1.);
+    assert_eq!(data.stats.needs, Needs::default());
     assert_eq!(loaded.generator, crate::world::Generator::Legacy);
     assert_eq!(loaded.spawn(), w.spawn());
 }
@@ -721,6 +730,7 @@ fn biome_save_without_ranges_retains_terrain_and_rejects_conflicting_flags() {
     data.settings = old.settings;
     data.pos = old.spawn().to_array();
     data.ranges = false;
+    data.highlands = false;
     let text = ron::to_string(&data).unwrap().replace("ranges:false,", "");
     assert!(!text.contains("ranges:"));
     fs::write(&path, text).unwrap();
@@ -819,7 +829,31 @@ fn hunting_materials_survive_in_pack_and_as_uncollected_drops() {
     use Block::*;
     let path = std::env::temp_dir().join(format!("ev-hunt-{}.ron", std::process::id()));
     let (mut data, w) = fixture();
-    let items = [RawMeat, Hide, Bone, Fur, Tusk, Horn, RawFish, Scales];
+    let items = [
+        RawMeat,
+        Hide,
+        Bone,
+        Fur,
+        Tusk,
+        Horn,
+        RawFish,
+        Scales,
+        FoxMeat,
+        BoarMeat,
+        HareMeat,
+        ChamoisMeat,
+        Venison,
+        FoxPelt,
+        HarePelt,
+        BoarHide,
+        DeerHide,
+        ChamoisHide,
+        Antler,
+        RawPerch,
+        RawHerring,
+        PheasantMeat,
+        Feather,
+    ];
     for item in items {
         assert!(item.stackable() && !item.placeable() && !item.gather());
         assert_eq!(data.stats.pack.insert(item, 3), 0);
@@ -841,4 +875,251 @@ fn hunting_materials_survive_in_pack_and_as_uncollected_drops() {
     data.write(&path).unwrap();
     assert!(Save::read(&path).is_err());
     fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn ranges_save_without_highlands_keeps_solid_underground() {
+    use crate::world::Generator;
+    let path = std::env::temp_dir().join(format!("ev-highlands-{}.ron", std::process::id()));
+    let (mut save, _) = fixture();
+    save.settings = default();
+    save.stats.seed = 0;
+    let mut before = World::generate(0, save.settings);
+    let at = IVec3::new(548, MIN_Y + 1, -400);
+    assert_eq!(before.block(at), None);
+    before.generator = Generator::Ranges;
+    assert_eq!(before.block(at), Some(Block::Stone));
+    save.pos = before.spawn().to_array();
+    save.highlands = false;
+    let text = ron::to_string(&save)
+        .unwrap()
+        .replace("highlands:false,", "");
+    assert!(!text.contains("highlands:"));
+    fs::write(&path, text).unwrap();
+    let (loaded, old) = Save::read(&path).unwrap();
+    assert!(!loaded.highlands);
+    assert_eq!(old.generator, Generator::Ranges);
+    for p in [at, at - IVec3::Y, IVec3::new(-825, 400, 147)] {
+        assert_eq!(old.block(p), before.block(p));
+        assert_eq!(old.map_surface(p.xz()), before.map_surface(p.xz()));
+    }
+    save.highlands = true;
+    save.ranges = false;
+    save.write(&path).unwrap();
+    assert!(Save::read(&path).is_err());
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn bedrock_is_not_a_player_material_or_an_edit() {
+    let path = std::env::temp_dir().join(format!("ev-floor-{}.ron", std::process::id()));
+    let (mut save, mut world) = fixture();
+    let rock = Block::Bedrock;
+    let floor = IVec3::Y * MIN_Y;
+    assert!(rock.solid() && !rock.placeable() && !rock.catalog() && !rock.stackable());
+    for creative in [false, true] {
+        save.stats.creative = creative;
+        assert!(!save.stats.can_mine(rock));
+        save.stats.pick(rock);
+        assert_eq!(save.stats.pack.insert(rock, 4), 4);
+        assert!(!crate::loot::spill(
+            &mut save.stats,
+            &world,
+            Vec3::ZERO,
+            rock
+        ));
+        assert!(!crate::loot::scatter(
+            &mut save.stats,
+            &world,
+            Vec3::ZERO,
+            &[(Block::Bone, 1), (rock, 1)]
+        ));
+        assert!(save.stats.drops.is_empty());
+        assert_eq!(save.stats.pack.count(rock), 0);
+        world.set(floor, None);
+        world.set(floor, Some(Block::Bricks));
+        world.set(floor + IVec3::Y, Some(rock));
+        assert_eq!(world.block(floor), Some(rock));
+        assert!(world.edits.is_empty());
+        assert!(!world.has_iron(floor));
+    }
+    save.edits.push(([0, 30, 0], Some(rock)));
+    save.write(&path).unwrap();
+    assert!(Save::read(&path).is_err());
+    save.edits.clear();
+    save.stats.pack.set(
+        0,
+        Some(Stack {
+            block: rock,
+            count: 1,
+            condition: None,
+        }),
+    );
+    save.write(&path).unwrap();
+    assert!(Save::read(&path).is_err());
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn starter_cabin_fits_without_landscaping_and_survives_reload() {
+    let path = std::env::temp_dir().join(format!("ev-cabin-{}.ron", std::process::id()));
+    let mut w = World::generate(0, default());
+    let mut session = Session::default();
+    session.stats.seed = 0;
+    session.stats.hp = 20;
+    let eye = w.spawn();
+    crate::smoke::cabin(&mut w);
+    assert_eq!(w.edits.len(), 17 * 11);
+    assert!(w.edits.values().all(|edits| edits.keys().all(|&y| y > 3)));
+    session
+        .snapshot(&w, eye, &Player::default(), &SolarTime::default())
+        .write(&path)
+        .unwrap();
+    let (_, loaded) = Save::read(&path).unwrap();
+    assert_eq!(loaded.edits, w.edits);
+    for &p in w.edits.keys() {
+        assert_eq!(loaded.map_surface(p), w.map_surface(p));
+    }
+    assert_eq!(loaded.block(IVec3::new(0, 5, 10)), None);
+    assert_eq!(loaded.block(IVec3::new(0, 14, 6)), Some(Block::Basalt));
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn cave_wall_and_placed_floor_roundtrip() {
+    let path = std::env::temp_dir().join(format!("ev-cave-{}.ron", std::process::id()));
+    let mut w = World::generate(0, default());
+    let p = IVec3::new(578, -255, -401);
+    assert_eq!(w.block(p), None);
+    let wall = p + IVec3::Z * 11;
+    assert!(w.solid(wall));
+    w.set(wall, None);
+    w.set(p, Some(Block::Bricks));
+    let mut session = Session::default();
+    session.stats.seed = 0;
+    session.stats.hp = 20;
+    let eye = p.as_vec3() + Vec3::new(0.5, 2.65, 0.5);
+    session
+        .snapshot(&w, eye, &Player::default(), &SolarTime::default())
+        .write(&path)
+        .unwrap();
+    let (snapshot, loaded) = Save::read(&path).unwrap();
+    assert!(snapshot.highlands);
+    assert_eq!(loaded.edits, w.edits);
+    assert_eq!(loaded.block(p), Some(Block::Bricks));
+    assert_eq!(loaded.block(wall), None);
+    assert_eq!(loaded.block(p - IVec3::Y), Some(Block::Bedrock));
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn needs_survive_save_accept_older_v18_and_reject_invalid_values() {
+    let path = std::env::temp_dir().join(format!("ev-needs-{}.ron", std::process::id()));
+    let (mut data, _) = fixture();
+    data.stats.sprint(true, 1., 1.);
+    data.stats.metabolism(5.);
+    data.write(&path).unwrap();
+    let (mut restored, _) = Save::read(&path).unwrap();
+    assert_eq!(data.stats.needs, restored.stats.needs);
+    restored.stats.metabolism(3.);
+    assert_eq!(restored.stats.hp, 20);
+    let old = ron::to_string(&data).unwrap().replace(
+        &format!("needs:{},", ron::to_string(&data.stats.needs).unwrap()),
+        "",
+    );
+    assert!(!old.contains("needs:"));
+    fs::write(&path, old).unwrap();
+    let (older, _) = Save::read(&path).unwrap();
+    assert_eq!(older.stats.needs, Needs::default());
+    for (food, water) in [(0., -1.), (101., 0.), (f64::NAN, 1.), (0., f64::INFINITY)] {
+        data.stats.needs.satiety = food;
+        data.stats.needs.hydration = water;
+        data.write(&path).unwrap();
+        assert!(Save::read(&path).is_err());
+    }
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn growing_thresholds_carry_over_xp_and_allow_multiple_levels() {
+    let mut s = Stats {
+        hp: 20,
+        ..default()
+    };
+    assert_eq!(s.xp_progress(), (0, 100));
+    assert!(!s.gain(99));
+    assert!(s.gain(2));
+    assert_eq!((s.level(), s.xp_progress()), (2, (1, 125)));
+    assert!(!s.gain(123));
+    assert!(s.gain(152));
+    assert_eq!(
+        (s.level(), s.xp_progress(), s.available()),
+        (4, (1, 175), 6)
+    );
+    for n in 0..500 {
+        let cost = 100 + 25 * n;
+        let floor = n * (n + 7) * 25 / 2;
+        for partial in [0, 1, cost - 1] {
+            s.xp = floor + partial;
+            assert_eq!(s.level(), n as u32 + 1);
+            assert_eq!(s.xp_progress(), (partial, cost));
+        }
+    }
+    s.xp = u64::MAX - 1;
+    s.gain(10);
+    assert_eq!(s.xp, u64::MAX);
+    let (progress, cost) = s.xp_progress();
+    assert!(progress < cost);
+}
+
+#[test]
+fn flat_xp_v18_migrates_once_before_training_and_pool_validation() {
+    let path = std::env::temp_dir().join(format!("ev-flat-xp-{}.ron", std::process::id()));
+    let (mut data, _) = fixture();
+    data.stats.xp = 250;
+    data.stats.training.attributes = [0, 0, 0, 0, 2, 2];
+    data.stats.spell = crate::magic::Spell::Heal;
+    data.stats.training.talent = Some(1);
+    data.stats.hp = 24;
+    let old = ron::to_string(&data)
+        .unwrap()
+        .replace("scaling_xp:true,", "");
+    assert!(!old.contains("scaling_xp"));
+    fs::write(&path, old).unwrap();
+    let (converted, _) = Save::read(&path).unwrap();
+    assert_eq!(converted.stats.level(), 3);
+    assert_eq!(converted.stats.xp_progress(), (75, 150));
+    assert_eq!(converted.stats.training, data.stats.training);
+    assert_eq!(converted.stats.hp, 24);
+    converted.write(&path).unwrap();
+    let (reloaded, _) = Save::read(&path).unwrap();
+    assert_eq!(reloaded.stats.xp, 300);
+    fs::remove_file(path).unwrap();
+    for old in [0, 99, 100, 199, 200, 299, u32::MAX] {
+        let s = Stats {
+            xp: Stats::migrate_flat_xp(old),
+            ..default()
+        };
+        assert_eq!(s.level(), old / 100 + 1);
+    }
+}
+
+#[test]
+fn tool_stats_use_strength_talent_dexterity_and_combat_rank() {
+    let mut s = Stats {
+        xp: 225,
+        ..default()
+    };
+    let base = s.attack(Some((3, true)));
+    assert_eq!((base.damage, base.seconds), (4, 0.48));
+    s.invest(0);
+    s.invest(1);
+    s.specialize(2);
+    for _ in 0..5 {
+        s.practice(Discipline::Combat, 2);
+    }
+    let improved = s.attack(Some((3, true)));
+    assert_eq!(improved.damage, 6);
+    assert!((improved.seconds - 0.48 / 1.03).abs() < 0.00001);
+    assert_eq!(s.attack(Some((3, false))).damage, 7);
 }

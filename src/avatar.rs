@@ -221,14 +221,16 @@ impl Model<'_> {
         size: [f32; 3],
         surface: Option<Surface>,
     ) -> Mesh {
+        // Actors without a skin atlas are authored directly in world units.
         let size = if self.atlas.is_some() {
             grid(size)
         } else {
-            size
+            let density = crate::textures::SPRITE as f32;
+            size.map(|v| (v * density).round().max(1.) / density)
         };
         let mut cube = Mesh::from(Cuboid::from_size(size.into()))
             .transformed_by(Transform::from_translation(pos.into()));
-        if let (Some(surface), Some(atlas)) = (surface, self.atlas.as_deref_mut()) {
+        {
             let xyz = cube
                 .attribute(Mesh::ATTRIBUTE_POSITION)
                 .unwrap()
@@ -252,7 +254,15 @@ impl Model<'_> {
                     } else {
                         (Vec2::new(q.x * n[2], -q.y), size.xy())
                     };
-                    atlas.uv(surface, n, extent, (local + Vec2::splat(0.5)).round())
+                    let corner = (local + Vec2::splat(0.5)).round();
+                    if let (Some(surface), Some(atlas)) = (surface, self.atlas.as_deref_mut()) {
+                        atlas.uv(surface, n, extent, corner)
+                    } else {
+                        // Crop the 64x64 coat instead of stretching it across tiny ears and paws.
+                        let density = crate::textures::SPRITE as f32;
+                        let origin = ((Vec2::ONE - extent) * (density * 0.5)).floor() / density;
+                        (origin + corner * extent).to_array()
+                    }
                 })
                 .collect::<Vec<_>>();
             cube.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
@@ -350,18 +360,6 @@ fn round_seat(hips: &mut Mesh, atlas: &mut SkinAtlas, center: Vec3, size: Vec3) 
 }
 
 const GOLD: u32 = 0xffc258;
-pub fn wisp() -> Mesh {
-    let mut m = Model::default();
-    m.cuboid(0x563079, [0., 0., 0.], [0.83, 0.68, 0.68], None);
-    m.cuboid(0x301e4e, [0., -0.05, 0.33], [0.75, 0.38, 0.12], None);
-    for side in [-1., 1.] {
-        m.cuboid(0xffad43, [side * 0.18, 0., 0.41], [0.17, 0.11, 0.07], None);
-        m.cuboid(0xc895fa, [side * 0.34, 0.4, 0.], [0.15, 0.26, 0.19], None);
-        m.cuboid(0x843d9c, [side * 0.49, -0.17, 0.], [0.17, 0.23, 0.38], None);
-        m.cuboid(0xaa5cad, [side * 0.23, -0.37, 0.], [0.17, 0.19, 0.31], None);
-    }
-    m.mesh.unwrap()
-}
 pub fn ears() -> Mesh {
     let mut m = Model::default();
     for (x, z, h) in [(-0.2, 0.05, 0.7), (0., -0.16, 0.87), (0.2, 0.12, 0.61)] {
@@ -649,28 +647,35 @@ impl Look {
         m.mesh.unwrap()
     }
 }
-pub fn tool(image: &Image) -> Mesh {
+/// Held and dropped items share a 3/8-block model. Keep the 64 px UI
+/// source independent of the 24 physical texels spanning its silhouette.
+pub(crate) fn item_mesh(image: &Image) -> Mesh {
     use crate::textures::SPRITE;
-    let pixels = image.data.as_ref().unwrap().as_chunks::<4>().0;
-    let step = 32. / SPRITE as f32;
+    const SIDE: usize = 24;
+    let src = image.data.as_ref().unwrap().as_chunks::<4>().0;
+    let pixels: [[u8; 4]; SIDE * SIDE] = std::array::from_fn(|i| {
+        let sample = |v| (2 * v + 1) * SPRITE / (2 * SIDE);
+        src[sample(i / SIDE) * SPRITE + sample(i % SIDE)]
+    });
+    let step = 1. / PIXELS;
     // Extrude the silhouette only: no faces between neighbouring pixels.
     let mut positions = Vec::new();
     let mut normals = Vec::new();
     let mut colors = Vec::new();
     let solid = |x: i32, y: i32| {
-        (0..SPRITE as i32).contains(&x)
-            && (0..SPRITE as i32).contains(&y)
-            && pixels[y as usize * SPRITE + x as usize][3] >= 128
+        (0..SIDE as i32).contains(&x)
+            && (0..SIDE as i32).contains(&y)
+            && pixels[y as usize * SIDE + x as usize][3] >= 128
     };
     for (index, p) in pixels.iter().enumerate() {
-        let (x, y) = (index % SPRITE, index / SPRITE);
+        let (x, y) = (index % SIDE, index / SIDE);
         if p[3] < 128 {
             continue;
         }
         let c = Color::srgb_u8(p[0], p[1], p[2]).to_linear();
         let center = Vec3::new(
-            (x as f32 + 0.5) * step - 4.5,
-            27.5 - (y as f32 + 0.5) * step,
+            (x as f32 + 0.5 - SIDE as f32 * 0.5) * step,
+            (SIDE as f32 * 0.5 - y as f32 - 0.5) * step,
             0.,
         );
         for (u, v, shade) in [
@@ -687,7 +692,7 @@ pub fn tool(image: &Image) -> Mesh {
             }
             for corner in [-u - v, u - v, u + v, -u - v, u + v, -u + v] {
                 positions.push(
-                    ((center + (corner + normal) * Vec3::new(step * 0.5, step * 0.5, 1.25)) * 0.31)
+                    (center + (corner + normal) * Vec3::new(step * 0.5, step * 0.5, step))
                         .to_array(),
                 );
                 normals.push(normal.to_array());
@@ -703,6 +708,27 @@ pub fn tool(image: &Image) -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn held_and_dropped_items_have_one_texel_per_sixty_fourth_of_a_block() {
+        let mesh = item_mesh(&crate::textures::sprite("textures/items/boar_meat"));
+        let positions = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        assert!(!positions.is_empty());
+        for face in positions.as_chunks::<6>().0 {
+            let origin = Vec3::from(face[0]);
+            for corner in [face[1], face[5]] {
+                let edge = (Vec3::from(corner) - origin).abs() * UNIT * 64.;
+                assert!(
+                    edge == Vec3::X || edge == Vec3::Y || edge == 2. * Vec3::Z,
+                    "{edge:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn legacy_style_and_invalid_indices() {
         let profile = Look::decode("(sex:Female,race:Elf,colors:(0,3,2,1))").unwrap();
@@ -925,7 +951,7 @@ mod tests {
         for i in 0..10 {
             let kind = if i < 5 { "stone" } else { "basic" };
             let image = crate::textures::sprite(&format!("textures/items/{kind}{}", i % 5));
-            assert!(tool(&image).count_vertices() > 24);
+            assert!(item_mesh(&image).count_vertices() > 24);
         }
     }
 }

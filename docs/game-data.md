@@ -8,12 +8,13 @@ lub pierwsze użycie mechaniki.
 
 | Plik w `assets/data/` | Zawartość | Gdzie sprawdzić reguły |
 | --- | --- | --- |
+| `survival.ron` | Sytość, nawodnienie, odpoczynek, jedzenie i picie | `src/game/needs.rs`, `src/game/training.rs` |
 | `wildlife.ron` | Gatunki, ruch, siedliska, HP i łupy | `src/life/wildlife.rs`, `src/life/wildlife/hunting.rs` |
 | `recipes.ron` | Składnik, liczba sztuk, produkt, liczba sztuk | `src/pack.rs`, `src/menu/inventory.rs` |
 | `spells.ron` | Identyfikator, klucz nazwy, koszt many, poziom, Intelekt, Magia i kolor | `src/magic.rs`, `src/magic/wheel.rs` |
 | `races.ron` | HP i MP na start i przy awansie, palety postaci | `src/avatar.rs`, `src/game/progression.rs` |
 | `gear_layers.ron` | Warstwy pancerza, koszty, lina i ochrona | `src/game/gear.rs` |
-| `tools.ron` | Narzędzia, odpowiadające im głowice i trwałość | `src/game.rs`, `src/pack.rs` |
+| `tools.ron` | Narzędzia, głowice, obrażenia, czas ataku i trwałość | `src/game.rs`, `src/pack.rs` |
 
 ## Fauna
 
@@ -29,9 +30,40 @@ i do 10 ryb. Świetliki mają osobne miejsca lotu w uroczysku.
 
 `hp` określa zdrowie osobnika (1–255), a `loot` to niepusta lista par
 `(przedmiot, liczba sztuk)`. Każdy materiał może wystąpić raz w ilości od 1
-do 64 sztuk. Dozwolone identyfikatory to `RawMeat`, `Hide`, `Bone`, `Fur`,
-`Tusk`, `Horn`, `RawFish` i `Scales`. Gra rezerwuje miejsce na wszystkie stosy
-przed usunięciem zwierzęcia. Sprawdź zmiany przez `cargo test --locked hunting`.
+do 64 sztuk. Gra rezerwuje miejsce na wszystkie stosy przed usunięciem
+zwierzęcia. Walidator przyjmuje następujące materiały.
+
+| Grupa | Identyfikatory |
+|---|---|
+| Mięso | `FoxMeat`, `BoarMeat`, `HareMeat`, `Venison`, `ChamoisMeat`, `PheasantMeat` |
+| Skóry i futra | `BoarHide`, `DeerHide`, `ChamoisHide`, `FoxPelt`, `HarePelt` |
+| Ryby | `RawPerch`, `RawHerring`, `Scales` |
+| Pozostałe | `Bone`, `Tusk`, `Horn`, `Antler`, `Feather` |
+| Zachowane dla starszych danych | `RawMeat`, `Hide`, `Fur`, `RawFish` |
+
+Dzik i kozica wymagają `damage` od 1 do 10 oraz `charge_speed` od `speed`
+do 6 bloków/s. U pozostałych gatunków oba te pola są zerowe i można je pominąć.
+Każdy gatunek wymaga `combat_xp` od 1 do 100. Dzik inicjuje szarżę w zasięgu
+`alert`. Oba gatunki mogą odpowiedzieć szarżą na pierwszy cios.
+Za pokonanie zwierzęcia trening i XP naliczają się raz,
+po udanym rozrzuceniu łupów w przetrwaniu. Sprawdź zmiany przez
+`cargo test --locked life::`.
+
+## Obrażenia narzędzi
+
+W `tools.ron` pola `basic_damage` i `damage` określają siłę trafienia prostego
+i kamiennego narzędzia w zakresie 1–100. Wersja kamienna musi zadawać co najmniej
+tyle obrażeń co prosta. `swing_seconds` określa odstęp między atakami w sekundach
+(0,1–3). `Stats::attack` dolicza premie dla walki, warsztatu i karty w plecaku.
+
+## Zużycie zapasów
+
+W `survival.ron` pierwsza liczba pary dotyczy sytości, druga nawodnienia.
+`idle_minutes` określa czas od pełnego do pustego paska w minutach.
+`per_stamina` nalicza koszt za wydaną energię. `per_mana` i `per_hp`
+naliczają go za faktycznie zregenerowane punkty. `heal_interval` i
+`hunger_interval` są w sekundach. Czas musi mieścić się w zakresie 1–3600.
+Wartości uzupełnień i kosztów są dodatnie i wynoszą maksymalnie 100.
 
 ## Zmiana definicji
 
@@ -63,18 +95,38 @@ wariantów. Dodaj testy zarówno dla poprawnego katalogu, jak i błędnych danyc
 
 ## Zgodność świata v18
 
-Obie flagi generatora domyślnie mają wartość `false`. Brak `biomes` w dawnym
-zapisie oznacza świat bez wody. `biomes:true` bez `ranges` odtwarza pierwszą
-wersję biomów. Nowy świat ma `biomes:true,ranges:true`. Gra odrzuca
-`ranges:true` przy wyłączonych biomach. Nie zmieniaj flag ręcznie, ponieważ
-zapis zawiera tylko zmiany w stosunku do wygenerowanego terenu.
+Nowe zapisy mają `scaling_xp: true` i przechowują sumę XP jako `u64`.
+Przy braku flagi gra przelicza dawną sumę XP z progów po 100 punktów.
+Zachowuje poziom oraz udział wypełnienia paska zaokrąglony w dół do pełnego XP.
+Po `n` awansach próg łączny wynosi `25 * n * (n + 7) / 2`. Następny
+awans kosztuje `100 + 25 * n` XP. Gra przelicza postęp przed walidacją
+punktów rozwoju i zaklęć.
+
+Pole `stats.needs` zawiera sytość, nawodnienie oraz postępy do następnego
+leczenia i obrażeń z wyczerpania zapasów. Brak tego pola w starszym zapisie v18
+oznacza pełne paski. W światach bez biomów mechanika jest wyłączona.
+
+Pominięta flaga generatora ma wartość `false`. Gra akceptuje cztery kombinacje.
+
+| `biomes` | `ranges` | `highlands` | Odtwarzany teren |
+|---|---|---|---|
+| false | false | false | Dawny świat bez wody |
+| true | false | false | Pierwsza wersja biomów |
+| true | true | false | Pierwsze pasma górskie i pełne podziemia |
+| true | true | true | Nowe polany, góry do Y = 400, jaskinie i skała macierzysta |
+
+Nowy świat ma włączone wszystkie trzy flagi. Nie zmieniaj ich ręcznie,
+ponieważ zapis przechowuje tylko różnice względem wygenerowanego terenu.
+`Bedrock` powstaje na Y = −256. Gra odrzuca ten blok w stosach i edycjach.
 Wersja generatora wchodzi do kluczy pamięci podręcznej i kopii dla zadań
 budujących siatki. Spotkania ze zwierzętami są tymczasowe.
 Czas odrastania owoców jest częścią `Forest` w `src/world/trees.rs`. Brak pola `berries` oznacza pustą mapę.
-Sprawdź oba przypadki po zmianach w generatorze lub zapisie.
+Po zmianach w generatorze lub zapisie sprawdź każdy wariant.
 
 ```sh
 cargo test --locked old_world_without_biome_fields
 cargo test --locked biome_save_without_ranges
+cargo test --locked ranges_save_without_highlands
+cargo test --locked bedrock
 cargo test --locked berry_harvest_persists
 ```

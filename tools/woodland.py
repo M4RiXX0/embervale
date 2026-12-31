@@ -131,3 +131,38 @@ for size, weight in [(8, 118), (16, 70), (32, 38), (64, 18), (128, 10)]:
     layer = grid.resize((768, 768), Image.Resampling.BICUBIC).crop((256, 256, 512, 512))
     clouds = ImageChops.add(clouds, layer)
 clouds.convert('RGB').save(output_dir("textures/environment") / 'clouds.png')
+
+# Distinct 64 px silhouettes for the three sapling species.
+shoots = output_dir("textures/field")
+for name, bark, greens in [
+    ('oak', '#75442a', ['#19452c', '#348435', '#7fbb36', '#c4e050']),
+    ('birch', '#d2c49c', ['#38542b', '#69912c', '#b6d048', '#f7e679']),
+    ('spruce', '#473338', ['#123931', '#255e44', '#44935d', '#72c472']),
+]:
+    sapling = Image.new("RGBA", (64, 64))
+    brush = ImageDraw.Draw(sapling)
+    brush.line((32,63,32,12),'#36232a',6)
+    brush.line((31,63,31,12),bark,3)
+    if name == 'spruce':
+        for y in [42,31,20,10]:
+            w = y//2+5
+            brush.polygon([(32,y-9),(32+w,y+8),(32,y+4),(32-w,y+8)],greens[0])
+            for side in (-1,1):
+                for i in range(w):
+                    h = y-8 + i*13//w
+                    brush.line((32+side*i,h,32+side*i,h+8-i%4), greens[1+(i//3)%2])
+                    brush.point((32+side*i,h),greens[3])
+    else:
+        for x, y in [(10,36),(51,31),(20,21),(43,16),(32,9)]:
+            if name == 'birch':
+                x = (x+32)//2
+                brush.line((29,y+14,32,y+14),'#4a3830',2)
+            brush.line((32,y+17,x,y),'#412732',4)
+            brush.line((31,y+16,x,y),bark,2)
+            for dx,dy in [(0,2),(-5,0),(6,2),(1,-4)]:
+                u,v=x+dx,y+dy
+                brush.rectangle((u-5,v-4,u+4,v+5),greens[0])
+                brush.rectangle((u-5,v-4,u+2,v+2),greens[1])
+                brush.rectangle((u-4,v-4,u+1,v),greens[2])
+                brush.line((u-3,v-4,u,v-4),greens[3])
+    sapling.save(shoots / (name + '_sapling.png'))

@@ -31,8 +31,22 @@ impl Stats {
         pools.mp = (pools.mp + 3 * self.attribute(4)).min(9999);
         pools
     }
+    // After n promotions the accumulated cost is 25 * n * (n + 7) / 2.
+    // Divide first so even u64::MAX can be inverted exactly with integer sqrt.
     pub fn level(&self) -> u32 {
-        1 + self.xp / 100
+        let n = ((8 * (self.xp / 25) + 49).isqrt() - 7) / 2;
+        1 + n as u32
+    }
+    fn xp_floor(promotions: u64) -> u64 {
+        promotions * (promotions + 7) / 2 * 25
+    }
+    pub fn xp_progress(&self) -> (u64, u64) {
+        let n = u64::from(self.level() - 1);
+        (self.xp - Self::xp_floor(n), 100 + 25 * n)
+    }
+    pub(super) fn migrate_flat_xp(old: u32) -> u64 {
+        let n = u64::from(old / 100);
+        Self::xp_floor(n) + u64::from(old % 100) * (100 + 25 * n) / 100
     }
     pub(super) fn adapt(&mut self, race: Race) {
         if self.race == race {
@@ -49,6 +63,7 @@ impl Stats {
         self.training.stamina = self.max_stamina();
         self.training.exhaustion = 0.;
         self.sprinting = false;
+        self.needs = Default::default();
         self.hp = max.hp;
         self.mana.0 = max.mp as f32;
     }
@@ -58,7 +73,7 @@ impl Stats {
         }
         let level = self.level();
         let old = self.pools();
-        self.xp = self.xp.saturating_add(points);
+        self.xp = self.xp.saturating_add(u64::from(points));
         let new = self.pools();
         if self.hp > 0 {
             self.hp += new.hp - old.hp;
@@ -117,7 +132,7 @@ mod tests {
         assert_eq!((s.hp, s.mana.0), (14, 3.));
         s.adapt(Race::Human);
         assert_eq!((s.hp, s.mana.0), (10, 5.));
-        s.gain(210);
+        s.gain(235);
         assert_eq!((s.hp, s.mana.0), (14, 9.));
         s.restore();
         assert_eq!((s.hp, s.mana.0), (24, 14.));
