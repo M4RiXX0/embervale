@@ -9,4 +9,6 @@
     (Stone, 1, SpadeHead, 1),
     (Stone, 1, SwordBlade, 1),
     (Stone, 1, KnifeBlade, 1),
+    (Branch, 1, Stick, 2),
+    (Flint, 1, KnifeBlade, 1),
 ]

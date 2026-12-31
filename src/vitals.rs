@@ -7,7 +7,7 @@ use bevy::{
     window::CursorOptions,
 };
 
-const HEAD_SIZE: usize = 64;
+const HEAD_SIZE: usize = crate::textures::SPRITE;
 
 #[derive(Component)]
 pub struct Panel;
@@ -26,7 +26,7 @@ struct Values {
 #[derive(Default)]
 pub struct DisplayCache {
     last: Option<Values>,
-    head: Option<(Look, Handle<Image>)>,
+    head: Option<(Look, Option<crate::game::Layer>, Handle<Image>)>,
 }
 
 fn color(rgb: u32) -> [u8; 4] {
@@ -35,6 +35,10 @@ fn color(rgb: u32) -> [u8; 4] {
 
 /// Orthographic front view of the same cuboids used by the rotating model.
 pub(crate) fn head_image(look: Look) -> Image {
+    equipped_head(look, default())
+}
+
+fn equipped_head(look: Look, gear: crate::game::Gear) -> Image {
     let mut data = vec![0; HEAD_SIZE * HEAD_SIZE * 4];
     let mut depth = [f32::NEG_INFINITY; HEAD_SIZE * HEAD_SIZE];
     let scale = match look.race {
@@ -46,15 +50,34 @@ pub(crate) fn head_image(look: Look) -> Image {
             .round()
             .clamp(0., HEAD_SIZE as f32) as usize
     };
-    look.head(None, |rgb, [x, y, z], [w, h, d]| {
+    let mut atlas = crate::avatar::SkinAtlas::new(look);
+    look.head(look.helmet(gear), |surface, rgb, [x, y, z], size| {
+        let [w, h, d] = crate::avatar::grid(size);
         let front = z + d * 0.5;
-        let rgba = color(rgb);
+        // The badge omits the torso that normally hides the back of long hair.
+        if front < 0. {
+            return;
+        }
+        let rgba = if surface == crate::avatar::Surface::Face {
+            [255; 4]
+        } else {
+            color(rgb)
+        };
         for row in pixel(-y - h * 0.5)..pixel(-y + h * 0.5) {
             for col in pixel(x - w * 0.5)..pixel(x + w * 0.5) {
                 let i = row * HEAD_SIZE + col;
                 if front >= depth[i] {
                     depth[i] = front;
-                    data[i * 4..i * 4 + 4].copy_from_slice(&rgba);
+                    let local = Vec2::new(
+                        ((col as f32 + 0.5 - HEAD_SIZE as f32 / 2.) / scale - x) / w,
+                        ((row as f32 + 0.5 - HEAD_SIZE as f32 / 2.) / scale + y) / h,
+                    ) + Vec2::splat(0.5);
+                    data[i * 4..i * 4 + 4].copy_from_slice(&atlas.tint(
+                        surface,
+                        Vec2::new(w, h),
+                        local,
+                        rgba,
+                    ));
                 }
             }
         }
@@ -97,8 +120,12 @@ fn text(
     ));
 }
 
-const PANEL_BG: Color = Color::srgba(0.025, 0.085, 0.19, 0.84);
-const RIM: Color = Color::srgba(0.33, 0.53, 0.78, 0.55);
+const PANEL_BG: Color = crate::theme::GLASS;
+const RIM: Color = crate::theme::LINE;
+
+fn bar_fraction(value: u32, max: u32) -> f32 {
+    (value as f32 / max.max(1) as f32).clamp(0., 1.)
+}
 
 fn bar(
     parent: &mut ChildSpawnerCommands,
@@ -113,7 +140,7 @@ fn bar(
         .spawn((
             Node {
                 width: px(width),
-                height: px(32),
+                height: px(28),
                 padding: UiRect::horizontal(px(10)),
                 border: UiRect::all(px(1)),
                 align_items: AlignItems::Center,
@@ -122,31 +149,31 @@ fn bar(
             },
             BackgroundColor(PANEL_BG),
             BorderColor::all(RIM),
-            BorderRadius::all(px(13)),
+            BorderRadius::new(px(4), px(11), px(11), px(4)),
         ))
         .with_children(|row| {
             row.spawn((
                 ImageNode::new(symbol),
                 Node {
-                    width: px(23),
-                    height: px(23),
+                    width: px(21),
+                    height: px(21),
                     ..default()
                 },
             ));
 
-            let fraction = (value as f32 / max.max(1) as f32).clamp(0., 1.);
+            let fraction = bar_fraction(value, max);
             row.spawn((
                 Node {
                     position_type: PositionType::Relative,
                     flex_grow: 1.,
-                    height: px(17),
+                    height: px(15),
                     border: UiRect::all(px(1)),
                     overflow: Overflow::clip(),
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.025, 0.045, 0.075, 0.94)),
                 BorderColor::all(Color::srgba(0.16, 0.23, 0.34, 0.95)),
-                BorderRadius::all(px(11)),
+                BorderRadius::all(px(5)),
             ))
             .with_children(|track| {
                 track.spawn((
@@ -159,7 +186,7 @@ fn bar(
                         ..default()
                     },
                     BackgroundColor(fill),
-                    BorderRadius::all(px(10)),
+                    BorderRadius::all(px(4)),
                 ));
             });
             row.spawn(Node {
@@ -198,14 +225,16 @@ pub fn update(
         }
     });
 
-    if next == cache.last
-        && (next.is_none()
-            || (!locale.is_changed()
-                && cache
-                    .head
-                    .as_ref()
-                    .is_some_and(|(look, _)| *look == menu.look)))
-    {
+    let current = Look {
+        race: stats.race,
+        ..menu.look
+    };
+    let helmet = current.helmet(stats.gear).map(|h| h.0);
+    let same_head = cache
+        .head
+        .as_ref()
+        .is_some_and(|(look, cap, _)| *look == current && *cap == helmet);
+    if next == cache.last && (next.is_none() || (!locale.is_changed() && same_head)) {
         return;
     }
     cache.last = next;
@@ -214,14 +243,14 @@ pub fn update(
     }
     let Some(values) = next else { return };
 
-    if cache
-        .head
-        .as_ref()
-        .is_none_or(|(look, _)| *look != menu.look)
-    {
-        cache.head = Some((menu.look, images.add(head_image(menu.look))));
+    if !same_head {
+        cache.head = Some((
+            current,
+            helmet,
+            images.add(equipped_head(current, stats.gear)),
+        ));
     }
-    let portrait = cache.head.as_ref().unwrap().1.clone();
+    let portrait = cache.head.as_ref().unwrap().2.clone();
     let font = assets.load("ui/menu/Lato-Bold.ttf");
 
     commands
@@ -231,7 +260,7 @@ pub fn update(
                 position_type: PositionType::Absolute,
                 left: px(18),
                 top: px(18),
-                height: px(100),
+                height: px(88),
                 column_gap: px(2),
                 ..default()
             },
@@ -239,7 +268,7 @@ pub fn update(
         .with_children(|hud| {
             hud.spawn((
                 Node {
-                    width: px(170),
+                    width: px(154),
                     height: percent(100),
                     align_items: AlignItems::Center,
                     justify_content: JustifyContent::SpaceBetween,
@@ -255,8 +284,8 @@ pub fn update(
                 panel
                     .spawn((
                         Node {
-                            width: px(98),
-                            height: px(98),
+                            width: px(86),
+                            height: px(86),
                             align_items: AlignItems::Center,
                             justify_content: JustifyContent::Center,
                             border: UiRect::all(px(3)),
@@ -271,8 +300,8 @@ pub fn update(
                         frame.spawn((
                             ImageNode::new(portrait),
                             Node {
-                                width: px(76),
-                                height: px(76),
+                                width: px(68),
+                                height: px(68),
                                 ..default()
                             },
                             BorderRadius::all(percent(50)),
@@ -295,7 +324,7 @@ pub fn update(
                             &font,
                             locale.text("hud.level"),
                             16.,
-                            Color::srgb_u8(181, 205, 235),
+                            crate::theme::GOLD,
                         );
                         text(level, &font, values.level.to_string(), 38., Color::WHITE);
                     });
@@ -311,7 +340,7 @@ pub fn update(
                 bar(
                     bars,
                     &font,
-                    316.,
+                    264.,
                     assets.load("ui/hud/heart.png"),
                     values.hp,
                     values.max_hp,
@@ -320,7 +349,7 @@ pub fn update(
                 bar(
                     bars,
                     &font,
-                    295.,
+                    246.,
                     assets.load("ui/hud/crystal.png"),
                     values.mp,
                     values.max_mp,
@@ -329,7 +358,7 @@ pub fn update(
                 bar(
                     bars,
                     &font,
-                    274.,
+                    228.,
                     assets.load("ui/hud/bolt.png"),
                     values.stamina,
                     values.max_stamina,
@@ -341,6 +370,22 @@ pub fn update(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn portrait_reflects_equipped_headgear() {
+        let look = super::Look::default();
+        let mut images = std::collections::HashSet::new();
+        images.insert(super::head_image(look).data.unwrap());
+        let mut gear = crate::game::Gear::default();
+        gear.clothes[0] = true;
+        for outer in [
+            None,
+            Some(crate::game::Layer::Wood),
+            Some(crate::game::Layer::Iron),
+        ] {
+            gear.outer[0] = outer;
+            assert!(images.insert(super::equipped_head(look, gear).data.unwrap()));
+        }
+    }
     #[test]
     fn portrait_reflects_each_style() {
         for (i, (_, choices)) in crate::avatar::FEATURES.iter().enumerate() {
@@ -358,10 +403,9 @@ mod tests {
 
     #[test]
     fn bar_fraction_is_bounded_and_handles_empty_pools() {
-        let fraction = |value: u32, max: u32| (value as f32 / max.max(1) as f32).clamp(0., 1.);
-        assert_eq!(fraction(0, 100), 0.);
-        assert_eq!(fraction(50, 100), 0.5);
-        assert_eq!(fraction(200, 100), 1.);
-        assert_eq!(fraction(10, 0), 1.);
+        assert_eq!(super::bar_fraction(0, 100), 0.);
+        assert_eq!(super::bar_fraction(50, 100), 0.5);
+        assert_eq!(super::bar_fraction(200, 100), 1.);
+        assert_eq!(super::bar_fraction(10, 0), 1.);
     }
 }

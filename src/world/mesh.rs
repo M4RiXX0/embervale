@@ -154,7 +154,27 @@ struct Limb {
     shoulder: bool,
     caps: [bool; 2],
 }
+impl Hitbox {
+    pub(crate) fn placed(cell: IVec3, block: Block) -> Self {
+        if block.fallen() {
+            // Adjacent logs only affect the end caps, not the occupied volume.
+            Limb::at(cell, block, |_| None).bounds()
+        } else {
+            Self::cube(cell)
+        }
+    }
+}
+
 impl Limb {
+    fn bounds(&self) -> Hitbox {
+        let axis = self.top - self.bottom;
+        let padding = Vec3::select(axis.cmpeq(Vec3::ZERO), Vec3::splat(self.radius), Vec3::ZERO);
+        Hitbox {
+            min: self.bottom.min(self.top) - padding,
+            max: self.bottom.max(self.top) + padding,
+        }
+    }
+
     fn at(p: IVec3, b: Block, get: impl Fn(IVec3) -> Option<Block>) -> Self {
         let center = p.as_vec3() + Vec3::splat(0.5);
         let same = |q| get(q) == Some(b);
@@ -202,6 +222,14 @@ impl Limb {
         get: impl Fn(IVec3) -> Option<Block>,
         mut emit: impl FnMut([Vec3; 4], Tile),
     ) {
+        Self::parts_at(p, b, get, |limb| limb.beam(b, &mut emit));
+    }
+    fn parts_at(
+        p: IVec3,
+        b: Block,
+        get: impl Fn(IVec3) -> Option<Block>,
+        mut emit: impl FnMut(Self),
+    ) {
         if b.log() && get(p + IVec3::Y) != Some(b) && get(p - IVec3::Y) != Some(b) {
             let center = p.as_vec3() + Vec3::splat(0.5);
             let dirs = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
@@ -231,19 +259,18 @@ impl Limb {
                     } else {
                         0.105
                     };
-                    Self {
+                    emit(Self {
                         bottom: center - axis * radius,
                         top: center + axis * length,
                         radius,
                         shoulder: false,
                         caps: [get(p - d) != Some(b), twig],
-                    }
-                    .beam(b, &mut emit);
+                    });
                 }
                 return;
             }
         }
-        Self::at(p, b, get).beam(b, &mut emit);
+        emit(Self::at(p, b, get));
     }
     fn beam(&self, b: Block, emit: &mut impl FnMut([Vec3; 4], Tile)) {
         let axis = (self.top - self.bottom).normalize();
@@ -334,12 +361,61 @@ fn square_branches_turn_up_without_diagonal_edges() {
     }
 }
 impl World {
+    pub(super) fn shaped(&self, p: IVec3, b: Block) -> bool {
+        if b.fallen() {
+            return true;
+        }
+        if !b.log() {
+            return false;
+        }
+        let Some(q) = self.settings.canonical(p) else {
+            return false;
+        };
+        self.forest.owned.contains_key(&q)
+            || (self.seed.is_some()
+                && !self
+                    .edits
+                    .get(&q.xz())
+                    .is_some_and(|e| e.contains_key(&q.y)))
+    }
+
+    // Beams are axis-aligned. Use the same dimensions as the mesh, including
+    // the section of a horizontal branch that runs into a narrow trunk.
+    pub(super) fn wood_boxes(&self, cell: IVec3, block: Block, mut emit: impl FnMut(Hitbox)) {
+        if block.fallen() {
+            emit(Hitbox::placed(cell, block));
+            return;
+        }
+        let get = |q| self.block(q).filter(|&b| b.leaf() || self.shaped(q, b));
+        let cube = Hitbox::cube(cell);
+        let mut add = |part: Limb| {
+            let bounds = part.bounds();
+            let min = bounds.min.max(cube.min);
+            let max = bounds.max.min(cube.max);
+            if min.cmplt(max).all() {
+                emit(Hitbox { min, max });
+            }
+        };
+        Limb::parts_at(cell, block, get, &mut add);
+        if get(cell - IVec3::Y) == Some(block) || get(cell + IVec3::Y) == Some(block) {
+            for dir in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+                let q = cell + dir;
+                if get(q) == Some(block)
+                    && get(q - IVec3::Y) != Some(block)
+                    && get(q + IVec3::Y) != Some(block)
+                {
+                    Limb::parts_at(q, block, get, &mut add);
+                }
+            }
+        }
+    }
+
     /// Workers need only the edited columns in the chunk and its one-cell AO halo.
     /// Keep the canonical keys: partial chunks can cross a wrapped seam.
     pub fn mesh_snapshot(&self, chunk: IVec2) -> Self {
         let mut copy = Self {
             seed: self.seed,
-            biomes: self.biomes,
+            generator: self.generator,
             settings: self.settings,
             ..default()
         };
@@ -466,29 +542,21 @@ impl World {
             if !matches!(tile, Tile::GrassTop | Tile::GrassSide) {
                 return [shade, shade, shade, 255];
             }
-            let rgb = columns[index(point.as_ivec3().xz())]
-                .as_ref()
-                .map_or([255; 3], |(col, _)| col.biome.grass_tint());
+            let q = point.as_ivec3().xz();
+            let mut sum = [0u16; 3];
+            for d in [IVec2::ZERO, IVec2::X, IVec2::Y, IVec2::ONE] {
+                let tint = columns[index(q - d)]
+                    .as_ref()
+                    .map_or([255; 3], |(col, _)| col.biome.grass_tint());
+                for (value, t) in sum.iter_mut().zip(tint) {
+                    *value += u16::from(t);
+                }
+            }
+            let rgb = sum.map(|v| ((v + 2) / 4) as u8);
             let [r, g, b] = rgb.map(|c| ((c as u16 * shade as u16 + 127) / 255) as u8);
             [r, g, b, 255]
         };
-        let shaped = |p: IVec3, b: Block| {
-            if b.fallen() {
-                return true;
-            }
-            if !b.log() {
-                return false;
-            }
-            let Some(q) = self.settings.canonical(p) else {
-                return false;
-            };
-            self.forest.owned.contains_key(&q)
-                || (self.seed.is_some()
-                    && !self
-                        .edits
-                        .get(&q.xz())
-                        .is_some_and(|e| e.contains_key(&q.y)))
-        };
+        let shaped = |p, b| self.shaped(p, b);
         // Far faces merge across AO boundaries. Don't build occlusion masks there.
         let masks: Vec<_> = columns
             .iter()
@@ -566,7 +634,7 @@ impl World {
                         } else {
                             block.bounds()
                         };
-                        if block == Block::Pebble && self.seed.is_some() {
+                        if matches!(block, Block::Pebble | Block::Flint) && self.seed.is_some() {
                             // Square stone, inset from the voxel edges. Its base sits on the turf.
                             for &(normal, corner, u, v) in &faces {
                                 if normal == IVec3::NEG_Y {
@@ -580,7 +648,18 @@ impl World {
                                     // Project onto the two face axes at native texel density.
                                     let point = size * local;
                                     uvs.push(Tile::Stone.project(point.dot(v), point.dot(u)));
-                                    colors.push([255; 4]);
+                                    // A blue-black core with a pale chipped edge.
+                                    colors.push(if block == Block::Flint {
+                                        if d.y > 0. && d.x == 0. && d.z == 0. {
+                                            [199, 236, 255, 255]
+                                        } else if normal == IVec3::Y {
+                                            [37, 58, 103, 255]
+                                        } else {
+                                            [15, 23, 45, 255]
+                                        }
+                                    } else {
+                                        [255; 4]
+                                    });
                                 }
                                 indices.extend([0, 1, 2, 0, 2, 3].map(|i| start + i));
                             }
@@ -593,7 +672,7 @@ impl World {
                                     continue;
                                 }
                                 let (up, across) = self.stick_axes(p);
-                                (up, across, center + Vec3::Y * 0.025)
+                                (up, across, center + Vec3::Y * STICK_HEIGHT)
                             } else {
                                 (
                                     Vec3::Y * size.y,
@@ -609,7 +688,13 @@ impl World {
                                 positions.push((origin + d * 0.5).to_array());
                                 normals.push(Vec3::Y.to_array());
                                 uvs.push(block.tile(IVec3::Y).uv(i));
-                                colors.push([255; 4]);
+                                let tint =
+                                    if matches!(block, Block::Tuft | Block::Fern | Block::Bush) {
+                                        col.biome.grass_tint()
+                                    } else {
+                                        [255; 3]
+                                    };
+                                colors.push([tint[0], tint[1], tint[2], 255]);
                             }
                             indices.extend([0, 1, 2, 0, 2, 3, 2, 1, 0, 3, 2, 0].map(|i| start + i));
                         }

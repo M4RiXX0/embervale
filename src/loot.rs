@@ -63,10 +63,14 @@ impl DropItem {
                     next
                 };
                 let cell = probe.floor().as_ivec3();
-                if w.settings.canonical(cell).is_none() || w.solid(cell) || probe.y < MIN_Y as f32 {
+                let contact = w.solid_at(probe);
+                if w.settings.canonical(cell).is_none()
+                    || contact.is_some()
+                    || probe.y < MIN_Y as f32
+                {
                     if axis == 1 && v.y < 0. {
                         self.resting = true;
-                        p.y = cell.y as f32 + 1.15;
+                        p.y = contact.map_or(cell.y as f32 + 1., |shape| shape.max.y) + 0.15;
                         v = Vec3::ZERO;
                     } else {
                         v[axis] = 0.;
@@ -101,7 +105,7 @@ pub fn spill(stats: &mut Stats, w: &World, mut p: Vec3, b: Block) -> bool {
     });
     true
 }
-/// Reserve the whole yield before changing the tree or wearing the axe.
+/// Reserve the whole yield before removing the source or wearing a tool.
 pub fn scatter(stats: &mut Stats, world: &World, mut p: Vec3, items: &[(Block, u8)]) -> bool {
     if stats.drops.len() + items.len() > MAX_DROPS {
         return false;
@@ -145,9 +149,7 @@ fn merge(drops: &mut Vec<DropItem>, world: &World) {
         }) {
             let p = Vec3::from_array(dst.pos);
             let offset = delta(world.settings, p, src.pos);
-            if offset.length_squared() > 0.65 * 0.65
-                || world.raycast(p, offset, offset.length()).is_some()
-            {
+            if offset.length_squared() > 0.65 * 0.65 || world.obstructed(p, offset) {
                 continue;
             }
             let n = src.item.count.min(crate::pack::LIMIT - dst.item.count);
@@ -168,7 +170,7 @@ fn tick(stats: &mut Stats, w: &World, eye: Vec3, dt: f32) {
         if d.delay == 0.
             && offset.xz().length_squared() < 1.25 * 1.25
             && (-2.0..1.).contains(&offset.y)
-            && w.raycast(eye, offset, offset.length()).is_none()
+            && !w.obstructed(eye, offset)
         {
             let left = pack.store_item(d.item);
             if left == 0 {
@@ -318,6 +320,51 @@ pub fn display(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hunting_a_moving_hare_uses_real_swing_timing_and_delayed_pickup() {
+        use crate::life;
+        let mut session = Session::default();
+        session
+            .encounter
+            .preview_wildlife(&[(life::Species::Hare, IVec3::new(0, 4, 0), 0)]);
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_secs_f32(0.02));
+        let mut app = App::new();
+        app.insert_resource(World::generate(0, default()))
+            .insert_resource(session)
+            .insert_resource(time)
+            .add_systems(Update, life::tick);
+        let cam =
+            Transform::from_xyz(0.5, 5.65, 2.5).looking_at(Vec3::new(0.5, 4.36, 0.5), Vec3::Y);
+        app.world_mut().spawn((Player::default(), cam));
+        let mut mouse = ButtonInput::default();
+        mouse.press(MouseButton::Left);
+        for frame in 0..15 {
+            app.update();
+            app.world_mut()
+                .resource_scope(|ecs, mut session: Mut<Session>| {
+                    life::interact(&mut session, ecs.resource::<World>(), &cam, &mouse);
+                    if frame < 8 {
+                        assert!(session.stats.drops.is_empty());
+                    }
+                });
+        }
+        let mut stats = app.world_mut().remove_resource::<Session>().unwrap().stats;
+        let w = app.world().resource::<World>();
+        assert_eq!(stats.drops.len(), 3);
+        let eye = Vec3::from_array(stats.drops[0].pos).with_y(5.65);
+        for _ in 0..6 {
+            tick(&mut stats, w, eye, 0.1);
+        }
+        assert_eq!(stats.drops.len(), 3);
+        tick(&mut stats, w, eye, 0.1);
+        assert!(stats.drops.is_empty());
+        for item in [Block::RawMeat, Block::Fur, Block::Bone] {
+            assert_eq!(stats.pack.count(item), 1);
+        }
+    }
+
     #[test]
     fn dropped_axes_keep_individual_condition() {
         let w = World::default();
@@ -356,6 +403,24 @@ mod tests {
         tick(&mut s, &w, Vec3::splat(10.), 0.1);
         assert!(s.drops[0].pos[1] < 1.1);
     }
+    #[test]
+    fn dropped_item_rests_on_low_log() {
+        let mut w = World::default();
+        w.set(IVec3::ZERO, Some(Block::FallenX));
+        let mut item = DropItem {
+            item: Stack::tool(1, true, 4),
+            pos: [0.5, 1.3, 0.5],
+            velocity: [0.; 3],
+            delay: 0.,
+            resting: false,
+        };
+        for _ in 0..10 {
+            item.advance(&w, 0.05);
+        }
+        assert!(item.resting);
+        assert!((item.pos[1] - 0.81).abs() < 0.0001);
+    }
+
     #[test]
     fn no_pickup_through_wall() {
         let mut s = Stats::default();

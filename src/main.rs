@@ -26,6 +26,7 @@ mod smoke;
 mod streaming;
 mod target;
 mod textures;
+mod theme;
 mod vitals;
 mod world;
 
@@ -88,11 +89,37 @@ fn main() {
     if smoke && std::env::args().any(|a| a == "--female-view") {
         ui.look.sex = avatar::Sex::Female;
     }
-    if smoke && std::env::args().any(|a| a == "--portrait-view") {
+    if smoke
+        && std::env::args().any(|a| {
+            matches!(
+                a.as_str(),
+                "--portrait-view" | "--outfit-view" | "--armor-view"
+            )
+        })
+    {
         ui.page = menu::Page::Inventory;
+    }
+    if smoke && std::env::args().any(|a| a == "--editor-view") {
+        ui.page = menu::Page::Editor;
+        ui.preview = ui.look;
+        ui.angle = -0.3;
+    }
+    if smoke && std::env::args().any(|a| a == "--features-view") {
+        ui.page = menu::Page::Editor;
+        ui.preview = avatar::Look {
+            race: avatar::Race::Elf,
+            sex: avatar::Sex::Female,
+            styles: [2, 1, 2, 1],
+            colors: [2, 3, 2, 3],
+        };
+        ui.angle = 0.35;
     }
     if smoke && std::env::args().any(|a| a == "--map-view") {
         ui.page = menu::Page::Map;
+    }
+    if smoke && std::env::args().any(|a| a == "--workshop-view") {
+        ui.page = menu::Page::Inventory;
+        ui.workshop = Some(0);
     }
     if preview {
         ui.page = menu::Page::Inventory;
@@ -127,7 +154,10 @@ fn main() {
                     || book
                     || (smoke
                         && std::env::args().any(|a| {
-                            matches!(a.as_str(), "--energy-view" | "--map-view" | "--hud-view")
+                            matches!(
+                                a.as_str(),
+                                "--energy-view" | "--map-view" | "--hud-view" | "--workshop-view"
+                            )
                         }))),
                 xp: if preview || book { 490 } else { 0 },
                 hp: 20,
@@ -250,6 +280,7 @@ fn main() {
                 graphics::display,
                 graphics::apply,
                 graphics::underwater,
+                world::water::update_wake,
                 graphics::update_shader_materials,
             )
                 .chain()
@@ -277,7 +308,7 @@ fn main() {
         .add_systems(Update, menu::hotbar.in_set(FramePhase::Presentation))
         .add_systems(
             Update,
-            (hand::portrait, hand::equip).in_set(FramePhase::Presentation),
+            (hand::refresh_skin, hand::portrait, hand::equip).in_set(FramePhase::Presentation),
         )
         .add_systems(
             Update,
@@ -321,7 +352,6 @@ type TerrainAssets<'w> = (
 
 fn setup(
     mut commands: Commands,
-    assets: Res<AssetServer>,
     (mut materials, mut terrain, mut water): TerrainAssets,
     (mut images, mut meshes): (ResMut<Assets<Image>>, ResMut<Assets<Mesh>>),
     world: Res<World>,
@@ -335,6 +365,12 @@ fn setup(
             session.stats.xp = session.stats.xp.max(200);
             session.stats.training.attributes[4..].copy_from_slice(&[2, 2]);
         }
+        if std::env::args().any(|a| a == "--outfit-view" || a == "--armor-view") {
+            session.stats.gear.clothes = [true; 4];
+            if std::env::args().any(|a| a == "--armor-view") {
+                session.stats.gear.outer = [Some(game::Layer::Iron); 4];
+            }
+        }
         session.stats.init_hotbar();
         if std::env::args().any(|arg| arg == "--lantern-view") {
             session.encounter.magic.light = 45.;
@@ -345,12 +381,12 @@ fn setup(
     commands.insert_resource(menu::Icons(
         Block::ALL.map(|b| {
             if let Some(i) = b.tool_index() {
-                assets.load(format!("textures/items/stone{i}.png"))
+                images.add(textures::sprite(&format!("textures/items/stone{i}")))
             } else {
                 images.add(textures::icon(&atlas, b))
             }
         }),
-        std::array::from_fn(|i| assets.load(format!("textures/items/basic{i}.png"))),
+        std::array::from_fn(|i| images.add(textures::sprite(&format!("textures/items/basic{i}")))),
     ));
     let base = StandardMaterial {
         base_color: Color::WHITE,
@@ -369,7 +405,7 @@ fn setup(
                 visuals: graphics.shader_style.terrain_params(),
             },
         }),
-        water.add(world::water::Surface { speed: 1.55 }),
+        water.add(world::water::Surface { wake: Vec4::ZERO }),
     ));
     if session.menu {
         commands.spawn(Camera2d);

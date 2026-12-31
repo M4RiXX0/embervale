@@ -155,7 +155,7 @@ impl Style<'_> {
                             height: px(4),
                             ..default()
                         },
-                        BackgroundColor(Color::srgb_u8(36, 64, 78)),
+                        BackgroundColor(crate::theme::INSET),
                     ))
                     .with_child((
                         Node {

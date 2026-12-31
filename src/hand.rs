@@ -1,6 +1,6 @@
 use crate::{
     TerrainMaterial,
-    avatar::{Arm, Look, tool},
+    avatar::{Arm, Body, Look, tool},
     game::Session,
     loot::Models,
     menu::{Menu, Page},
@@ -17,10 +17,13 @@ pub struct Actor;
 #[derive(Component)]
 pub struct RightArm {
     pub stride: f32,
+    pub breath: f32,
+    pub stroke: Vec3,
 }
 #[derive(Resource)]
 pub struct Stage {
     pub image: Handle<Image>,
+    body: Handle<StandardMaterial>,
     pub(crate) tools: [Handle<Mesh>; 10],
     pub(crate) plain: Handle<StandardMaterial>,
     blocks: Handle<StandardMaterial>,
@@ -38,7 +41,6 @@ pub fn setup(
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
-    assets: Res<AssetServer>,
     terrain: Res<TerrainMaterial>,
     icons: Res<crate::menu::Icons>,
 ) {
@@ -118,26 +120,26 @@ pub fn setup(
     });
     let body = mats.add(StandardMaterial {
         unlit: true,
-        base_color_texture: Some(assets.load_with_settings(
-            "textures/characters/weave.png",
-            |settings: &mut bevy::image::ImageLoaderSettings| {
-                settings.sampler = bevy::image::ImageSampler::nearest();
-            },
-        )),
         ..default()
     });
     let mut atlas = mats.get(&terrain.0).unwrap().clone();
     atlas.unlit = true;
-    for side in [-1, 0, 1] {
-        let mut part = commands.spawn((
-            crate::player::Body(side),
+    for part in [
+        Body::Torso,
+        Body::Thigh(-1),
+        Body::Thigh(1),
+        Body::Shin(-1),
+        Body::Shin(1),
+    ] {
+        let mut entity = commands.spawn((
+            part,
             Mesh3d::default(),
             MeshMaterial3d(body.clone()),
             Visibility::Hidden,
             bevy::light::NotShadowCaster,
         ));
-        if side == 0 {
-            part.with_children(|parent| {
+        if part == Body::Torso {
+            entity.with_children(|parent| {
                 for side in [Arm::Right, Arm::Left] {
                     let mut arm = parent.spawn((
                         side,
@@ -146,14 +148,24 @@ pub fn setup(
                         bevy::light::NotShadowCaster,
                     ));
                     if side == Arm::Right {
-                        arm.insert(RightArm { stride: 0. });
+                        arm.insert(RightArm {
+                            stride: 0.,
+                            breath: 0.,
+                            stroke: Vec3::ZERO,
+                        });
                     }
                 }
             });
         }
     }
-    commands.spawn((Actor, Mesh3d::default(), MeshMaterial3d(body), layer));
+    commands.spawn((
+        Actor,
+        Mesh3d::default(),
+        MeshMaterial3d(body.clone()),
+        layer,
+    ));
     commands.insert_resource(Stage {
+        body,
         image,
         plain,
         blocks: mats.add(atlas),
@@ -166,17 +178,75 @@ pub fn setup(
                 ..default()
             })
         }),
-        tools: std::array::from_fn(|i| meshes.add(tool(i))),
+        tools: std::array::from_fn(|i| {
+            let handle = icons.item(crate::game::tool(i % 5).item, i >= 5);
+            meshes.add(tool(images.get(&handle).unwrap()))
+        }),
     });
 }
+type AvatarParts<'a> = (&'a mut Mesh3d, Option<&'a Body>, Option<&'a Arm>);
+type AvatarFilter = Or<(With<Actor>, With<Body>, With<Arm>)>;
+
+pub fn refresh_skin(
+    session: Res<Session>,
+    menu: Res<Menu>,
+    stage: Res<Stage>,
+    (mut images, mut mats): (ResMut<Assets<Image>>, ResMut<Assets<StandardMaterial>>),
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut parts: Query<AvatarParts<'_>, AvatarFilter>,
+    mut last: Local<Option<(Look, crate::game::Gear, bool)>>,
+) {
+    let editor = menu.page == Page::Editor;
+    let look = if editor {
+        menu.preview
+    } else if session.menu {
+        menu.look
+    } else {
+        Look {
+            race: session.stats.race,
+            ..menu.look
+        }
+    };
+    // Show the selected dye in the menu without granting any gear.
+    let armor = if session.menu || editor {
+        let dressed = !editor || !menu.hide_outfit;
+        crate::game::Gear {
+            clothes: [false, dressed, dressed, dressed],
+            ..default()
+        }
+    } else {
+        crate::game::Gear {
+            iron: 0,
+            ..session.stats.gear
+        }
+    };
+    let key = (look, armor, session.menu);
+    if *last == Some(key) {
+        return;
+    }
+    let mut atlas = crate::avatar::SkinAtlas::new(look);
+    for (mut mesh, body, arm) in &mut parts {
+        let model = match (body, arm) {
+            (None, None) => look.mesh(armor, &mut atlas),
+            _ if session.menu => continue,
+            (Some(part), _) => look.body(armor, *part, &mut atlas),
+            (_, Some(side)) => look.arm(armor, *side, &mut atlas),
+        };
+        mesh.0 = meshes.add(model);
+    }
+    // A new mesh can pack the same surfaces at different UVs. Rebind the
+    // material so the renderer cannot keep sampling the previous GPU image.
+    let material = mats.get_mut(&stage.body).unwrap();
+    material.base_color_texture = Some(images.add(atlas.image()));
+    *last = Some(key);
+}
+
 pub fn portrait(
     session: Res<Session>,
     menu: Res<Menu>,
     time: Res<Time>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut actor: Single<(&mut Mesh3d, &mut Transform), With<Actor>>,
+    mut tf: Single<&mut Transform, With<Actor>>,
     mut studio: Single<&mut Camera, With<Studio>>,
-    mut model: Local<Option<(Look, crate::game::Gear)>>,
 ) {
     let active = matches!(menu.page, Page::Editor | Page::Home)
         || (menu.page == Page::Inventory
@@ -190,22 +260,6 @@ pub fn portrait(
         return;
     }
     let editor = menu.page == Page::Editor;
-    let look = if editor { menu.preview } else { menu.look };
-    // Show the selected dye in the menu without granting any gear.
-    let armor = if session.menu {
-        let dressed = !editor || !menu.hide_outfit;
-        crate::game::Gear {
-            clothes: [false, dressed, dressed, dressed],
-            ..default()
-        }
-    } else {
-        session.stats.gear
-    };
-    let (mesh, tf) = &mut *actor;
-    if *model != Some((look, armor)) {
-        mesh.0 = meshes.add(look.mesh(armor));
-        *model = Some((look, armor));
-    }
     tf.translation = Vec3::new(0., -15.75, 0.);
     tf.rotation = Quat::from_rotation_x(0.13)
         * Quat::from_rotation_y(if editor {
@@ -240,11 +294,11 @@ pub fn equip(
             root.with_child((
                 Mesh3d(stage.tools[i].clone()),
                 MeshMaterial3d(stage.plain.clone()),
-                Transform::from_translation(grip + wrist * Vec3::new(-1.6, 1.75, 0.))
+                Transform::from_translation(grip + wrist * Vec3::new(-1.75, 1.75, 0.))
                     .with_rotation(
-                        wrist * Quat::from_rotation_y(-0.15) * Quat::from_rotation_z(0.92),
+                        wrist * Quat::from_rotation_y(0.16) * Quat::from_rotation_z(0.92),
                     )
-                    .with_scale(Vec3::splat(0.49)),
+                    .with_scale(Vec3::splat(0.37)),
                 bevy::light::NotShadowCaster,
             ));
         } else if let Some(b) = item
@@ -277,7 +331,7 @@ pub fn equip(
 
 pub fn animate(
     session: Res<Session>,
-    cursor: Single<&CursorOptions>,
+    (cursor, menu): (Single<&CursorOptions>, Res<Menu>),
     time: Res<Time>,
     mouse: Res<ButtonInput<MouseButton>>,
     mut motion: Local<Motion>,
@@ -285,18 +339,25 @@ pub fn animate(
     camera: Single<&Transform, (With<crate::player::Player>, Without<RightArm>)>,
 ) {
     if session.menu {
+        *motion = default();
         return;
     }
+    let playing = !cursor.visible && !menu.wait_release;
     let item = session.stats.at(session.stats.selected);
     if item != motion.item {
         motion.item = item;
         motion.switch = 1.;
     }
-    let dt = time.delta_secs().min(0.06);
+    let dt = if playing {
+        time.delta_secs().min(0.06)
+    } else {
+        0.
+    };
     motion.switch = (motion.switch - 6. * dt).max(0.);
     motion.swing = (motion.swing - 3.8 * dt).max(0.);
-    if !cursor.visible && mouse.any_just_pressed([MouseButton::Left, MouseButton::Right])
-        || (motion.swing == 0. && session.mining.is_some())
+    if playing
+        && (mouse.any_just_pressed([MouseButton::Left, MouseButton::Right])
+            || (motion.swing == 0. && session.mining.is_some()))
     {
         motion.swing = 1.;
     }
@@ -312,12 +373,20 @@ pub fn animate(
     let mut lift = if item.is_some() {
         1.43 - joint.stride * 0.09
     } else {
-        1.15 - joint.stride * 0.26
+        1.65 - joint.stride * 0.16 + 0.22 * pitch.min(0.)
     };
-    lift += 0.74 * pitch.clamp(-1.54, 0.85) + 0.012 * (time.elapsed_secs() * 1.7).sin()
-        - 0.35 * motion.switch
+    lift += 0.74 * pitch.clamp(-1.54, 0.85) + 0.012 * joint.breath - 0.35 * motion.switch
         + 0.35 * swing;
-    let mut inward = -0.035 + 0.5 * swing;
+    let mut inward = if item.is_none() { 0.12 } else { -0.035 };
+    inward += 0.5 * swing;
+    if item.is_none() && strike.is_none() {
+        let blend = joint.stroke.x * (1. - swing);
+        lift = lift.lerp(joint.stroke.y, blend);
+        inward = inward.lerp(-joint.stroke.z, blend);
+    } else {
+        // Keep the tool in view and leave room for the player's attack.
+        lift += (joint.stroke.y - 1.) * 0.18 * joint.stroke.x;
+    }
     let mut roll = 0.;
     if !session.stats.creative && session.encounter.magic.pulse > 0. {
         let pulse = (session.encounter.magic.pulse / 0.6 * std::f32::consts::PI).sin();
@@ -353,4 +422,50 @@ pub fn animate(
         * Quat::from_rotation_y(inward)
         * Quat::from_rotation_x(-lift)
         * Quat::from_rotation_y(roll);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changing_appearance_rebinds_the_atlas_only_when_needed() {
+        let mut app = App::new();
+        let mut materials = Assets::<StandardMaterial>::default();
+        let body = materials.add(StandardMaterial::default());
+        app.insert_resource(Stage {
+            body: body.clone(),
+            image: default(),
+            tools: default(),
+            plain: default(),
+            blocks: default(),
+            sprites: std::array::from_fn(|_| default()),
+        })
+        .insert_resource(materials)
+        .init_resource::<Assets<Image>>()
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Session>()
+        .init_resource::<Menu>()
+        .add_systems(Update, refresh_skin);
+        app.world_mut().spawn((Actor, Mesh3d::default()));
+        let mut frame = |change: fn(&mut Menu)| {
+            change(&mut app.world_mut().resource_mut::<Menu>());
+            app.update();
+            app.world()
+                .resource::<Assets<StandardMaterial>>()
+                .get(&body)
+                .unwrap()
+                .base_color_texture
+                .as_ref()
+                .unwrap()
+                .id()
+        };
+        let human = frame(|m| m.page = Page::Editor);
+        assert_eq!(frame(|m| m.angle += 0.3), human);
+        let elf = frame(|m| m.preview.race = crate::avatar::Race::Elf);
+        assert_ne!(elf, human);
+        let bare = frame(|m| m.hide_outfit = true);
+        assert_ne!(bare, elf);
+        assert_ne!(frame(|m| m.preview.colors[2] = 2), bare);
+    }
 }

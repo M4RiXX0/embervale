@@ -249,7 +249,10 @@ impl Pack {
         n
     }
     fn usable(b: Block, item: Block) -> bool {
-        item == b || b == Block::Wood && item.log() || b == Block::Leaves && item.leaf()
+        item == b
+            || b == Block::Stone && item.rock()
+            || b == Block::Wood && item.log()
+            || b == Block::Leaves && item.leaf()
     }
     pub fn material_count(&self, b: Block) -> u32 {
         self.0
@@ -315,7 +318,7 @@ mod tests {
     #[test]
     fn recipes_load_from_ron_and_invalid_indices_are_safe() {
         let loaded = recipes();
-        assert_eq!(loaded.len(), 10);
+        assert_eq!(loaded.len(), 12);
         assert!(loaded.iter().all(|(input, count, output, quantity)| {
             *count > 0 && *quantity > 0 && input.stackable() && output.stackable()
         }));
@@ -324,6 +327,17 @@ mod tests {
         let before = pack;
         assert_eq!(pack.craft(usize::MAX), Err("error.recipe"));
         assert_eq!(pack, before);
+    }
+
+    #[test]
+    fn branches_and_flint_make_usable_parts() {
+        let mut p = Pack::default();
+        p.insert(Branch, 1);
+        p.insert(Flint, 1);
+        assert_eq!(p.craft(10), Ok(Stick));
+        assert_eq!(p.count(Stick), 2);
+        assert_eq!(p.craft(11), Ok(KnifeBlade));
+        assert_eq!(p.count(Flint) + p.count(Branch), 0);
     }
 
     #[test]
@@ -414,6 +428,21 @@ mod tests {
         p.sort();
         assert_eq!(p.0[0], bar);
         assert_eq!(p.get(9).unwrap().count, 1);
+    }
+    #[test]
+    fn mixed_rock_recipes_preserve_distinct_stacks() {
+        let mut p = Pack::default();
+        for rock in [Granite, Basalt, Limestone, Slate] {
+            assert!(rock.placeable() && rock.stackable() && rock.catalog());
+            assert_eq!(crate::game::Stats::required(rock), Some(0));
+            p.insert(rock, 1);
+            assert_eq!(p.count(rock), 1);
+        }
+        p.insert(Sandstone, 1);
+        assert_eq!(p.material_count(Stone), 4);
+        assert_eq!(p.craft(1), Ok(Bricks));
+        assert_eq!(p.count(Sandstone), 1);
+        assert_eq!(p.material_count(Stone), 0);
     }
     #[test]
     fn forest_materials_share_recipes() {

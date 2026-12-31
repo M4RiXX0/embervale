@@ -401,10 +401,8 @@ impl World {
         }
         false
     }
-    pub(super) fn cut(&self, hit: IVec3, canopy: bool) -> Option<Vec<(IVec3, Block)>> {
-        let q = self.settings.canonical(hit)?;
-        let owner = self.forest.owned.get(&q).copied();
-        let (base, v) = if let Some((root, v)) = owner {
+    fn trunk(&self, q: IVec3) -> Option<(i32, u32)> {
+        let (base, v) = if let Some(&(root, v)) = self.forest.owned.get(&q) {
             if root.xz() != q.xz() {
                 return None;
             }
@@ -412,11 +410,29 @@ impl World {
         } else {
             self.tree(self.seed?, q.xz())?
         };
+        (v & FALLEN == 0 && (base + 1..=base + height(v)).contains(&q.y)).then_some((base, v))
+    }
+
+    /// The one-block axe action should not turn a twig into a full building log.
+    pub fn single_drop(&self, q: IVec3, block: Block) -> Block {
+        if block.log()
+            && self.shaped(q, block)
+            && !self
+                .trunk(q)
+                .is_some_and(|(base, v)| species(v).0 == block && (q.y - base - 1) % 2 == 0)
+        {
+            Block::Branch
+        } else {
+            block
+        }
+    }
+
+    pub(super) fn cut(&self, hit: IVec3, canopy: bool) -> Option<Vec<(IVec3, Block)>> {
+        let q = self.settings.canonical(hit)?;
+        let owner = self.forest.owned.get(&q).copied();
+        let (base, v) = self.trunk(q)?;
         let log = species(v).0;
         let top = base + height(v);
-        if v & FALLEN != 0 || !(base + 1..=top).contains(&hit.y) {
-            return None;
-        }
         let belongs = |p: IVec3, b: Block| {
             if owner.is_some() {
                 self.settings.canonical(p).is_some_and(|key| {
@@ -566,6 +582,15 @@ mod tests {
             assert!(w.valid_forest());
             assert_eq!(w.block(root), Some(wood));
             assert!(w.timber(root).unwrap() >= 7);
+            assert_eq!(w.single_drop(root, wood), wood);
+            assert_eq!(w.single_drop(root + IVec3::Y, wood), Block::Branch);
+            let branch = *w
+                .forest
+                .owned
+                .keys()
+                .find(|&&q| q.xz() != root.xz() && w.block(q) == Some(wood))
+                .unwrap();
+            assert_eq!(w.single_drop(branch, wood), Block::Branch);
             assert_eq!(
                 w.mesh_snapshot(chunk_of(root))
                     .mesh(chunk_of(root))

@@ -1,10 +1,13 @@
 """Rebuild the original Embervale pixel tiles with Python and Pillow."""
-from pathlib import Path
+from sprites import item_sprite
+from generate import output_dir
 from random import Random
 from math import hypot
 from PIL import Image, ImageDraw
 
-root = Path(__file__).resolve().parents[1] / 'assets'
+blocks = output_dir("textures/blocks")
+items = output_dir("textures/items")
+cracks = output_dir("textures/effects/cracks")
 rng = Random(2137)
 rand = rng.randrange
 pick = rng.choice
@@ -16,8 +19,8 @@ def start(color=None):
     pen = ImageDraw.Draw(tile)
 
 
-def save(name):
-    tile.save(root / (name + '.png'))
+def save(name, root=blocks):
+    (item_sprite(tile) if root == items else tile).save(root / (name + '.png'))
 
 
 def palette(colors):
@@ -141,7 +144,7 @@ for i in [0,5,10]:
         pen.line((4+i,y,7+i,y-2),oak[3])
 pen.rectangle((2,13,29,18),oak[4],oak[1])
 pen.line((4,14,27,14),'#ffe595')
-save('rope')
+save('rope', items)
 heads = [[(1,19),(5,11),(13,8),(20,8),(27,11),(31,19),(22,15),(10,15)],
          [(5,5),(21,10),(28,9),(28,17),(20,16),(5,24),(2,16)],
          [(6,6),(26,6),(25,19),(16,28),(7,19)],
@@ -154,7 +157,7 @@ for i,name in enumerate(['pick_head','axe_head','spade_head','sword_blade','knif
         for y in range(1,31):
             if tile.getpixel((x,y))[3] and all(tile.getpixel(p)[3] for p in [(x-1,y),(x+1,y),(x,y-1),(x,y+1)]):
                 pen.point((x,y), rock[5 if not tile.getpixel((x-2,y))[3] else 4 if x+y//3<20 else pick([1,2,2,3])])
-    save(name)
+    save(name, items)
 
 start()
 for stage in range(6):
@@ -166,4 +169,4 @@ for stage in range(6):
             pen.line((x,y+1,a,b+1),'#d0bea1')
             pen.line((x,y,a,b),'#221d30',1+stage//4)
             x,y = a,b
-    save('crack'+str(stage))
+    save('crack'+str(stage), cracks)

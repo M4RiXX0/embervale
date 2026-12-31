@@ -1,6 +1,48 @@
 # Pomiary wydajności
 
-Komendy uruchamiaj w głównym katalogu projektu.
+Komendy uruchamiaj w głównym katalogu projektu. Poniższe dwa polecenia
+obejmują pomiary CPU i typowe sceny do sprawdzenia renderera.
+
+```sh
+python3 tools/dev.py bench
+python3 tools/dev.py smoke fixed grove sun lantern stream --release
+```
+
+`bench` uruchamia testy odczytów świata i budowy siatek w jednym wątku, w profilu release.
+Wypisuje mediany czasu odczytów i budowy siatek 16 × 16 dla każdego ziarna.
+Pełne dane, w tym wyniki dla 32 × 32, zapisuje w `target/bench.log`.
+Przed następnym pomiarem skopiuj ten plik, jeśli chcesz go zachować.
+`smoke` otwiera okno dla każdej sceny i zapisuje osobne logi w `target/smoke/`.
+Okno testowe utrzymuje ciągłą pracę po utracie fokusu. Podczas zwykłej gry
+w tle nadal obowiązuje odstęp 125 ms między odświeżeniami.
+Przed porównaniem sprawdź wersję generatora, ziarna i liczbę wierzchołków.
+Do pomiaru maksymalnej wydajności wyłącz w ustawieniach testowych limit FPS
+i synchronizację pionową. Zanotuj rozdzielczość, pole widzenia i profil jakości.
+Historyczne wyniki poniżej dotyczą starszych wersji gry.
+
+## Pomiar ruchu gracza
+
+`cargo test --locked --release movement_benchmark -- --ignored --nocapture --test-threads=1`
+uruchamia siedem serii po 10 000 klatek ruchu po przekątnej na płaskiej podłodze.
+Każda klatka symuluje 16 ms. Co 20 klatek gracz wraca na początek odcinka.
+Porównuj medianę z wierszy `movement_us`. Wynik w mikrosekundach obejmuje
+wykonanie harmonogramu Bevy z systemem ruchu. Pomiar odbywa się bez renderowania.
+
+## Fauna i profil terenu
+
+`cargo test --locked --release wildlife_benchmark -- --ignored --nocapture --test-threads=1`
+mierzy symulację fauny i obliczanie póz w miejscu startu, pod wodą oraz
+w Uroczysku na ziarnie 0. Dla każdej pozycji kamery porównuj liczbę zwierząt
+i medianę czasu kroku z ośmiu serii po 1000 kroków. W grze symulacja działa
+10 razy na sekundę. Pomiar pomija renderowanie i przesyłanie danych do GPU.
+
+Do sprawdzenia rzeźby terenu służą dwa testy z wydrukiem wyników.
+`cargo test --locked ranges_leave -- --nocapture` próbkuje kolumny co 9 pól
+na czterech ziarnach. Liczy lokalne różnice wysokości i szuka szczytów.
+`cargo test --locked terrain_beyond_the_start -- --nocapture` sprawdza na
+pięciu ziarnach trawiaste działki 11 × 11 oddalone o co najmniej 128 pól od
+startu. Dopuszcza różnicę dwóch bloków między najwyższym a najniższym
+punktem działki, pomija drzewa i inne obiekty na gruncie.
 
 ## Pomiar odczytów świata
 
@@ -53,7 +95,7 @@ Wątek zachowuje tablicę wyszukiwania ścian i czyści tylko użyte wpisy.
 
 ## Lot i doczytywanie terenu
 
-W v15 zakres Y to −256…512 włącznie. Maska AO ma 13 słów po 64 bity,
+Od v15 zakres Y to −256…512 włącznie. Maska AO ma 13 słów po 64 bity,
 czyli 104 bajty na kolumnę, 33 696 bajtów na budowaną siatkę 16 × 16 z marginesem.
 Nie jest przechowywana w gotowych siatkach. Porównuj `compare_sizes` w obrębie
 jednej sesji, zwłaszcza po zmianie wysokości świata.
@@ -64,52 +106,109 @@ z 8190,5 do 7036 µs, a `edit16_us` ze 158 do 139 µs. Liczby wierzchołków
 dla trzech ziaren pozostały takie same. Pomiar nie obejmuje renderowania.
 
 ```sh
-EMBERVALE_DATA="$(mktemp -d)" target/release/embervale --smoke-test --stream-view
+python3 tools/dev.py smoke stream --release
 ```
 
 Po rozgrzewce kamera na Y=48 leci w stronę −Z o jeden blok na każdą ze 120
 klatek. Trasa ma stałą długość, a nie stałą prędkość w sekundach. Sprawdź
 `Stream` (najwięcej brakujących lub nieaktualnych siatek oraz zaległość na końcu),
 `Frame ms` (w tym p99) i `Over 90 FPS budget` (odstępy ponad 11,11 ms).
-Nie łącz z innymi trybami widoku.
+W jednym procesie używaj tylko jednego widoku. Skrypt uruchamia sceny po kolei.
 
 F3 pokazuje gotowe siatki oczekujące na przekazanie do Bevy oraz rozmiar danych
 przekazanych w próbkowanej klatce, nie transfer zmierzony na GPU. Po klatce
-dłuższej niż 16,67 ms budżet wynosi 256 KiB, poniżej 11,11 ms 640 KiB,
-w pozostałych przypadkach 384 KiB. Pierwsza siatka zawsze może przekroczyć
-limit. Pierwsze ładowanie i ekran ładowania nie ograniczają bajtów. Łącznie zadania i oczekujące
-wyniki zajmują najwyżej 8 miejsc. Kierunek widoku rozstrzyga remisy odległości.
+dłuższej niż 16,67 ms budżet wynosi 1 MiB, poniżej 11,11 ms wynosi 2 MiB,
+w pozostałych przypadkach 1,5 MiB. Budżet obejmuje geometrię terenu i wody. Pierwsza siatka zawsze może przekroczyć
+limit. Pierwsze ładowanie i ekran ładowania nie ograniczają bajtów. Zadania i oczekujące wyniki
+zajmują łącznie do 16 miejsc podczas ładowania i do 8 w czasie gry.
+Dokładne limity zależą od rozmiaru puli wątków. Kierunek widoku rozstrzyga remisy odległości.
 
 ## Pomiar renderowania
 
-Po kompilacji release skopiuj `graphics.ron` do osobnego `test_dir` i uruchom:
+Do porównań z własnymi ustawieniami użyj kopii `graphics.ron`. Jeśli nie masz
+takiego pliku, pomiń opcję `--graphics graphics.ron`, aby użyć domyślnych ustawień.
 
 ```sh
-EMBERVALE_DATA="$test_dir" target/release/embervale --smoke-test --fixed-view
+python3 tools/dev.py smoke fixed grove --release --graphics graphics.ron --shot
 ```
 
-Opcjonalnie `BLOCKCRAFT_SCREENSHOT="$test_dir/view.png"` wymusza stałą kamerę
-i zleca zrzut po pomiarze. Sprawdź, czy obie liczby w `meshes`
-są równe i czy nie ma błędów kompilacji WGSL. Porównuj naprzemiennie obie wersje
-z tym samym profilem. `Frame ms` podaje medianę, p95 i maksimum ze 120 odstępów
+Skrypt kopiuje podany plik do katalogu danych każdej sceny. Parametr `--shot`
+ustawia `BLOCKCRAFT_SCREENSHOT` na `view.png` obok `run.log`. Gra wykonuje
+180 aktualizacji i w razie potrzeby czeka do 1200 dodatkowych klatek na siatki.
+Zrzut jest zlecany po pomiarze. Gra zostaje wtedy otwarta na kolejne 60 aktualizacji.
+
+Sprawdź, czy obie liczby w `meshes` są równe i czy nie ma błędów kompilacji WGSL. Porównuj naprzemiennie obie wersje
+z tym samym profilem. `Frame ms` podaje medianę, p95, p99 i maksimum ze 120 odstępów
 między aktualizacjami, a nie czas pracy samego GPU. `Over 60 FPS budget` liczy
-odstępy dłuższe niż 1000/60 ms; nie mierzy czasu prezentacji na monitorze.
+odstępy dłuższe niż 1000/60 ms. Nie mierzy czasu prezentacji na monitorze.
 `Mesh buffers` to suma bajtów wierzchołków i indeksów unikalnych siatek, nie VRAM.
-Przy testach LOD sprawdzaj obie strony szwu: najbliższa kopia
-decyduje o szczegółach, z progami 4 i 6 chunków liczonymi między krawędziami.
+Przy testach LOD sprawdzaj obie strony szwu. Najbliższa kopia
+decyduje o szczegółach. Progi przy zbliżaniu i oddalaniu to odpowiednio
+3 i 4 chunki w profilu Wydajność oraz 4 i 6 w profilu Jakość.
+Przełączenie profilu zmienia plan siatek także bez poruszania kamerą.
 Atlas musi zachować podzielność szerokości pojedynczego pola przez 16 (pięć poziomów).
 Po dodaniu lokalnych świateł, sond, innej mgły lub zmianie parametrów materiału
-sprawdź też założenia shadera `assets/terrain.wgsl` względem `StandardMaterial`.
-`assets/terrain_depth.wgsl` obsługuje przebieg głębi i cienie chunków: zakłada
+sprawdź też założenia shadera `assets/shaders/terrain.wgsl` względem `StandardMaterial`.
+`assets/shaders/terrain_depth.wgsl` obsługuje przebieg głębi i cienie chunków. Zakłada
 białą bazę, nieprzekształcone UV atlasu i próg alfa 0,5 jak w przebiegu koloru.
 Po zmianie materiału lub dodaniu prepassu normalnych albo wektorów ruchu
-zaktualizuj również ten shader. Porównaj cienie gałązek w `--fixed-view --grove-view`
-oraz krajobraz w `--fixed-view` dla obu wartości `light_fx` z włączonymi cieniami.
+zaktualizuj również ten shader. Porównaj cienie gałązek w scenie `grove`
+oraz krajobraz w scenie `fixed` dla obu wartości `light_fx` z włączonymi cieniami.
 
-Dodaj `--profile-render` do `--smoke-test`, aby zebrać diagnostykę przebiegów Bevy
+Dodaj `--profiler` do `python3 tools/dev.py smoke fixed --release`, aby zebrać diagnostykę przebiegów Bevy
 (`elapsed_cpu`, a na obsługiwanym GPU również `elapsed_gpu`, w ms). Nie sumuj
 nakładających się przebiegów. Do porównania FPS wyłącz profiler. `camera chunks`
 liczy instancje terenu z listy `VisibleEntities` głównej kamery, nie wywołania GPU.
-Warianty stałego ujęcia: `--grove-view`, `--sun-view`. Sprawdź obie wartości
-`light_fx` w testowym katalogu. Po `tools/art.py` uruchom `python3 tools/woodland.py`
-(Pillow), aby odtworzyć paletę lasu, gałązki i mapę gęstości chmur.
+
+Do porównań biomów uruchom `python3 tools/dev.py smoke meadow lake panorama dive --release`.
+`python3 tools/dev.py smoke ranges cliffs hollow --release --shot` pokazuje
+śnieżny grzbiet, naturalną ścianę skalną i uroczysko z działającą symulacją fauny.
+Sceny `wildlife` i `shoal` ustawiają modele do oględzin. Rozmieszczenie gatunków
+w świecie sprawdzają testy `cargo test --locked life::wildlife`.
+Porównuj te same sceny i ustawienia. Widok `stream` służy do sprawdzania zaległości
+podczas ruchu. Sukces procesu oznacza zakończenie testu, a liczbę brakujących
+siatek odczytasz z wiersza `Stream`.
+
+### Nowy generator i fauna (30.12.2026)
+
+Intel Core i5-14400, Intel Graphics (RPL-S), Vulkan, release bez profilera.
+Sceny na ziarnie 0, po 120 odstępów między klatkami, 1280 × 720, FOV 45°,
+zasięg 8 chunków, cienie włączone, VSync i limit FPS wyłączone. Tabela podaje
+medianę i p95 w ms. W pierwszej serii włączono `light_fx`, w drugiej wyłączono.
+Pomiary pokazują koszt całych konfiguracji. Każda scena miała po jednym
+przebiegu w danej konfiguracji.
+
+| Scena | Wydajność, mediana | Wydajność, p95 | Jakość, mediana | Jakość, p95 |
+| --- | ---: | ---: | ---: | ---: |
+| `ranges` | 4,56 | 8,78 | 7,60 | 11,51 |
+| `cliffs` | 9,12 | 17,40 | 16,39 | 27,03 |
+| `hollow` | 10,92 | 15,87 | 21,67 | 32,37 |
+| `lake` | 11,05 | 16,25 | 26,44 | 42,80 |
+| `dive` | 9,30 | 19,15 | 25,88 | 44,49 |
+| `fixed` | 8,02 | 11,87 | 23,47 | 34,01 |
+| `grove` | 12,77 | 34,39 | 24,25 | 38,86 |
+| `stream` | 13,16 | 21,73 | 24,32 | 39,33 |
+
+W trakcie lotu na 120 bloków kolejka brakujących siatek sięgała 32 na profilu
+Wydajność i 37 na profilu Jakość. Na końcu trasy w obu przypadkach wynosiła zero.
+
+W osobnym pomiarze CPU mediana kroku fauny wyniosła 2,95 µs w miejscu startu,
+3,29 µs pod wodą i 4,52 µs w uroczysku. Na końcu serii w pobliżu kamery było
+odpowiednio 15, 22 i 16 zwierząt. Test `bench` dał dla ziaren 123, 456 i 789
+odpowiednio 32,37, 23,04 i 19,62 ms na siatki obszaru 128 × 128 z chunkami
+16 × 16. Zmiana rzeźby terenu i roślinności zmieniła też liczbę wierzchołków.
+
+### Historyczne pomiary renderowania (26.12.2026)
+
+Wyniki z sześciu logów zapisanych w commicie `44c461c`. Program działał w release
+z włączonym profilerem na Intel Graphics (RPL-S), Vulkan. Każdy pomiar obejmował
+120 odstępów po przygotowaniu 257 z 257 siatek.
+
+| Scena | Mediana (ms) | p95 (ms) | FPS |
+| --- | ---: | ---: | ---: |
+| fixed 1 | 10,31 | 11,27 | 96,67 |
+| fixed 2 | 10,35 | 11,70 | 96,43 |
+| fixed 3 | 10,76 | 14,17 | 89,36 |
+| grove | 16,55 | 17,01 | 67,83 |
+| lantern | 10,19 | 11,38 | 97,52 |
+| sun | 8,01 | 13,49 | 125,72 |

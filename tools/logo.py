@@ -1,5 +1,5 @@
 """Draw the Embervale wordmark on a pixel grid (Pillow)."""
-from pathlib import Path
+from generate import output_dir
 from PIL import Image, ImageDraw
 
 letters = {
@@ -20,4 +20,4 @@ for inset, shift, color in [(3,6,'#101d31'),(2,4,'#204256'),(1,2,'#357674'),(0,0
                     draw.rectangle((x-inset,y-inset,x+4+inset,y+5+inset),color or colors[j])
 for x,y,r in [(6,19,5),(288,32,5),(281,7,3),(10,44,2)]:
     draw.polygon([(x,y-r*2),(x+1,y-1),(x+r,y),(x+1,y+1),(x,y+r*2),(x-1,y+1),(x-r,y),(x-1,y-1)],'#8bffe3')
-image.resize((1475,295),Image.Resampling.NEAREST).save(Path(__file__).resolve().parents[1]/'assets/menu/logo.png')
+image.resize((1475,295),Image.Resampling.NEAREST).save(output_dir("ui/menu") / "logo.png")

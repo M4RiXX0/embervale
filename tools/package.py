@@ -31,14 +31,14 @@ def deb(bundle):
     icon.parent.mkdir(parents=True)
     shutil.copyfile(META / icon.name, icon)
 
-    # dpkg-shlibdeps reads the ELF symbol versions and local package database.
+    # dpkg-shlibdeps locates the package root by looking for DEBIAN.
+    control = package / 'DEBIAN/control'
+    control.parent.mkdir()
     (work / 'debian/control').write_text('Source: embervale\n\nPackage: embervale\nArchitecture: any\n')
     deps = subprocess.check_output(['dpkg-shlibdeps', '-O', binary.relative_to(work)], cwd=work, text=True)
     deps = deps.strip().removeprefix('shlibs:Depends=')
     arch = subprocess.check_output(['dpkg', '--print-architecture'], text=True).strip()
     size = subprocess.check_output(['du', '-sk', package], text=True).split()[0]
-    control = package / 'DEBIAN/control'
-    control.parent.mkdir()
     control.write_text(f'''Package: embervale
 Version: {VERSION.replace('-', '~', 1)}
 Architecture: {arch}
@@ -84,7 +84,11 @@ def main():
     with tempfile.TemporaryDirectory(dir=OUT) as tmp:
         bundle = Path(tmp) / 'Embervale'
         shutil.copytree(ROOT / 'assets', bundle / 'assets')
-        shutil.copy(ROOT / 'README.md', bundle)
+        for name in ('README.md', 'CONTRIBUTING.md', 'DESIGN.md'):
+            shutil.copy(ROOT / name, bundle)
+        (bundle / 'docs').mkdir()
+        for doc in (ROOT / 'docs').glob('*.md'):
+            shutil.copy(doc, bundle / 'docs')
         shutil.copy(binary, bundle)
         if system == 'Linux':
             subprocess.run(['strip', '--strip-unneeded', bundle / binary.name], check=True)

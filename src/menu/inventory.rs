@@ -195,7 +195,10 @@ fn panel(assets: &AssetServer, width: f32) -> impl Bundle {
         Node {
             width: px(width),
             height: px(532),
-            padding: UiRect::all(px(20)),
+            padding: UiRect {
+                top: px(14),
+                ..UiRect::all(px(20))
+            },
             border: UiRect::all(px(1)),
             justify_content: JustifyContent::SpaceBetween,
             ..column(10.)
@@ -208,13 +211,28 @@ fn cell(active: bool, width: f32, height: f32) -> impl Bundle {
         Node {
             width: px(width),
             height: px(height),
-            border: UiRect::all(px(1)),
+            border: UiRect::all(px(if active { 3 } else { 1 })),
             justify_content: JustifyContent::Center,
             ..column(3.)
         },
-        BackgroundColor(paint(active, false)),
+        BackgroundColor(if active {
+            paint(true, false)
+        } else {
+            crate::theme::SLOT
+        }),
         edge(active, false),
-        BorderRadius::all(px(10)),
+        BoxShadow::new(
+            if active {
+                crate::theme::FOCUS.with_alpha(0.55)
+            } else {
+                Color::BLACK.with_alpha(0.35)
+            },
+            px(0),
+            px(1),
+            px(1),
+            px(if active { 5 } else { 2 }),
+        ),
+        BorderRadius::all(px(4)),
     )
 }
 impl Style<'_> {
@@ -230,7 +248,7 @@ impl Style<'_> {
                 ..default()
             },
             BackgroundColor(Color::srgba(0.02, 0.03, 0.06, 0.86)),
-            BorderRadius::all(px(10)),
+            BorderRadius::all(px(4)),
             FocusPolicy::Pass,
         ))
         .with_children(|q| self.text(q, label, 13., CREAM));
@@ -273,7 +291,7 @@ impl Style<'_> {
             for i in first..first + WIDTH {
                 let marked = matches!(menu.and_then(|m|m.picked),Some(Pick::Source(j,_)) if j==i);
                 let active = i == s.selected || marked;
-                let size = if menu.is_some() { 50. } else { 60. };
+                let size = if menu.is_some() { 50. } else { 55. };
                 let mut slot = q.spawn(cell(active, size, size));
                 if menu.is_some() {
                     slot.insert((Button, Action::Belt(i), Accent(active)));
@@ -346,8 +364,8 @@ impl Style<'_> {
                             h,
                             self.locale
                                 .format("inventory.chest", &[("count", &(chest.used()))]),
-                            25.,
-                            GOLD,
+                            23.,
+                            CREAM,
                         );
                         self.button(
                             h,
@@ -397,8 +415,8 @@ impl Style<'_> {
                         h,
                         self.locale
                             .format("inventory.backpack", &[("used", &(used))]),
-                        25.,
-                        GOLD,
+                        23.,
+                        CREAM,
                     );
                     self.button(
                         h,
@@ -424,13 +442,13 @@ impl Style<'_> {
                         for b in Block::ALL.into_iter().filter(|b| b.catalog()) {
                             let active = m.picked == Some(Pick::Catalog(b));
                             q.spawn((
-                                cell(active, 37., 37.),
+                                cell(active, 31., 31.),
                                 Button,
                                 Action::Pick(b),
                                 Accent(active),
                             ))
                             .with_children(|t| {
-                                self.sprite(t, icons, b, 31.);
+                                self.sprite(t, icons, b, 28.);
                             });
                         }
                     });
@@ -495,9 +513,11 @@ pub fn hotbar(
     mut last: Local<Option<BarState>>,
 ) {
     let s = &session.stats;
-    let state =
-        (!menu.hide_hud && !session.menu && (!cursor.visible || (session.slot == 0 && s.creative)))
-            .then_some(BarState(s.pack.0[0], s.selected, s.creative));
+    let state = (!matches!(menu.page, Page::Inventory | Page::Map | Page::Editor)
+        && !menu.hide_hud
+        && !session.menu
+        && (!cursor.visible || (session.slot == 0 && s.creative)))
+        .then_some(BarState(s.pack.0[0], s.selected, s.creative));
     if *last == state {
         return;
     }
@@ -532,10 +552,10 @@ pub fn hotbar(
                     border: UiRect::all(px(1)),
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.02, 0.04, 0.08, 0.86)),
+                BackgroundColor(crate::theme::GLASS),
                 BorderRadius::all(px(13)),
-                BoxShadow::new(Color::BLACK.with_alpha(0.5), px(0), px(4), px(0), px(10)),
-                BorderColor::all(Color::srgb_u8(88, 140, 185)),
+                BoxShadow::new(Color::BLACK.with_alpha(0.5), px(0), px(4), px(0), px(4)),
+                BorderColor::all(crate::theme::LINE),
             ))
             .with_children(|q| ui.slots(q, s, &icons, 0, None, &s.pack.0[0]));
         });
@@ -593,7 +613,7 @@ mod tests {
             assert_eq!(s.stats.at(0), Some(b));
             assert!(s.stats.pack.valid());
         }
-        assert_eq!(count, 34);
+        assert_eq!(count, 42);
     }
     #[test]
     fn survival_cannot_spawn_catalog_items() {

@@ -183,7 +183,13 @@ pub fn pacing(
     } else {
         UpdateMode::reactive_low_power(Duration::from_secs_f64(1. / 30.))
     };
-    let unfocused = UpdateMode::reactive_low_power(Duration::from_millis(125));
+    // Slot zero runs bounded smoke scenes. The normal background delay
+    // would otherwise dominate their frame timings on unfocused desktops.
+    let unfocused = if session.slot == 0 {
+        UpdateMode::Continuous
+    } else {
+        UpdateMode::reactive_low_power(Duration::from_millis(125))
+    };
     if winit.focused_mode != focused || winit.unfocused_mode != unfocused {
         *winit = WinitSettings {
             focused_mode: focused,

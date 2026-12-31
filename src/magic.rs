@@ -163,12 +163,18 @@ impl Session {
             return;
         };
         let distance = (dt * 26.).min(bolt.remaining);
-        let steps = (distance * 10.).ceil().max(1.) as usize;
+        // Intersect the whole swept segment once, even for small, fast fish.
+        let animal = self
+            .encounter
+            .animal_target(world, bolt.pos, bolt.dir, distance);
+        let travel = animal.as_ref().map_or(distance, |hit| hit.distance);
+        let steps = (travel * 10.).ceil().max(1.) as usize;
+        let step = travel / steps as f32;
         for _ in 0..steps {
-            bolt.pos += bolt.dir * (distance / steps as f32);
+            bolt.pos += bolt.dir * step;
             world.settings.cross(&mut bolt.pos);
             let p = bolt.pos.floor().as_ivec3();
-            if !world.editable(p) || world.solid(p) {
+            if !world.editable(p) || world.solid_at(bolt.pos).is_some() {
                 return;
             }
             let mut d = self.encounter.pos - bolt.pos;
@@ -180,6 +186,10 @@ impl Session {
                 self.hit_spirit(bolt.damage);
                 return;
             }
+        }
+        if let Some(hit) = animal {
+            self.hit_animal(world, hit, bolt.damage);
+            return;
         }
         bolt.remaining -= distance;
         if bolt.remaining > 0. {

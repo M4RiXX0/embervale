@@ -55,7 +55,7 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, assets: 
         ..default()
     };
     for big in [false, true] {
-        let size = if big { Val::VMin(76.) } else { px(174) };
+        let size = if big { Val::VMin(76.) } else { px(144) };
         let radius = if big { px(14) } else { percent(50) };
         commands
             .spawn((
@@ -90,8 +90,8 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, assets: 
                         border: UiRect::all(px(2)),
                         ..default()
                     },
-                    BorderColor::all(Color::srgb_u8(198, 166, 105)),
-                    BackgroundColor(Color::srgb_u8(9, 24, 46)),
+                    BorderColor::all(crate::theme::LINE),
+                    BackgroundColor(crate::theme::INSET),
                     BorderRadius::all(radius),
                     BoxShadow::new(Color::BLACK.with_alpha(0.55), px(0), px(3), px(3), px(9)),
                 ))
@@ -126,7 +126,7 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, assets: 
                     ] {
                         frame
                             .spawn((
-                                BackgroundColor(Color::srgba(0.02, 0.06, 0.14, 0.89)),
+                                BackgroundColor(crate::theme::GLASS),
                                 BorderRadius::MAX,
                                 Node {
                                     position_type: PositionType::Absolute,
@@ -148,7 +148,7 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, assets: 
                                 Text::new(dir),
                                 font.clone(),
                                 TextColor(if dir == "N" {
-                                    Color::srgb_u8(255, 215, 130)
+                                    crate::theme::GOLD
                                 } else {
                                     Color::WHITE
                                 }),
@@ -167,7 +167,7 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, assets: 
                         crate::hud::plate(),
                         Node {
                             position_type: PositionType::Absolute,
-                            top: px(182),
+                            top: px(152),
                             max_width: px(190),
                             padding: UiRect::axes(px(11), px(6)),
                             column_gap: px(7),
@@ -193,6 +193,9 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, assets: 
 fn tint(b: Block, biome: Biome) -> [u8; 3] {
     match b {
         Block::Grass | Block::Tuft => match biome {
+            Biome::Marsh => [92, 136, 82],
+            Biome::Alpine => [153, 170, 116],
+            Biome::Hollow => [84, 150, 161],
             Biome::Taiga => [51, 122, 98],
             Biome::Grove => [154, 188, 77],
             Biome::Forest => [68, 137, 68],
@@ -204,7 +207,11 @@ fn tint(b: Block, biome: Biome) -> [u8; 3] {
         Block::Snow => [225, 241, 255],
         Block::Sand | Block::Sandstone => [239, 207, 137],
         Block::Dirt => [148, 103, 63],
-        Block::Stone | Block::Pebble => [145, 153, 167],
+        Block::Granite => [174, 131, 117],
+        Block::Basalt => [69, 68, 87],
+        Block::Slate => [86, 109, 133],
+        Block::Limestone => [205, 194, 162],
+        Block::Stone | Block::Pebble | Block::Flint => [145, 153, 167],
         Block::Planks => [214, 153, 77],
         Block::Bricks => [196, 85, 56],
         Block::Chest => [255, 201, 57],

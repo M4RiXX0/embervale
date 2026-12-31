@@ -1,8 +1,8 @@
 """Small original pixel sprites for Embervale menus and the HUD."""
-from pathlib import Path
+from generate import output_dir
 from PIL import Image, ImageDraw
 
-root = Path(__file__).resolve().parents[1] / "assets/ui"
+root = output_dir("ui")
 ink = "#0a1831"
 
 def canvas():
@@ -11,7 +11,9 @@ def canvas():
     draw = ImageDraw.Draw(image)
 
 def save(name):
-    image.resize((72,72), Image.Resampling.NEAREST).save(root / (name+".png"))
+    dest = root / (name + ".png")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    image.resize((72, 72), Image.Resampling.NEAREST).save(dest)
 
 def poly(points, fill, line=ink):
     draw.polygon(points, fill, line)
@@ -144,3 +146,27 @@ draw.rectangle((2,4,21,7),"#ceebf4",ink)
 for x in [9,14]:
     draw.line((x,10,x,18),"#1c496a",2)
 save("menu/trash")
+
+canvas()
+poly([(1,18),(9,3),(15,12),(18,8),(23,19)],"#778fa9")
+draw.polygon([(5,13),(9,3),(13,10),(10,8),(9,11),(8,9)],"white")
+poly([(1,15),(9,14),(15,17),(22,15),(22,21),(1,21)],"#89c55d")
+draw.line((6,16,16,19),"#c9ee82",2)
+save("hud/alpine")
+
+canvas()
+draw.ellipse((1,15,22,22),"#45c7bc",ink)
+draw.line((5,18,16,18),"#a1f5da")
+for x,y in [(6,6),(12,2),(18,5)]:
+    draw.line((x,17,x,y),"#87bc56",2)
+    draw.rectangle((x-1,y,x+1,y+6),"#b36b37",ink)
+    draw.line((x,16,x-4,10),"#cef061",2)
+save("hud/marsh")
+
+canvas()
+pine(11,22,10,"#6be3dd","#425187")
+for x,y in [(5,7),(15,4),(18,14)]:
+    draw.line((x-3,y,x+3,y),"#ce93ff",2)
+    draw.line((x,y-3,x,y+3),"#ce93ff",2)
+    draw.rectangle((x-1,y-1,x+1,y+1),"#fff5b4")
+save("hud/hollow")

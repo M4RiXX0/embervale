@@ -1,9 +1,9 @@
 """Draw scalable menu glyphs independently from the 32 px terrain atlas."""
-from pathlib import Path
+from generate import output_dir
 from math import sin, cos, pi
 from PIL import Image, ImageDraw
 
-ROOT = Path(__file__).resolve().parents[1] / 'assets' / 'menu'
+ROOT = output_dir("ui/menu")
 snow = '#fff5de'
 
 def begin():

@@ -142,7 +142,7 @@ impl Style<'_> {
             (
                 Node {
                     width: px(w),
-                    height: px(422),
+                    height: px(460),
                     padding: UiRect::all(px(24)),
                     border: UiRect::all(px(2)),
                     justify_content: JustifyContent::SpaceBetween,
@@ -165,8 +165,8 @@ impl Style<'_> {
                     } else {
                         self.locale.text("home.first")
                     },
-                    15.,
-                    GOLD,
+                    18.,
+                    CREAM,
                 );
                 self.text(
                     q,
@@ -174,8 +174,8 @@ impl Style<'_> {
                         || self.locale.text("home.create").to_owned(),
                         |(_, e)| e.display_title(self.locale),
                     ),
-                    25.,
-                    CREAM,
+                    27.,
+                    GOLD,
                 );
                 if let Some((i, _)) = recent {
                     self.button(q, self.locale.text("home.continue"), Slot(i), true, 428.);
@@ -211,7 +211,7 @@ impl Style<'_> {
                 self.button(q, self.locale.text("home.quit"), Exit, false, 428.);
             });
             row_parent.spawn(panel(268)).with_children(|q| {
-                self.text(q, self.locale.text("home.character"), 15., GOLD);
+                self.text(q, self.locale.text("home.character"), 18., CREAM);
                 self.figure(q, 161.);
                 self.text(q, self.locale.text(m.look.race.name_key()), 22., CREAM);
                 self.button(
@@ -251,14 +251,13 @@ impl Style<'_> {
         let back = Back(Page::Worlds);
         if m.page == Page::Confirm {
             let e = &m.entries[m.selected];
-            self.text(
+            self.heading(
                 p,
                 if e.trash {
                     self.locale.text("world.delete_question")
                 } else {
                     self.locale.text("world.trash_question")
                 },
-                30.,
                 Color::srgb_u8(255, 154, 124),
             );
             self.text(p, e.display_title(self.locale), 24., CREAM);
@@ -289,7 +288,7 @@ impl Style<'_> {
             return;
         }
         if m.page == Page::Rename {
-            self.text(p, self.locale.text("world.rename"), 30., GOLD);
+            self.heading(p, self.locale.text("world.rename"), GOLD);
             self.name_field(p, m);
             p.spawn(row()).with_children(|q| {
                 self.button(q, self.locale.text("common.cancel"), back, false, 210.);
@@ -297,7 +296,7 @@ impl Style<'_> {
             });
             return;
         }
-        self.text(
+        self.heading(
             p,
             format!(
                 "{}    ·    {}",
@@ -308,7 +307,6 @@ impl Style<'_> {
                 },
                 m.visible().count()
             ),
-            31.,
             GOLD,
         );
         p.spawn(row()).with_children(|q| {
@@ -350,7 +348,7 @@ impl Style<'_> {
                     padding: UiRect::all(px(9)),
                     ..row()
                 },
-                BackgroundColor(Color::srgb_u8(19, 40, 57)),
+                BackgroundColor(crate::theme::INSET),
                 BorderRadius::all(px(14)),
             ))
             .with_children(|q| {

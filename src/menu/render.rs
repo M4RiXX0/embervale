@@ -43,7 +43,9 @@ pub fn render(
     mut scale: ResMut<UiScale>,
     mut previous: Local<Option<View>>,
 ) {
-    if matches!(m.page, Page::Play | Page::Map) || (s.slot == 0 && m.page != Page::Inventory) {
+    if matches!(m.page, Page::Play | Page::Map)
+        || (s.slot == 0 && !matches!(m.page, Page::Inventory | Page::Editor))
+    {
         if previous.take().is_some() {
             for id in &roots {
                 commands.entity(id).despawn();
@@ -123,7 +125,7 @@ pub fn render(
     if s.menu || m.page == Page::Loading {
         root.insert(ImageNode::new(assets.load("ui/menu/dusk.png")));
     } else {
-        root.insert(BackgroundColor(Color::srgba(0.01, 0.025, 0.06, 0.63)));
+        root.insert(BackgroundColor(crate::theme::SCRIM));
     }
     root.with_children(|p| {
         if m.page == Page::Inventory {
@@ -138,11 +140,14 @@ pub fn render(
             }
             return;
         } else {
-            ui.image(p, "logo", 310., 62.);
+            ui.image(p, "logo", 250., 50.);
         }
         p.spawn((
             Node {
-                padding: UiRect::axes(px(28), px(23)),
+                padding: UiRect {
+                    top: px(6),
+                    ..UiRect::axes(px(28), px(24))
+                },
                 border: UiRect::all(px(1)),
                 ..column(10.)
             },

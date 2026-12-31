@@ -1,9 +1,9 @@
 """Embervale: tileable woodland palette. Run after art.py; Pillow only."""
-from pathlib import Path
+from generate import output_dir
 from random import Random
 from PIL import Image, ImageDraw, ImageChops
 
-root = Path(__file__).resolve().parents[1] / 'assets'
+root = output_dir("textures/blocks")
 rng = Random(1347)
 r = rng.randrange
 
@@ -130,4 +130,4 @@ for size, weight in [(8, 118), (16, 70), (32, 38), (64, 18), (128, 10)]:
             grid.paste(pattern, (i*size, j*size))
     layer = grid.resize((768, 768), Image.Resampling.BICUBIC).crop((256, 256, 512, 512))
     clouds = ImageChops.add(clouds, layer)
-clouds.convert('RGB').save(root / 'clouds.png')
+clouds.convert('RGB').save(output_dir("textures/environment") / 'clouds.png')

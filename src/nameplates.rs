@@ -102,7 +102,7 @@ pub fn update(
                             font_size: 14.,
                             ..default()
                         },
-                        TextColor(Color::srgb_u8(255, 235, 195)),
+                        TextColor(crate::theme::CREAM),
                     ))
                     .id();
                 let bar = commands
@@ -129,8 +129,8 @@ pub fn update(
                     .spawn((
                         Plate,
                         root,
-                        BackgroundColor(Color::srgba(0.025, 0.035, 0.065, 0.94)),
-                        BorderRadius::all(px(10)),
+                        BackgroundColor(crate::theme::GLASS),
+                        BorderRadius::all(px(6)),
                     ))
                     .add_children(&[text, track])
                     .id();
@@ -154,6 +154,20 @@ pub fn update(
             crate::life::WISP_HP.into(),
             0.62,
         );
+        if let Some(hit) = e.animal_target(&world, eye, *tf.forward(), 18.) {
+            let height = match hit.species {
+                crate::life::Species::Perch | crate::life::Species::Herring => 0.26,
+                crate::life::Species::Hare | crate::life::Species::Fox => 0.56,
+                _ => 0.86,
+            };
+            show(
+                hit.pos,
+                locale.text(hit.species.key()),
+                hit.hp.into(),
+                hit.max.into(),
+                height,
+            );
+        }
         for (tr, h) in &others {
             show(tr.translation(), &h.name, h.current, h.max, h.height);
         }

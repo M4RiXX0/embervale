@@ -566,7 +566,7 @@ fn stick_target_rotates_with_the_cutout() {
 fn small_pickups_leave_the_edges_of_the_ground_targetable() {
     let mut world = World::default();
     world.set(IVec3::ZERO, Some(Block::Dirt));
-    for block in [Block::Pebble, Block::Tuft] {
+    for block in [Block::Pebble, Block::Flint, Block::Tuft] {
         world.set(IVec3::Y, Some(block));
         let hit = |x| {
             world
@@ -575,6 +575,240 @@ fn small_pickups_leave_the_edges_of_the_ground_targetable() {
                 .0
         };
         assert_eq!(hit(0.5), IVec3::Y);
+        let edge = match block {
+            Block::Pebble => 0.28,
+            Block::Flint => 0.32,
+            _ => 0.10,
+        };
+        assert_eq!(hit(edge), IVec3::ZERO);
         assert_eq!(hit(0.02), IVec3::ZERO);
+    }
+}
+
+#[test]
+fn thin_trunk_and_branch_share_their_rendered_bounds() {
+    let mut world = World::default();
+    let top = IVec3::Y * 2;
+    let branch = IVec3::new(1, 1, 0);
+    for p in [IVec3::ZERO, IVec3::Y, top, branch] {
+        world.set(p, Some(Block::Wood));
+        world.forest.owned.insert(p, (IVec3::ZERO, 0));
+    }
+    let behind = top + IVec3::X;
+    world.set(behind, Some(Block::Stone));
+    let side = Vec3::new(-1., 2.5, 0.1);
+    let center = Vec3::new(-1., 2.5, 0.5);
+    assert_eq!(world.raycast(side, Vec3::X, 3.), Some((behind, top)));
+    assert_eq!(world.raycast(center, Vec3::X, 1.3), None);
+    assert_eq!(
+        world.raycast(center, Vec3::X, 1.4),
+        Some((top, top - IVec3::X))
+    );
+    for x in [0.9, 1.3] {
+        assert!(world.solid_at(Vec3::new(x, 1.5, 0.5)).is_some());
+        assert!(world.solid_at(Vec3::new(x, 1.85, 0.5)).is_none());
+    }
+    world.set(top, Some(Block::Wood));
+    assert_eq!(
+        world.raycast(side, Vec3::X, 1.1),
+        Some((top, top - IVec3::X))
+    );
+}
+
+#[test]
+fn low_logs_use_the_hit_face_and_work_across_the_seam() {
+    let mut world = World::default();
+    world.settings.radius = 16;
+    world.set(IVec3::ZERO, Some(Block::FallenX));
+    let eye = Vec3::new(0.5, 0.95, -0.1);
+    // The ray enters from the side but strikes the top.
+    assert_eq!(
+        world.raycast(eye, Vec3::Z - Vec3::Y, 2.),
+        Some((IVec3::ZERO, IVec3::Y))
+    );
+    assert!(!world.obstructed(Vec3::new(0.5, 0.7, -1.), Vec3::Z * 3.));
+    assert!(world.obstructed(Vec3::new(0.5, 0.6, -1.), Vec3::Z * 3.));
+    let alias = IVec3::X * 16;
+    world.set(-alias, Some(Block::FallenZ));
+    let from = Vec3::new(15.5, 0.5, 0.5);
+    assert_eq!(world.raycast(from, Vec3::X, 0.6), None);
+    assert_eq!(
+        world.raycast(from, Vec3::X, 0.7),
+        Some((alias, alias - IVec3::X))
+    );
+    assert!(world.solid_at(from + Vec3::X).is_some());
+}
+
+#[test]
+fn rays_skip_corner_touches_and_blocks_behind_the_origin() {
+    let mut world = World::default();
+    world.set(IVec3::X, Some(Block::Stone));
+    let diagonal = IVec3::X + IVec3::Z;
+    let ray = |w: &World| w.raycast(Vec3::splat(0.5), diagonal.as_vec3(), 3.);
+    assert_eq!(ray(&world), None);
+    world.set(diagonal, Some(Block::Stone));
+    assert_eq!(ray(&world).unwrap().0, diagonal);
+    world.set(IVec3::ZERO, Some(Block::Stone));
+    assert_eq!(
+        world.raycast(Vec3::new(0., 0.5, 0.5), Vec3::NEG_X, 1.),
+        None
+    );
+}
+
+#[test]
+fn a_pickup_is_targetable_but_does_not_block_sight() {
+    let mut world = World::default();
+    world.set(IVec3::ZERO, Some(Block::Pebble));
+    let eye = Vec3::new(0.5, 1., 0.5);
+    assert_eq!(world.raycast(eye, Vec3::NEG_Y, 2.).unwrap().0, IVec3::ZERO);
+    assert!(!world.obstructed(eye, Vec3::NEG_Y * 2.));
+    world.set(IVec3::NEG_Y, Some(Block::Stone));
+    assert!(world.obstructed(eye, Vec3::NEG_Y * 2.));
+}
+
+#[test]
+fn exposed_strata_touch_the_surface_on_steep_terrain() {
+    // Look at the actual cliff faces in the "cliffs" smoke scene.
+    let w = World::generate(0, default());
+    let mut rocks = Vec::new();
+    let mut max_drop = 0;
+    for x in -406..=-374 {
+        for z in -610..=-586 {
+            let p = IVec2::new(x, z);
+            let col = w.ground(0, p);
+            let high = col.height.unwrap();
+            let low = w.height(0, p + IVec2::Y);
+            max_drop = max_drop.max(high - low);
+            if high >= 16 && high - low >= 5 {
+                assert!(col.block(high).is_some_and(Block::rock));
+            }
+            for y in low + 1..=high {
+                let b = col.block(y).unwrap();
+                if b.rock() && !rocks.contains(&b) {
+                    rocks.push(b);
+                }
+            }
+        }
+    }
+    assert!(max_drop >= 8);
+    assert!(rocks.len() >= 3, "{rocks:?}");
+}
+
+#[test]
+fn ranges_leave_building_space_and_form_tall_cliffs() {
+    let mut rocks = [false; 4];
+    for seed in [0, 42, 789, u32::MAX] {
+        let w = World::generate(seed, default());
+        let mut summit = (0, IVec2::ZERO);
+        let mut deepest = 0;
+        let (mut land, mut gentle, mut cliffs) = (0, 0, 0);
+        for x in (-1536..1536).step_by(9) {
+            for z in (-1536..1536).step_by(9) {
+                let p = IVec2::new(x, z);
+                let col = w.ground(seed, p);
+                let h = col.height.unwrap();
+                assert!((MIN_Y + 32..=MAX_Y - 32).contains(&h));
+                deepest = deepest.min(h);
+                if h <= SEA {
+                    continue;
+                }
+                land += 1;
+                if h > summit.0 {
+                    summit = (h, p);
+                }
+                let slope = (h - w.height(seed, p + IVec2::X)).abs();
+                cliffs += usize::from(slope >= 5);
+                gentle += usize::from(slope <= 1 && (h - w.height(seed, p + IVec2::Y)).abs() <= 1);
+                for (i, b) in [
+                    Block::Granite,
+                    Block::Basalt,
+                    Block::Limestone,
+                    Block::Slate,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    rocks[i] |= col.block(h) == Some(b);
+                }
+            }
+        }
+        println!(
+            "seed {seed}: summit {summit:?}, bed {deepest}, land {land}, gentle {gentle}, cliffs {cliffs}"
+        );
+        assert!(summit.0 > 250 && deepest < -30);
+        assert!(gentle * 4 > land * 3 && cliffs > 80);
+        for x in -6..=6 {
+            for z in -6..=6 {
+                assert_eq!(w.map_surface(IVec2::new(x, z)).unwrap().0, 3);
+            }
+        }
+    }
+    assert!(rocks.into_iter().all(|found| found));
+}
+
+#[test]
+fn alpine_snapshots_match_map_blocks_and_both_lods() {
+    let w = World::generate(0, default());
+    let p = IVec2::new(-825, 156);
+    let (h, b) = w.habitat(p).unwrap();
+    assert!(h > 300 && b == Biome::Peaks);
+    let top = IVec3::new(p.x, h, p.y);
+    let chunk = chunk_of(top);
+    let snap = w.mesh_snapshot(chunk);
+    assert_eq!(snap.habitat(p), Some((h, b)));
+    assert_eq!(w.map_surface(p), Some((h, w.block(top).unwrap(), b)));
+    assert!(snap.water_mesh(chunk).is_none());
+    for far in [false, true] {
+        let mesh = snap.build_mesh::<CHUNK>(chunk, far);
+        let vertices = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        assert!(vertices.iter().any(|v| v[1] == (h + 1) as f32));
+        assert!(
+            vertices
+                .iter()
+                .all(|v| (MIN_Y as f32..=(MAX_Y + 1) as f32).contains(&v[1]))
+        );
+        assert_eq!(
+            mesh.count_vertices(),
+            w.build_mesh::<CHUNK>(chunk, far).count_vertices()
+        );
+    }
+}
+
+#[test]
+fn terrain_beyond_the_start_has_building_plots() {
+    for seed in [0, 42, 123, 789, u32::MAX] {
+        let w = World::generate(seed, default());
+        let mut plots = 0;
+        for x in (-512..512).step_by(32) {
+            for z in (-512..512).step_by(32) {
+                let p = IVec2::new(x, z);
+                let Some((h, Biome::Meadow)) = w.habitat(p) else {
+                    continue;
+                };
+                if p.length_squared() < 128 * 128 {
+                    continue;
+                }
+                let mut low = h;
+                let mut high = h;
+                let gentle = (-5..=5).all(|dx| {
+                    (-5..=5).all(|dz| {
+                        let col = w.cached_ground(seed, p + IVec2::new(dx, dz));
+                        let y = col.height.unwrap();
+                        low = low.min(y);
+                        high = high.max(y);
+                        high - low <= 2 && col.block(y) == Some(Block::Grass)
+                    })
+                });
+                if gentle {
+                    plots += 1;
+                }
+            }
+        }
+        println!("seed {seed}: {plots} gentle 11x11 meadow plots");
+        assert!(plots >= 12);
     }
 }

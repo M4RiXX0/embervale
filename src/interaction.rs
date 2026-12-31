@@ -1,7 +1,7 @@
 //! Player actions and world edits. Movement runs before these systems.
 use crate::{
     Controls, Key, game, i18n, life, loot, menu, player, target,
-    world::{Block, World},
+    world::{Block, Hitbox, World},
 };
 use bevy::prelude::*;
 
@@ -154,6 +154,7 @@ fn cutting_and_chopping_are_separate_and_atomic() {
     stats.pack.insert(Block::Dirt, 5000);
     let hit = IVec3::Y * 2;
     let n = world.timber(hit).unwrap();
+    let expected = world.wood_yield(hit).unwrap();
     fell_tree(&mut stats, &mut world, hit, Vec3::X).unwrap();
     assert_eq!(world.block(hit), None);
     assert_eq!(world.block(IVec3::Y), Some(Block::Birch));
@@ -193,9 +194,10 @@ fn cutting_and_chopping_are_separate_and_atomic() {
             .map(|s| s.count)
             .sum::<u8>()
     };
-    assert_eq!(count(Block::Birch), n);
+    assert!(expected > 0 && expected < n);
+    assert_eq!(count(Block::Birch), expected);
     assert_eq!(count(Block::BirchSapling), 1);
-    for b in [Block::Bark, Block::BirchLeaves, Block::Stick] {
+    for b in [Block::Bark, Block::BirchLeaves, Block::Stick, Block::Branch] {
         assert!(count(b) > 0);
     }
 }
@@ -257,13 +259,20 @@ pub fn edit_blocks(
         return;
     }
 
+    let swinging = s.encounter.strike.is_some();
     if life::interact(&mut s, &world, camera, &mouse) {
+        aim.0 = None;
+        return;
+    }
+    // A held swing must not mine the block behind a fleeing or killed animal.
+    if swinging && pressed && !mouse.just_pressed(MouseButton::Left) {
+        *release = true;
         aim.0 = None;
         return;
     }
     if let Some((index, level, point)) = world.down_hit(camera.translation, *camera.forward(), 6.) {
         aim.0 = None;
-        aim.1 = Some((index, world.forest.down[index].logs()));
+        aim.1 = Some((index, world.forest.down[index].wood_yield()));
         if s.stats.creative {
             if mouse.just_pressed(MouseButton::Left) {
                 chop(&mut s.stats, &mut world, index, level, point).unwrap();
@@ -316,10 +325,10 @@ pub fn edit_blocks(
         aim.0 = None;
         return;
     }
-    let ray = world.raycast(camera.translation, *camera.forward(), 6.);
+    let ray = world.target(camera.translation, *camera.forward(), 6.);
     if !s.stats.creative && mouse.just_pressed(MouseButton::Right) {
-        if let Some((hit, _)) = ray
-            && world.block(hit).is_some_and(|b| b.fruit().is_some())
+        if let Some((hit, _, block)) = ray
+            && block.fruit().is_some()
         {
             match world.pick_berries(hit, &mut s.stats.pack) {
                 Ok(()) => {
@@ -331,18 +340,17 @@ pub fn edit_blocks(
             return;
         }
         if s.stats.at(s.stats.selected).is_some_and(Block::food)
-            && !ray.is_some_and(|(hit, _)| world.block(hit) == Some(Block::Chest))
+            && !matches!(ray, Some((_, _, Block::Chest)))
         {
             let msg = s.stats.eat_berries();
             s.notify(msg);
             return;
         }
     }
-    let Some((hit, empty)) = ray else {
+    let Some((hit, empty, block)) = ray else {
         aim.0 = None;
         return;
     };
-    let block = world.block(hit).unwrap();
     aim.0 = Some((hit, block));
     if s.stats.creative && mouse.just_pressed(MouseButton::Middle) {
         s.stats.pick(block);
@@ -362,24 +370,24 @@ pub fn edit_blocks(
             }
             return;
         }
-        if world.editable(empty)
-            && world.block(empty).is_none()
-            && !player::overlaps(camera.translation, empty, player.lowering())
-        {
+        if world.editable(empty) && world.block(empty).is_none() {
             let Some(item) = s.stats.at(s.stats.selected).filter(|b| {
                 b.placeable() || b.sapling() || b.flora() || (s.stats.creative && b.gather())
             }) else {
                 return;
             };
+            if player::body_at(camera.translation, player.lowering())
+                .overlaps(Hitbox::placed(empty, item))
+            {
+                return;
+            }
             if item.sapling() {
                 if let Err(msg) = world.plant_tree(empty, item) {
                     s.notify(msg);
                     return;
                 }
             } else {
-                if item.gather()
-                    && (!world.solid(empty - IVec3::Y) || world.submerged(empty.as_vec3()))
-                {
+                if item.gather() && !world.supports_gatherable(empty, item) {
                     return;
                 }
                 world.set(empty, Some(item));
@@ -433,7 +441,7 @@ pub fn edit_blocks(
             };
             let duration = match block {
                 b if b.log() || b.fallen() => 2.7,
-                Block::Stone | Block::Bricks | Block::Sandstone => 1.55,
+                b if b.rock() || matches!(b, Block::Bricks | Block::Sandstone) => 1.55,
                 Block::Planks | Block::Chest => 1.05,
                 b if b.leaf() => 0.6,
                 b if b.gather() => 0.1,
@@ -481,13 +489,14 @@ pub fn edit_blocks(
                     &mut s.stats,
                     &world,
                     hit.as_vec3() + Vec3::splat(0.5),
-                    &[(Block::Wood, 1), (Block::Stick, 1), (Block::Bark, 1)],
+                    &[(Block::Wood, 1), (Block::Branch, 1), (Block::Bark, 1)],
                 )
             {
                 s.notify("error.drop_limit");
                 return;
             }
 
+            let item = world.single_drop(canonical, block);
             if block == Block::Tuft && s.stats.remaining(canonical).is_some() {
                 match s.stats.harvest(canonical) {
                     Ok(true) => {
@@ -500,13 +509,8 @@ pub fn edit_blocks(
                         return;
                     }
                 }
-            } else if !block.fallen() && s.stats.pack.insert(block, 1) != 0 {
-                if !loot::spill(
-                    &mut s.stats,
-                    &world,
-                    hit.as_vec3() + Vec3::splat(0.5),
-                    block,
-                ) {
+            } else if !block.fallen() && s.stats.pack.insert(item, 1) != 0 {
+                if !loot::spill(&mut s.stats, &world, hit.as_vec3() + Vec3::splat(0.5), item) {
                     s.notify("play.full");
                     return;
                 }

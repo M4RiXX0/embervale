@@ -1,6 +1,6 @@
 //! Sea and lake water. A separate transparent surface lets the bed remain
 //! visible, and keeps water out of the solid voxel and shadow passes.
-use super::{CHUNK, SEA, World};
+use super::{CHUNK, Generator, SEA, World};
 use bevy::{
     mesh::Indices,
     prelude::*,
@@ -10,7 +10,7 @@ use bevy::{
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
 pub struct Surface {
     #[uniform(0)]
-    pub speed: f32,
+    pub wake: Vec4,
 }
 impl Material for Surface {
     fn fragment_shader() -> bevy::shader::ShaderRef {
@@ -21,11 +21,29 @@ impl Material for Surface {
     }
 }
 
+/// Only change the shared water material when a swimmer disturbs the surface.
+pub fn update_wake(
+    materials: Res<crate::TerrainMaterial>,
+    mut water: ResMut<Assets<Surface>>,
+    player: Single<(&crate::player::Player, &Transform)>,
+    session: Res<crate::game::Session>,
+) {
+    let (state, camera) = *player;
+    let wake = if session.menu {
+        Vec4::ZERO
+    } else {
+        state.wake(camera.translation)
+    };
+    if water.get(&materials.2).is_some_and(|s| s.wake != wake) {
+        water.get_mut(&materials.2).unwrap().wake = wake;
+    }
+}
+
 impl World {
     /// Depth of a natural water column. Placing a block displaces water;
     /// removing it opens the cell again. Excavations on dry land stay dry.
     fn water_bed(&self, pos: IVec2) -> Option<(IVec2, i32)> {
-        if !self.biomes {
+        if self.generator == Generator::Legacy {
             return None;
         }
         let p = self
@@ -37,7 +55,12 @@ impl World {
             return None;
         }
         if let Some(edits) = self.edits.get(&p) {
-            while edits.get(&bed) == Some(&None) {
+            // Planting in an excavated cell replaces the excavation edit.
+            // Only solid blocks can raise the bed again.
+            while edits
+                .get(&bed)
+                .is_some_and(|cell| !cell.is_some_and(super::Block::placeable))
+            {
                 bed -= 1;
             }
         }
@@ -77,7 +100,7 @@ impl World {
     }
 
     pub fn water_mesh(&self, chunk: IVec2) -> Option<Mesh> {
-        if !self.biomes {
+        if self.generator == Generator::Legacy {
             return None;
         }
         let base = chunk * CHUNK;

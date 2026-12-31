@@ -1,10 +1,9 @@
 """Draw original small item sprites on a 24 px grid, without antialiasing."""
-from pathlib import Path
+from sprites import item_sprite
+from generate import output_dir
 from PIL import Image, ImageDraw, ImageFilter
 
-ROOT = Path(__file__).resolve().parents[1] / 'assets'
-OUT = ROOT / 'items'
-OUT.mkdir(exist_ok=True)
+OUT = output_dir("textures/items")
 ink = '#191628'
 wood = ['#542f30', '#934e31', '#d9823e', '#ffc777']
 stone = ['#34415c', '#607799', '#a8bed0', '#e7f7ff']
@@ -19,12 +18,12 @@ def start():
     draw = ImageDraw.Draw(im)
 
 
-def save(name, root=OUT):
+def save(name):
     mask = im.getchannel('A').filter(ImageFilter.MaxFilter(3))
     tile = Image.new('RGBA', im.size, ink)
     tile.putalpha(mask)
     tile.alpha_composite(im)
-    tile.resize((32, 32) if root == ROOT else (96, 96), Image.Resampling.NEAREST).save(root / (name+'.png'))
+    item_sprite(tile).save(OUT / (name+'.png'))
 
 
 def line(points, color, size=1):
@@ -94,7 +93,7 @@ for i, part in enumerate(['pick_head','axe_head','spade_head','sword_blade','kni
     im = im.crop(box)
     side = max(im.size)+4
     pad = Image.new('RGBA',(side,side)); pad.alpha_composite(im,((side-im.width)//2,(side-im.height)//2)); im = pad
-    save(part, ROOT)
+    save(part)
 
 start()
 for offset in (3,0):
@@ -106,7 +105,7 @@ for offset in (3,0):
     for x,y in [(4,6),(7,3),(12,2),(16,3),(19,6),(19,10),(15,13),(8,13),(4,10)]:
         line([(x,y+offset),(x+1,y+offset+2)],wood[1]);rect(x-1,y+offset,1,1,'#ffe79d')
 line([(17,14),(20,18),(20,21)],wood[0],4);line([(17,14),(20,18),(20,21)],gold,2)
-rect(8,12,6,8,wood[0]);rect(9,12,4,8,wood[2]);rect(10,12,2,8,wood[3]);line([(8,17),(13,14)],wood[1]);save('rope',ROOT)
+rect(8,12,6,8,wood[0]);rect(9,12,4,8,wood[2]);rect(10,12,2,8,wood[3]);line([(8,17),(13,14)],wood[1]);save('rope')
 
 for layer, palette in enumerate([cloth,wood,stone]):
     d,m,l,h=palette
@@ -135,3 +134,91 @@ for layer, palette in enumerate([cloth,wood,stone]):
             for x,y in [(3,6),(13,4)]:
                 rect(x+2,y,6,13,d);rect(x,y+9,8,6,d);rect(x+2,y,5,12,m);rect(x,y+9,6,4,l);rect(x+2,y,6,2,l);rect(x+2,y+5,6,2,wood[0]);rect(x+3,y+5,2,2,gold);rect(x+1,y+9,4,1,h)
         save('wear'+str(layer*4+slot))
+
+# Hunting materials use the same dark outline and pixel grid as the tools.
+cream = '#fff2ca'
+ivory = '#e7cc9d'
+umber = '#9b6849'
+start()
+draw.ellipse((2, 6, 16, 20), '#892841')
+poly([(6, 8), (13, 3), (18, 3), (21, 6), (21, 11), (15, 17), (8, 18)], '#ad3849')
+poly([(2, 12), (4, 8), (13, 3), (18, 3), (21, 6), (19, 10), (13, 16),
+      (7, 17), (3, 15)], '#ffd0a1')
+poly([(4, 12), (5, 9), (12, 5), (14, 8), (12, 13), (8, 15), (5, 14)], '#df4954')
+draw.ellipse((14, 4, 19, 9), '#ca394e')
+line([(6, 10), (9, 8), (11, 9)], '#ff8b79')
+rect(4, 12, 2, 2, '#fa6866')
+line([(13, 5), (15, 9), (12, 14)], cream)
+save('raw_meat')
+
+start()
+outline = [(3, 4), (7, 2), (10, 5), (14, 5), (17, 2), (21, 5), (18, 10),
+           (18, 14), (21, 18), (17, 21), (13, 18), (10, 18), (6, 21),
+           (2, 17), (6, 13), (6, 9)]
+poly(outline, '#7b3b2b')
+poly([(x, y-1 if y > 6 else y) for x, y in outline], '#bc602e')
+line(outline[:7], '#ffbb64')
+line([(6, 18), (9, 15), (13, 15), (16, 16)], '#8b452e', 2)
+line([(8, 12), (8, 8), (10, 7), (13, 7)], '#e88e47', 2)
+rect(15, 10, 2, 1, wood[1])
+save('hide')
+
+start()
+line([(6, 17), (17, 6)], umber, 5)
+line([(6, 16), (16, 6)], ivory, 4)
+line([(6, 15), (15, 6)], cream, 2)
+for x, y in [(5, 15), (9, 19), (15, 5), (19, 9)]:
+    draw.ellipse((x-3, y-3, x+2, y+2), umber)
+    draw.ellipse((x-3, y-3, x+2, y+1), ivory)
+    rect(x-2, y-2, 3, 2, cream)
+save('bone')
+
+start()
+poly([(3, 13), (5, 6), (9, 3), (15, 3), (19, 6), (21, 14), (18, 12),
+      (19, 18), (16, 16), (14, 21), (11, 18), (8, 21), (7, 16),
+      (3, 18), (5, 12)], '#532d34')
+for x, y, shade in [(6, 11, '#b85b39'), (10, 14, '#d1713e'), (15, 13, '#ad5036'),
+                    (11, 9, '#e48844'), (16, 8, '#d36b38'), (7, 7, '#ec9148'),
+                    (12, 5, '#ffc576')]:
+    poly([(x-2, y+5), (x-2, y), (x, y-2), (x+2, y), (x+1, y+3)], shade)
+    line([(x-2, y+1), (x, y-1)], '#ffce80')
+save('fur')
+
+start()
+poly([(2, 14), (6, 11), (10, 13), (15, 12), (19, 7), (21, 2),
+      (21, 10), (18, 16), (12, 20), (6, 21)], umber)
+poly([(5, 13), (11, 13), (16, 11), (21, 2), (20, 10), (16, 15),
+      (10, 18), (7, 18)], ivory)
+line([(7, 13), (13, 13), (17, 10), (20, 6)], cream, 2)
+line([(3, 14), (6, 15), (8, 20)], '#784135', 3)
+save('tusk')
+
+start()
+poly([(3, 17), (7, 12), (11, 8), (12, 4), (15, 2), (19, 2),
+      (21, 5), (20, 10), (18, 6), (16, 7), (13, 16), (9, 21)], '#392c3a')
+line([(4, 17), (11, 10), (14, 4), (18, 3), (20, 6)], '#97715f', 3)
+line([(4, 16), (10, 10), (13, 4), (16, 2), (19, 3)], ivory)
+for x, y in [(6, 14), (8, 12), (10, 10), (12, 8)]:
+    line([(x, y), (x+4, y+3)], '#66433c', 2)
+save('horn')
+
+start()
+poly([(2, 4), (7, 9), (13, 6), (18, 7), (21, 11), (19, 15), (12, 16),
+      (8, 14), (3, 19), (4, 12)], '#276773')
+poly([(4, 10), (9, 10), (13, 7), (17, 8), (20, 11), (16, 14),
+      (10, 14), (7, 12), (4, 15)], '#5db8c6')
+line([(9, 13), (13, 15), (18, 14), (20, 12)], '#c1f3ea', 2)
+poly([(10, 8), (9, 4), (15, 6)], '#3e8096')
+poly([(9, 13), (12, 18), (14, 15)], '#34778b')
+line([(15, 8), (14, 11), (16, 14)], '#39768a')
+rect(16, 9, 3, 3, cream)
+rect(17, 10, 2, 2, ink)
+save('raw_fish')
+
+start()
+for x, y in [(7, 6), (15, 7), (11, 13)]:
+    poly([(x-4, y), (x, y-4), (x+4, y), (x+3, y+5), (x, y+7), (x-4, y+4)], '#284368')
+    poly([(x-3, y), (x, y-3), (x+3, y), (x+2, y+4), (x, y+5), (x-3, y+3)], '#51b6c3')
+    line([(x-2, y+2), (x, y+4), (x+2, y+2)], '#b3f4dc', 2)
+    rect(x, y, 2, 1, '#f2ffea')
+save('scales')

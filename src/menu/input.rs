@@ -116,7 +116,11 @@ pub fn input(
         if !state.is_changed() {
             continue;
         }
-        bg.0 = paint(style.0, hover);
+        bg.0 = if matches!(a, Action::Belt(_) | Action::Pick(_)) && !style.0 && !hover {
+            crate::theme::SLOT
+        } else {
+            paint(style.0, hover)
+        };
         *border = edge(style.0, hover);
         if *state == Interaction::Pressed {
             action = Some(*a);

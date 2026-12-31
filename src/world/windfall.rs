@@ -16,6 +16,18 @@ pub struct DownTree {
 }
 
 impl DownTree {
+    // Keep the original local level when chopping from either end or reloading.
+    fn timber_piece(offset: IVec3) -> bool {
+        offset.xz() == IVec2::ZERO && offset.y % 2 == 0
+    }
+
+    pub fn wood_yield(&self) -> u8 {
+        self.parts
+            .iter()
+            .filter(|(p, b)| b.log() && Self::timber_piece(*p))
+            .count() as u8
+    }
+
     pub fn logs(&self) -> u8 {
         self.parts.iter().filter(|(_, b)| b.log()).count() as u8
     }
@@ -145,21 +157,33 @@ impl DownTree {
         let last = layers.next_back().unwrap_or(first);
         let bottom = level - first <= last - level;
         let wood = self.parts[0].1;
-        let mut logs = 0;
+        let mut log = false;
+        let mut branches = 0u8;
         let mut foliage = None;
         self.parts.retain(|&(p, b)| {
             let remove = first == last || if bottom { p.y <= first } else { p.y >= last };
             if remove {
                 if b.log() {
-                    logs += 1
+                    if Self::timber_piece(p) {
+                        log = true;
+                    } else {
+                        branches += 1;
+                    }
                 } else {
                     foliage = Some(b);
                 }
             }
             !remove
         });
-        let mut drops = vec![(wood, logs), (Block::Bark, 1), (Block::Stick, logs)];
+        let mut drops = Vec::with_capacity(6);
+        if log {
+            drops.extend([(wood, 1), (Block::Bark, 1)]);
+        }
+        if branches > 0 {
+            drops.push((Block::Branch, branches.div_ceil(2)));
+        }
         if let Some(b) = foliage {
+            drops.push((Block::Stick, 1));
             drops.push((b, 1));
         }
         if self.sapling && (foliage.is_some() || self.parts.is_empty()) {
@@ -171,6 +195,15 @@ impl DownTree {
 }
 
 impl World {
+    pub fn wood_yield(&self, hit: IVec3) -> Option<u8> {
+        Some(
+            self.cut(hit, false)?
+                .iter()
+                .filter(|(p, b)| b.log() && DownTree::timber_piece(*p - hit))
+                .count() as u8,
+        )
+    }
+
     pub fn fell(&mut self, hit: IVec3, away: Vec3) -> Option<&DownTree> {
         let mut parts = self.cut(hit, true)?;
         let cut = self.settings.canonical(hit)?;
@@ -247,7 +280,8 @@ fn crown_first_across_seam_preserves_remaining_logs_and_one_sapling() {
     for _ in 0..3 {
         world.advance_forest(20., Vec3::ZERO);
     }
-    let count = world.timber(root).unwrap();
+    let count = world.wood_yield(root).unwrap();
+    assert!(count < world.timber(root).unwrap());
     let settings = world.settings;
     let tree = world.fell(root, Vec3::X).unwrap();
     let pose = tree.pose(settings, root.as_vec3());
@@ -261,6 +295,7 @@ fn crown_first_across_seam_preserves_remaining_logs_and_one_sapling() {
         .down_hit(Vec3::new(-15.5, 4., 0.5), Vec3::NEG_Y, 6.)
         .unwrap();
     assert_eq!(y, 0);
+    assert_eq!(world.forest.down[0].wood_yield(), count);
     let mut items = world.forest.down[0].split(13);
     assert!(items.contains(&(Block::SpruceSapling, 1)));
     assert!(world.valid_forest());

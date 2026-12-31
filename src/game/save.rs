@@ -13,6 +13,8 @@ pub(super) struct Save {
     pub(super) version: u8,
     #[serde(default)]
     pub(super) biomes: bool,
+    #[serde(default)]
+    pub(super) ranges: bool,
     pub(super) forest: crate::world::Forest,
     pub(super) depleted: Vec<[i32; 3]>,
     pub(super) chests: Vec<([i32; 3], Chest)>,
@@ -85,7 +87,13 @@ impl Save {
             return Err(bad());
         }
         let mut world = World::generate(save.stats.seed, settings);
-        world.biomes = save.biomes;
+        use crate::world::Generator;
+        world.generator = match (save.biomes, save.ranges) {
+            (false, false) => Generator::Legacy,
+            (true, false) => Generator::Biomes,
+            (true, true) => Generator::Ranges,
+            (false, true) => return Err(bad()),
+        };
         for &xyz in &save.depleted {
             let p = IVec3::from_array(xyz);
             if !(MIN_Y + 1..=MAX_Y).contains(&p.y)
@@ -97,6 +105,7 @@ impl Save {
             }
             world.depleted.insert(p);
         }
+        let mut waterweeds = Vec::new();
         for (xyz, b) in save.edits.drain(..) {
             let p = IVec3::from_array(xyz);
             if (b.is_some_and(|b| {
@@ -114,6 +123,16 @@ impl Save {
             {
                 return Err(bad());
             }
+            if b == Some(Block::Waterweed) {
+                waterweeds.push(p);
+            }
+        }
+        // Support may appear later in the edit list, especially after digging.
+        if waterweeds
+            .into_iter()
+            .any(|p| !world.supports_gatherable(p, Block::Waterweed))
+        {
+            return Err(bad());
         }
         let r = settings.radius as f32;
         if !(-r..r).contains(&eye.x)
@@ -188,7 +207,8 @@ impl Session {
     ) -> Save {
         Save {
             version: SAVE_VERSION,
-            biomes: world.biomes,
+            biomes: world.generator != crate::world::Generator::Legacy,
+            ranges: world.generator == crate::world::Generator::Ranges,
             forest: world.forest.clone(),
             depleted: world.depleted.iter().map(|p| p.to_array()).collect(),
             chests: self

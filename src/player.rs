@@ -1,7 +1,8 @@
 use crate::{
+    avatar::{Body, UNIT},
     controls::{CommandKey::*, Controls},
     game::Session,
-    world::{MAX_Y, MIN_Y, World},
+    world::{Hitbox, MAX_Y, MIN_Y, World},
 };
 use bevy::{input::mouse::AccumulatedMouseMotion, prelude::*, window::CursorOptions};
 
@@ -19,18 +20,26 @@ pub fn contact_shadow(
     let (tr, vis) = &mut *shadow;
     let foot = player.feet(tf);
     let start = (foot - Vec3::Y * 0.06).floor().as_ivec3();
-    let ground = (!session.menu && !menu.hide_hud)
-        .then(|| {
-            (0..=3)
-                .map(|n| start - IVec3::Y * n)
-                .find(|p| world.solid(*p))
-        })
-        .flatten();
-    let Some(block) = ground else {
+    let mut ground: Option<f32> = None;
+    if !session.menu && !menu.hide_hud {
+        for n in 0..=3 {
+            world.solid_boxes(start - IVec3::Y * n, |shape| {
+                if foot.xz().cmpge(shape.min.xz()).all()
+                    && foot.xz().cmplt(shape.max.xz()).all()
+                    && shape.max.y <= foot.y + 0.06
+                {
+                    ground = Some(ground.map_or(shape.max.y, |y| y.max(shape.max.y)));
+                }
+            });
+            if ground.is_some() {
+                break;
+            }
+        }
+    }
+    let Some(y) = ground else {
         vis.set_if_neq(Visibility::Hidden);
         return;
     };
-    let y = block.y as f32 + 1.;
     let size = (1. - (foot.y - y) * 0.25).clamp(0.25, 1.);
     tr.translation = Vec3::new(foot.x, y + 0.006, foot.z);
     tr.scale = Vec3::new(size, 1., size);
@@ -58,6 +67,35 @@ pub struct Player {
     stature: f32,
     #[serde(skip)]
     residual: Vec3,
+    #[serde(skip)]
+    swim: Swim,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Swim {
+    drift: Vec2,
+    phase: f32,
+    blend: f32,
+    splash: f32,
+}
+
+impl Swim {
+    fn steer(&mut self, target: Vec2, dt: f32) -> Vec2 {
+        // Exponential drag gives the same glide at different frame rates.
+        let rate = if target == Vec2::ZERO { 5.5 } else { 10. };
+        let response = 1. - (-rate * dt).exp();
+        let initial = self.drift;
+        self.drift = initial.lerp(target, response);
+        if self.drift.length_squared() < 0.0001 && target == Vec2::ZERO {
+            self.drift = Vec2::ZERO;
+        }
+        // Mean speed over the frame, including the acceleration phase.
+        target + (initial - target) * (response / (rate * dt).max(f32::EPSILON))
+    }
+
+    fn power(self) -> f32 {
+        (self.drift.length() / 4.2).min(1.)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -74,7 +112,9 @@ impl Player {
             - Vec3::Y * (EYE - self.lowering())
             - forward
                 * if self.rest == Rest::None {
-                    0.02 + 0.40 * (-tf.forward().y).clamp(0., 1.).powi(3)
+                    // Leave space around the reticle when the knees move forward.
+                    let lean = if self.crouched { 0.43 } else { 0.29 };
+                    0.02 + lean * (-tf.forward().y).clamp(0., 1.).powi(3)
                 } else {
                     0.24
                 }
@@ -82,6 +122,21 @@ impl Player {
     pub fn swimming(&self, world: &World, eye: Vec3) -> bool {
         !self.flying && world.submerged(eye - Vec3::Y * (1.15 - self.stature))
     }
+    pub(crate) fn wake(&self, eye: Vec3) -> Vec4 {
+        let surface = (1. - (eye.y - crate::world::SEA as f32 - 0.4).abs()).max(0.);
+        let strength = self.swim.blend * surface;
+        if strength <= 0. {
+            return Vec4::ZERO;
+        }
+        let v = self.swim.drift / 4.2;
+        Vec4::new(
+            v.x,
+            v.y,
+            self.swim.phase,
+            strength * (0.25 + 0.75 * self.swim.power() + self.swim.splash),
+        )
+    }
+
     pub fn lowering(&self) -> f32 {
         self.stature + self.pose_drop()
     }
@@ -139,33 +194,68 @@ fn bounds(eye: Vec3, lowering: f32) -> (Vec3, Vec3) {
     )
 }
 
-pub fn overlaps(eye: Vec3, block: IVec3, lowering: f32) -> bool {
+// Permit contact with a face without treating floating-point noise as overlap.
+pub(crate) fn body_at(eye: Vec3, lowering: f32) -> Hitbox {
     let (min, max) = bounds(eye, lowering);
-    let b = block.as_vec3();
-    min.x < b.x + 1.
-        && max.x > b.x
-        && min.y < b.y + 1.
-        && max.y > b.y
-        && min.z < b.z + 1.
-        && max.z > b.z
+    let margin = Vec3::splat(0.0001);
+    Hitbox {
+        min: min + margin,
+        max: max - margin,
+    }
 }
 
-pub fn collides(world: &World, eye: Vec3, lowering: f32) -> bool {
-    let (min, max) = bounds(eye, lowering);
-    let min = (min + Vec3::splat(0.0001)).floor().as_ivec3();
-    let max = (max - Vec3::splat(0.0001)).floor().as_ivec3();
-    for x in min.x..=max.x {
-        for y in min.y..=max.y {
-            for z in min.z..=max.z {
-                if world.settings.canonical(IVec3::new(x, y, z)).is_none()
-                    || world.solid(IVec3::new(x, y, z))
-                {
-                    return true;
+pub fn overlaps(eye: Vec3, block: IVec3, lowering: f32) -> bool {
+    body_at(eye, lowering).overlaps(Hitbox::cube(block))
+}
+
+fn obstacles(world: &World, area: Hitbox, mut emit: impl FnMut(Hitbox)) {
+    let lo = area.min.floor().as_ivec3();
+    let hi = area.max.ceil().as_ivec3() - IVec3::ONE;
+    for x in lo.x..=hi.x {
+        for z in lo.z..=hi.z {
+            let outside =
+                !world.settings.wrap && world.settings.canonical(IVec3::new(x, 0, z)).is_none();
+            for y in lo.y..=hi.y {
+                let p = IVec3::new(x, y, z);
+                if outside {
+                    emit(Hitbox::cube(p));
+                } else {
+                    world.solid_boxes(p, &mut emit);
                 }
             }
         }
     }
-    false
+}
+
+pub fn collides(world: &World, eye: Vec3, lowering: f32) -> bool {
+    let body = body_at(eye, lowering);
+    let mut hit = false;
+    obstacles(world, body, |shape| hit |= body.overlaps(shape));
+    hit
+}
+
+fn stop_at_face(
+    shapes: &[Hitbox],
+    start: Vec3,
+    next: &mut Vec3,
+    axis: usize,
+    lowering: f32,
+) -> bool {
+    let body = body_at(*next, lowering);
+    let (min, max) = bounds(Vec3::ZERO, lowering);
+    let forward = next[axis] > start[axis];
+    let mut blocked = false;
+    for &shape in shapes {
+        if body.overlaps(shape) {
+            blocked = true;
+            next[axis] = if forward {
+                (shape.min[axis] - max[axis]).clamp(start[axis], next[axis])
+            } else {
+                (shape.max[axis] - min[axis]).clamp(next[axis], start[axis])
+            };
+        }
+    }
+    blocked
 }
 
 // Carry rounding errors forward, so even very small inputs accumulate at ±65536.
@@ -191,8 +281,8 @@ fn posture(world: &World, eye: &mut Vec3, state: &mut Player, duck: bool, rest: 
 }
 
 pub fn movement(
-    controls: Res<Controls>,
-    time: Res<Time>,
+    (controls, time): (Res<Controls>, Res<Time>),
+    mut nearby: Local<Vec<Hitbox>>,
     keys: Res<ButtonInput<KeyCode>>,
     options: Single<&CursorOptions>,
     world: Res<World>,
@@ -266,11 +356,61 @@ pub fn movement(
         (true, false) => FLIGHT,
         (true, true) => FAST_FLIGHT,
     };
+    // Sprint + forward follows the view underwater. Explicit vertical controls
+    // take priority, and releasing sprint restores the usual buoyancy.
+    let directed =
+        swimming && boost && down(Forward) && !down(Back) && !down(Jump) && !down(Crouch);
+    if directed {
+        let pitch = state.pitch;
+        let forward = Quat::from_rotation_y(state.yaw) * Vec3::NEG_Z;
+        wish += forward * (pitch.cos() - 1.) + Vec3::Y * pitch.sin();
+    }
     wish = wish.normalize_or_zero() * speed;
+    let dive_speed = wish.y;
+    wish.y = 0.;
+    if swimming {
+        let drift = state.swim.steer(wish.xz(), dt);
+        wish.x = drift.x;
+        wish.z = drift.y;
+        let entering = state.velocity < -5.;
+        let swim = &mut state.swim;
+        swim.blend = (swim.blend + dt * 5.).min(1.);
+        swim.phase = (swim.phase + dt * (2.6 + 5.2 * swim.power())) % std::f32::consts::TAU;
+        swim.splash = if entering {
+            1.
+        } else {
+            (swim.splash - dt * 1.8).max(0.)
+        };
+    } else {
+        state.swim.drift = Vec2::ZERO;
+        state.swim.blend = (state.swim.blend - dt * 6.).max(0.);
+        state.swim.splash = 0.;
+    }
     // Small substeps avoid tunnelling through voxels on slower frames.
     let steps = ((dt / 0.005).ceil() as usize).max(1);
     let step = dt / steps as f32;
     let vertical = speed * axis(Jump, Crouch);
+    // Fetch each voxel in this frame's swept volume once. Keep the unwrapped
+    // coordinates through all substeps so the boxes agree across a world seam.
+    let lowering = state.lowering();
+    let (min, max) = bounds(transform.translation, lowering);
+    let (down_speed, up_speed) = if state.flying {
+        (vertical, vertical)
+    } else if swimming {
+        (-4.2, 8.)
+    } else {
+        (state.velocity.min(0.) - 24. * dt, state.velocity)
+    };
+    // Include residual movement at the largest world coordinates, plus the
+    // support probe used to keep crouched players from walking off an edge.
+    let pad = Vec3::splat(1. / 64.);
+    let probe = if state.crouched { 0.25 } else { 0. };
+    let area = Hitbox {
+        min: min + (wish + Vec3::Y * down_speed).min(Vec3::ZERO) * dt - pad - Vec3::Y * probe,
+        max: max + (wish + Vec3::Y * up_speed).max(Vec3::ZERO) * dt + pad,
+    };
+    nearby.clear();
+    obstacles(&world, area, |shape| nearby.push(shape));
     for _ in 0..steps {
         state.velocity = if state.flying {
             vertical
@@ -280,10 +420,12 @@ pub fn movement(
                 8.
             } else if down(Crouch) {
                 -3.4
+            } else if directed {
+                dive_speed
             } else {
                 ((surface - transform.translation.y) * 5.).clamp(-1.5, 2.4)
             };
-            state.velocity.clamp(-4., 8.).lerp(target, step * 12.)
+            state.velocity.clamp(-4.2, 8.).lerp(target, step * 12.)
         } else {
             (state.velocity - 24. * step).max(-40.)
         };
@@ -297,14 +439,23 @@ pub fn movement(
                 continue;
             }
             next[axis] = advance(next[axis], amount, &mut state.residual[axis]);
-            world.settings.cross(&mut next);
+            let blocked = stop_at_face(&nearby, transform.translation, &mut next, axis, lowering);
             let edge = axis != 1
                 && state.crouched
                 && state.grounded
                 && !state.flying
-                && !collides(&world, next - Vec3::Y * 0.25, state.lowering());
-            if next.y > MAX_Y as f32 + 4. || edge || collides(&world, next, state.lowering()) {
+                && !nearby
+                    .iter()
+                    .any(|&shape| body_at(next - Vec3::Y * 0.25, lowering).overlaps(shape));
+            let rejected = edge || next.y > MAX_Y as f32 + 4.;
+            if !rejected {
+                transform.translation = next;
+            }
+            if blocked || rejected {
                 state.residual[axis] = 0.;
+                if swimming && axis != 1 {
+                    state.swim.drift[axis / 2] = 0.;
+                }
                 if axis == 1 {
                     if !session.stats.creative && state.velocity < -13. {
                         session
@@ -314,14 +465,12 @@ pub fn movement(
                     state.grounded = amount < 0.;
                     state.velocity = 0.;
                 }
-            } else {
-                transform.translation = next;
-                if axis == 1 {
-                    state.grounded = false;
-                }
+            } else if axis == 1 {
+                state.grounded = false;
             }
         }
     }
+    world.settings.cross(&mut transform.translation);
     if transform.translation.y < MIN_Y as f32 || session.stats.hp == 0 {
         transform.translation = world.spawn();
         **state = Player::default();
@@ -332,20 +481,32 @@ pub fn movement(
     }
 }
 
-// Human eyes are at model row 12 + 14 - 0.65. Keep the human eye height.
-const UNIT: f32 = EYE / 25.35;
-#[derive(Component)]
-pub struct Body(pub i8);
 #[derive(Default)]
 pub struct Gait {
-    model: Option<(crate::avatar::Look, crate::game::Gear)>,
     previous: Option<Vec3>,
     phase: f32,
-    amplitude: f32,
+    swing: Vec2,
+    breath: f32,
+}
+
+impl Gait {
+    fn step(&mut self, local: Vec3, dt: f32, walking: bool, crouched: bool) {
+        self.breath = (self.breath + dt * 1.7) % std::f32::consts::TAU;
+        let delta = local.xz();
+        let distance = delta.length();
+        // Ignore teleports. Cap cadence at sprint speed so the feet stay readable.
+        let target = if walking && distance > 0.0001 && distance <= SPRINT * dt + 0.01 {
+            self.phase = (self.phase + (distance * 3.6).min(dt * 22.)) % std::f32::consts::TAU;
+            let reach = if crouched { 0.24 } else { 0.44 };
+            delta / distance * reach
+        } else {
+            Vec2::ZERO
+        };
+        self.swing = self.swing.lerp(target, 1. - (-15. * dt).exp());
+    }
 }
 type OutsideAvatar = (Without<Body>, Without<crate::avatar::Arm>);
 type ArmPose<'a> = (
-    &'a mut Mesh3d,
     &'a mut Transform,
     &'a crate::avatar::Arm,
     Option<&'a mut crate::hand::RightArm>,
@@ -355,52 +516,69 @@ pub fn pose_body(
     mut arms: Query<ArmPose<'_>, Without<Body>>,
     time: Res<Time>,
     (session, menu): (Res<Session>, Res<crate::menu::Menu>),
+    cursor: Single<&CursorOptions>,
     mut gait: Local<Gait>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut parts: Query<(&Body, &mut Mesh3d, &mut Transform, &mut Visibility)>,
+    mut parts: Query<(&Body, &mut Transform, &mut Visibility)>,
 ) {
     let (tf, player) = *camera;
     let look = crate::avatar::Look {
         race: session.stats.race,
         ..menu.look
     };
-    let gear = session.stats.gear;
-    let distance = gait
-        .previous
-        .replace(tf.translation)
-        .map_or(0., |p| p.xz().distance(tf.translation.xz()))
-        .min(0.3);
-    gait.phase = (gait.phase + distance * 3.6) % std::f32::consts::TAU;
-    gait.amplitude += (if player.grounded && distance > 0.0001 {
-        0.44
-    } else {
-        0.
-    } - gait.amplitude)
-        * 0.22;
     let facing =
         Quat::from_rotation_y(tf.rotation.to_euler(EulerRot::YXZ).0 + std::f32::consts::PI);
+    if session.menu {
+        *gait = default();
+    } else {
+        let previous = gait
+            .previous
+            .replace(tf.translation)
+            .unwrap_or(tf.translation);
+        if !cursor.visible && !menu.wait_release {
+            gait.step(
+                facing.inverse() * (tf.translation - previous),
+                time.delta_secs().min(0.05),
+                player.grounded && !player.flying && player.rest == Rest::None,
+                player.crouched,
+            );
+        }
+    }
     let hip = look.legs() * UNIT;
     let forward = facing * Vec3::Z;
     let feet = player.feet(tf);
-    let stride = gait.phase.sin() * gait.amplitude;
-    for (mut mesh, mut tr, &side, right) in &mut arms {
+    let swing = gait.swing * gait.phase.sin();
+    let stride = swing.y;
+    let lateral = swing.x * 0.22;
+    let breath = gait.breath.sin();
+    let swim = player.swim;
+    let pull = swim.phase.sin();
+    let reach = 0.17 + 0.42 * swim.power();
+    let lean = swim.blend * (0.08 + 0.42 * swim.power());
+    // Arm angles are relative to the leaning torso.
+    let lift = 1.38 + lean + 0.30 * tf.rotation.to_euler(EulerRot::YXZ).1.min(0.);
+    for (mut tr, &side, right) in &mut arms {
         if session.menu {
             continue;
         }
-        if gait.model != Some((look, gear)) {
-            mesh.0 = meshes.add(look.arm(gear, side));
-            tr.translation = look.shoulder(side);
-        }
+        tr.translation = look.shoulder(side);
         if let Some(mut right) = right {
             right.stride = stride;
+            right.breath = breath;
+            right.stroke = Vec3::new(
+                swim.blend,
+                lift + pull * reach,
+                0.04 + 0.23 * swim.phase.cos(),
+            );
         } else {
-            let breath = (time.elapsed_secs() * 1.7).sin();
-            let spread = 0.21 + 0.014 * breath;
+            let spread = 0.21 + 0.014 * breath - lateral;
             let swing = -0.56 * stride - 0.12 + 0.022 * breath;
-            tr.rotation = Quat::from_rotation_z(spread) * Quat::from_rotation_x(swing);
+            let relaxed = Quat::from_rotation_z(spread) * Quat::from_rotation_x(swing);
+            let paddle = Quat::from_rotation_y(0.04 - 0.23 * swim.phase.cos())
+                * Quat::from_rotation_x(-(lift - pull * reach));
+            tr.rotation = relaxed.slerp(paddle, swim.blend);
         }
     }
-    for (part, mut mesh, mut tr, mut visibility) in &mut parts {
+    for (part, mut tr, mut visibility) in &mut parts {
         visibility.set_if_neq(if session.menu || menu.hide_hud {
             Visibility::Hidden
         } else {
@@ -409,48 +587,157 @@ pub fn pose_body(
         if session.menu {
             continue;
         }
-        if gait.model != Some((look, gear)) {
-            mesh.0 = meshes.add(look.body(gear, part.0));
-        }
-        let leg = part.0 != 0;
-        let (height, angle) = match player.rest {
-            Rest::Lying => (0.2, -std::f32::consts::FRAC_PI_2),
-            Rest::Sitting => (
-                0.13,
-                if leg {
-                    -std::f32::consts::FRAC_PI_2
+        let side = match *part {
+            Body::Torso => 0.,
+            Body::Thigh(side) | Body::Shin(side) => side as f32,
+        };
+        let (height, angle, stance, bend) = match player.rest {
+            Rest::Lying => (0.2, -std::f32::consts::FRAC_PI_2, 0., 0.),
+            Rest::Sitting => (0.13, -side.abs() * std::f32::consts::FRAC_PI_2, 0., 0.),
+            Rest::None => {
+                let height = (hip - player.pose_drop()).max(0.1);
+                // Equal-length segments project to hip * cos(bend). Lift only
+                // the recovering foot while the supporting leg stays extended.
+                let recovery = (-side * gait.swing.y * gait.phase.cos()).max(0.);
+                let bend = (height / hip).acos() + recovery * 0.55;
+                (height, side * stride, side * (0.085 + lateral), bend)
+            }
+        };
+        // Lean from the shoulders, keeping the head clear of the camera.
+        let kick = side * (swim.phase * 2.).sin() * swim.blend;
+        let angle = angle + lean + kick * 0.32;
+        let bend = bend + kick.max(0.) * 0.29;
+        let pivot = feet
+            + Vec3::Y * height
+            + forward
+                * if player.rest == Rest::Lying {
+                    1.05
                 } else {
-                    0.
-                },
-            ),
-            Rest::None => (
-                (hip - player.pose_drop()).max(0.1),
-                if leg { part.0 as f32 * stride } else { 0. },
-            ),
-        };
+                    -0.61 * lean.sin()
+                };
+        let base = facing * Quat::from_rotation_z(stance) * Quat::from_rotation_x(angle);
+        *tr = body_transform(*part, pivot, base, hip, bend);
+    }
+}
 
-        let pivot =
-            feet + Vec3::Y * height + forward * if player.rest == Rest::Lying { 1.05 } else { 0. };
-        let stance = if leg && player.rest == Rest::None {
-            0.085 * part.0 as f32
-        } else {
-            0.
-        };
-        tr.rotation = facing * Quat::from_rotation_z(stance) * Quat::from_rotation_x(angle);
-        tr.scale = Vec3::splat(UNIT);
-        if leg && player.crouched {
-            tr.scale.y *= height / hip;
+fn body_transform(part: Body, pivot: Vec3, base: Quat, hip: f32, bend: f32) -> Transform {
+    let thigh = base * Quat::from_rotation_x(-bend);
+    let half = Vec3::Y * (hip * 0.5);
+    let (rotation, offset) = match part {
+        Body::Torso => (base, base * (half * 2.)),
+        Body::Thigh(_) => (thigh, thigh * (half * 2.)),
+        Body::Shin(_) => {
+            let shin = base * Quat::from_rotation_x(bend);
+            (shin, thigh * half + shin * half)
         }
-        tr.translation = pivot - tr.rotation * (Vec3::Y * look.legs() * tr.scale.y);
-    }
-    if !session.menu {
-        gait.model = Some((look, gear));
-    }
+    };
+    Transform::from_translation(pivot - offset)
+        .with_rotation(rotation)
+        .with_scale(Vec3::splat(UNIT))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crouch_keeps_knees_connected_and_boot_scale_constant() {
+        for race in crate::avatar::Race::ALL {
+            let leg = crate::avatar::Look { race, ..default() }.legs();
+            let hip = leg * UNIT;
+            let height = hip - DUCK;
+            let joint = Vec3::Y * height;
+            let bend = (height / hip).acos();
+            let thigh = body_transform(Body::Thigh(1), joint, Quat::IDENTITY, hip, bend);
+            let shin = body_transform(Body::Shin(1), joint, Quat::IDENTITY, hip, bend);
+            let knee = Vec3::Y * (leg * 0.5);
+            assert!(
+                thigh
+                    .transform_point(knee)
+                    .abs_diff_eq(shin.transform_point(knee), 0.0001)
+            );
+            assert!(shin.translation.abs_diff_eq(Vec3::ZERO, 0.0001));
+            assert_eq!(shin.scale, Vec3::splat(UNIT));
+        }
+    }
+
+    #[test]
+    fn gait_tracks_direction_and_settles_at_the_same_rate_across_frame_rates() {
+        let simulate = |fps: i32, direction: Vec3| {
+            let mut gait = Gait::default();
+            let dt = 1. / fps as f32;
+            for _ in 0..fps {
+                gait.step(direction * WALK * dt, dt, true, false);
+            }
+            let swing = gait.swing * gait.phase.sin();
+            for _ in 0..fps / 10 {
+                gait.step(Vec3::ZERO, dt, true, false);
+            }
+            (swing, gait.swing)
+        };
+        let (forward, rest) = simulate(30, Vec3::Z);
+        let (back, slow) = simulate(120, Vec3::NEG_Z);
+        assert!(forward.y.abs() > 0.1 && forward.abs_diff_eq(-back, 0.0001));
+        assert!(rest.length() < 0.1 && rest.abs_diff_eq(-slow, 0.0001));
+        assert!(simulate(60, Vec3::X).0.abs_diff_eq(forward.yx(), 0.0001));
+        let mut gait = Gait::default();
+        gait.step(Vec3::Z * 5., 0.05, true, false);
+        assert_eq!(gait.swing, Vec2::ZERO);
+    }
+
+    #[test]
+    #[ignore = "manual release benchmark: movement over a fixed floor"]
+    fn movement_benchmark() {
+        let mut world = World::default();
+        for x in -2..=2 {
+            for z in -2..=2 {
+                world.set(IVec3::new(x, 0, z), Some(crate::world::Block::Stone));
+            }
+        }
+        let mut app = App::new();
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_millis(16));
+        let mut keys = ButtonInput::default();
+        keys.press(KeyCode::KeyD);
+        keys.press(KeyCode::KeyW);
+        app.init_resource::<Controls>()
+            .insert_resource(time)
+            .insert_resource(keys)
+            .insert_resource(world)
+            .insert_resource(Session {
+                stats: crate::game::Stats {
+                    hp: 20,
+                    ..default()
+                },
+                ..default()
+            })
+            .add_systems(Update, movement);
+        app.world_mut().spawn(CursorOptions {
+            visible: false,
+            ..default()
+        });
+        let start = Vec3::new(0.9, 1. + EYE, 0.1);
+        let id = app
+            .world_mut()
+            .spawn((Transform::from_translation(start), Player::default()))
+            .id();
+        for _ in 0..7 {
+            let t = std::time::Instant::now();
+            for frame in 0..10000 {
+                if frame % 20 == 0 {
+                    app.world_mut()
+                        .get_mut::<Transform>(id)
+                        .unwrap()
+                        .translation = start;
+                }
+                app.world_mut().run_schedule(Update);
+            }
+            let elapsed = t.elapsed().as_micros();
+            let end = app.world().get::<Transform>(id).unwrap().translation;
+            assert!((end.x - 1.91823).abs() < 0.001 && (end.y - start.y).abs() < 0.001);
+            println!("movement_us {elapsed}");
+        }
+    }
 
     fn move_frame(flying: bool, pressed: &[KeyCode], wall: bool) -> (Vec3, Player) {
         let mut app = App::new();
@@ -498,6 +785,81 @@ mod tests {
             entity.get::<Transform>().unwrap().translation - start,
             entity.get::<Player>().unwrap().clone(),
         )
+    }
+
+    #[test]
+    fn swim_glide_is_independent_of_frame_rate() {
+        let travel = |fps| {
+            let dt = 1. / fps as f32;
+            let mut swim = Swim::default();
+            let mut distance = 0.;
+            for _ in 0..fps {
+                distance += swim.steer(Vec2::X * 2.6, dt).x * dt;
+            }
+            let speed = swim.drift.x;
+            let mut glide = 0.;
+            for _ in 0..fps {
+                glide += swim.steer(Vec2::ZERO, dt).x * dt;
+            }
+            assert!(speed > 2.59 && swim.drift.x < 0.02);
+            assert!((0.4..0.5).contains(&glide));
+            distance + glide
+        };
+        assert!((travel(30) - travel(144)).abs() < 0.0001);
+    }
+
+    #[test]
+    fn swim_sprint_follows_pitch_and_jump_overrides_it() {
+        let mut app = App::new();
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_millis(16));
+        let mut keys = ButtonInput::default();
+        keys.press(KeyCode::KeyW);
+        keys.press(KeyCode::ControlLeft);
+        app.init_resource::<Controls>()
+            .insert_resource(time)
+            .insert_resource(keys)
+            .insert_resource(World::generate(0, default()))
+            .insert_resource(Session {
+                stats: crate::game::Stats {
+                    hp: 20,
+                    ..default()
+                },
+                ..default()
+            })
+            .add_systems(Update, movement);
+        app.world_mut().spawn(CursorOptions {
+            visible: false,
+            ..default()
+        });
+        let start = Vec3::new(-6., 0.55, -30.);
+        let id = app
+            .world_mut()
+            .spawn((
+                Transform::from_translation(start),
+                Player {
+                    pitch: -0.75,
+                    ..default()
+                },
+            ))
+            .id();
+        for _ in 0..20 {
+            app.update();
+        }
+        let pos = |app: &App| app.world().get::<Transform>(id).unwrap().translation;
+        let deep = pos(&app);
+        assert!(deep.y < 0. && deep.z < -30.5, "{deep:?}");
+        let player = app.world().get::<Player>(id).unwrap();
+        assert!(player.wake(start).w > 0. && player.wake(start).y < 0.);
+        assert_eq!(player.wake(start - Vec3::Y * 2.), Vec4::ZERO);
+        assert!(app.world().resource::<Session>().stats.sprinting);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Space);
+        for _ in 0..10 {
+            app.update();
+        }
+        assert!(pos(&app).y > deep.y);
     }
 
     #[test]
@@ -680,7 +1042,7 @@ mod tests {
     #[test]
     fn fast_flight_stops_before_single_block_wall() {
         let (delta, _) = move_frame(true, &[KeyCode::KeyD, KeyCode::ControlLeft], true);
-        assert!(delta.x > 0. && delta.x <= 0.5 - HALF_WIDTH);
+        assert_eq!(0.5 + delta.x + HALF_WIDTH, 1., "delta={delta:?}");
     }
     #[test]
     fn small_steps_accumulate_far_from_origin() {
@@ -716,6 +1078,24 @@ mod tests {
             0.
         ));
     }
+    #[test]
+    fn landing_and_placement_agree_on_top_of_a_log() {
+        let mut world = World::default();
+        for log in [crate::world::Block::FallenX, crate::world::Block::FallenZ] {
+            world.set(IVec3::ZERO, Some(log));
+            let start = Vec3::new(0.5, 0.75 + EYE, 0.5);
+            let mut next = start - Vec3::Y * 0.2;
+            let mut shapes = Vec::new();
+            world.solid_boxes(IVec3::ZERO, |b| shapes.push(b));
+            assert!(collides(&world, next, 0.));
+            assert!(stop_at_face(&shapes, start, &mut next, 1, 0.));
+            assert!((next.y - EYE - 0.66).abs() < 0.0001);
+            assert!(!collides(&world, next, 0.));
+            assert!(!body_at(next, 0.).overlaps(Hitbox::placed(IVec3::ZERO, log)));
+            assert!(overlaps(next, IVec3::ZERO, 0.));
+        }
+    }
+
     #[test]
     fn standing_on_surface_is_not_penetration() {
         let mut world = World::default();

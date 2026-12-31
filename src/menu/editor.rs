@@ -8,7 +8,7 @@ impl Style<'_> {
                 height: px(w * 1.5),
                 ..default()
             },
-            BackgroundColor(Color::srgb_u8(22, 45, 63)),
+            BackgroundColor(crate::theme::INSET),
             BorderRadius::all(px(8)),
             FocusPolicy::Pass,
         ));
@@ -19,7 +19,7 @@ impl Style<'_> {
         m: &Menu,
         images: &mut Assets<Image>,
     ) {
-        self.text(p, self.locale.text("editor.title"), 30., CREAM);
+        self.heading(p, self.locale.text("editor.title"), CREAM);
         p.spawn(Node {
             column_gap: px(20),
             ..row()
@@ -79,7 +79,7 @@ impl Style<'_> {
                         height: px(112),
                         ..default()
                     },
-                    BackgroundColor(Color::srgb_u8(20, 45, 70)),
+                    BackgroundColor(crate::theme::INSET),
                     BorderRadius::MAX,
                 ));
                 for (i, (heading, choices)) in crate::avatar::FEATURES.iter().enumerate() {

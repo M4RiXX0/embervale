@@ -14,7 +14,7 @@ impl Style<'_> {
             edge(on, false),
             BackgroundColor(paint(on, false)),
             bevel(self.assets),
-            BorderRadius::all(px(10)),
+            BorderRadius::all(px(5)),
             Node {
                 width: px(168),
                 height: px(43),
@@ -42,9 +42,9 @@ impl Style<'_> {
                 BorderRadius::MAX,
                 FocusPolicy::Pass,
                 BackgroundColor(if on {
-                    Color::srgb_u8(12, 203, 191)
+                    crate::theme::FOCUS
                 } else {
-                    Color::srgb_u8(5, 16, 36)
+                    crate::theme::INSET
                 }),
             ))
             .with_child((
@@ -62,7 +62,7 @@ impl Style<'_> {
 
     pub(super) fn settings(&self, p: &mut ChildSpawnerCommands, back: Page) {
         use Action::*;
-        self.text(p, self.locale.text("settings.title"), 30., GOLD);
+        self.heading(p, self.locale.text("settings.title"), GOLD);
         self.language(p);
         p.spawn(row()).with_children(|q| {
             self.button(
@@ -84,7 +84,7 @@ impl Style<'_> {
     }
     pub(super) fn create(&self, p: &mut ChildSpawnerCommands, s: &Session, m: &Menu) {
         use Action::*;
-        self.text(p, self.locale.text("home.new"), 30., GOLD);
+        self.heading(p, self.locale.text("home.new"), GOLD);
         self.name_field(p, m);
         for (title, first, second, active, action) in [
             (
@@ -172,7 +172,7 @@ impl Style<'_> {
         use Action::*;
 
         let g = m.pending;
-        self.text(p, self.locale.text("graphics.title"), 30., GOLD);
+        self.heading(p, self.locale.text("graphics.title"), GOLD);
         p.spawn(row()).with_children(|q| {
             for (name, mode) in [
                 (self.locale.text("graphics.window"), Screen::Window),
@@ -352,7 +352,7 @@ impl Style<'_> {
     pub(super) fn bindings(&self, p: &mut ChildSpawnerCommands, m: &Menu, back: Page) {
         use Action::*;
 
-        self.text(p, self.locale.text("home.controls"), 32., GOLD);
+        self.heading(p, self.locale.text("home.controls"), GOLD);
         self.text(
             p,
             if m.capture.is_some() {

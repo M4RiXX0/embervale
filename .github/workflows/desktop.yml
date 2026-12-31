@@ -38,11 +38,5 @@ jobs:
           key: cargo-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
 
       # Development CI: no release builds, installers or distributable packages.
-      - name: Check formatting
-        run: cargo fmt --check
-
-      - name: Run tests
-        run: cargo test --locked
-
-      - name: Run Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Check formatting, tools, tests and Clippy
+        run: python3 tools/dev.py check

@@ -2,7 +2,8 @@
 use super::*;
 use crate::game::{Layer, tool, tool_count};
 
-const PAGES: [std::ops::Range<usize>; 7] = [0..5, 5..10, 10..15, 15..20, 0..4, 0..4, 0..4];
+// Keep the original recipe indices used by the crafting shortcuts.
+const RECIPE_PAGES: [[usize; 6]; 2] = [[0, 1, 2, 3, 4, 10], [5, 6, 7, 8, 9, 11]];
 impl Style<'_> {
     pub(super) fn sidebar(
         &self,
@@ -115,7 +116,16 @@ impl Style<'_> {
                 });
             }
         });
-        p.spawn(column(4.)).with_children(|q| {
+        p.spawn((
+            Node {
+                width: px(380),
+                padding: UiRect::vertical(px(6)),
+                ..column(4.)
+            },
+            BackgroundColor(crate::theme::INSET),
+            BorderRadius::all(px(5)),
+        ))
+        .with_children(|q| {
             self.text(
                 q,
                 self.locale.format(
@@ -162,7 +172,7 @@ impl Style<'_> {
             Layer::Iron.key(),
         ];
         let first = if s.creative { 4 } else { 0 };
-        let count = PAGES.len() - first;
+        let count = titles.len() - first;
         p.spawn(row()).with_children(|q| {
             self.button(
                 q,
@@ -193,7 +203,7 @@ impl Style<'_> {
                     ..row()
                 })
                 .with_children(|tabs| {
-                    for j in first..PAGES.len() {
+                    for j in first..titles.len() {
                         tabs.spawn((
                             Node {
                                 width: px(22),
@@ -225,8 +235,12 @@ impl Style<'_> {
                 Color::srgb_u8(255, 154, 124)
             }
         };
-        p.spawn(column(7.)).with_children(|list| {
-            for id in PAGES[page].clone() {
+        let recipes_on_page = RECIPE_PAGES.get(page);
+        let rows = recipes_on_page
+            .map_or_else(|| if page < 4 { tool_count() } else { 4 }, |ids| ids.len());
+        let gap = if page < 2 { 3. } else { 7. };
+        p.spawn(column(gap)).with_children(|list| {
+            for id in 0..rows {
                 if page >= 4 {
                     let layer = Layer::ALL[page - 4];
                     let (n, rope) = layer.cost(id);
@@ -280,7 +294,9 @@ impl Style<'_> {
                             }
                         },
                     );
-                } else if let Some(&(input, n, out, qty)) = recipes().get(id) {
+                } else if let Some(ids) = recipes_on_page {
+                    let id = ids[id];
+                    let (input, n, out, qty) = recipes()[id];
                     let mut trial = s.pack;
                     self.list_entry(list, Action::Craft(id), trial.craft(id).is_ok(), |q| {
                         q.spawn(row()).with_children(|t| {
@@ -308,7 +324,7 @@ impl Style<'_> {
                         );
                     });
                 } else {
-                    let i = (id - recipes().len()) % tool_count();
+                    let i = id;
                     let basic = page == 2;
                     let definition = tool(i);
                     let (part, n) = if basic {

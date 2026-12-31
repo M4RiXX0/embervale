@@ -1,81 +1,68 @@
-# Embervale: założenia gry
+# Embervale — założenia gry
 
-Voxelowe RPG fantasy w klimacie anime, w którym z przyjaciółmi budujemy bazę
-i maszyny, składamy broń i razem schodzimy do dungeonów.
+Chcemy grać ze znajomymi w voxelowe RPG fantasy w klimacie anime. Wspólnie
+budujemy bazę i maszyny, składamy broń z części i schodzimy coraz głębiej
+do dungeonów. Gra ma zastąpić modpacki do Minecrafta, w które gramy razem.
 
-Ma zastąpić modpacki do Minecrafta, w które gramy: jak Minecraft, z techniką
-w stylu Create i Immersive Engineering, bronią z części w duchu Tinkers'
-Construct, podstawami magii i różnymi rasami.
+To docelowy kierunek projektu. [Przewodnik gracza](docs/rozgrywka.md)
+opisuje funkcje dostępne w obecnym, jednoosobowym prototypie.
 
-To opis celu, nie obecnego stanu gry.
+## Zasady projektowe
 
-## Zasady, których nie łamiemy
+1. **Technika i magia są niezależne.** Gracz może rozwijać jedną ścieżkę albo obie.
+2. **Magia nie zdobywa ani nie przetwarza surowców.** Zaklęcia nie służą do
+   kopania, przetapiania ani wytwarzania przedmiotów.
+3. **Technika nie zastępuje magii.** Wykluczamy maszyny leczące, tarcze
+   energetyczne i broń samodzielnie rzucającą zaklęcia. Dopuszczamy mikstury lecznicze.
+4. **Zaklęcia nie zmieniają terenu.** Nie niszczą ani nie stawiają bloków.
+5. **Sojusznicy są bezpieczni.** Gracze w jednej drużynie nie zadają sobie obrażeń.
 
-1. **Technika i magia to osobne ścieżki.** Żadna nie wymaga drugiej. Można iść
-   jedną albo obiema.
-2. **Magia nie zdobywa ani nie przetwarza materiałów.** Nie kopie, nie
-   przetapia i niczego nie wytwarza.
-3. **Technika nie zastępuje magii.** Bez maszyn leczących, tarcz energetycznych
-   i broni rzucającej zaklęcia jedynie leczącze mikstury.
-4. **Zaklęcia nie zmieniają świata.** Nie niszczą, nie stawiają.
-5. **W drużynie nie da się zranić przyjaciela.**
+## Technika i wytwarzanie
 
-## Technika
+Inspiracją są Create i Immersive Engineering. Najpierw gracz buduje urządzenia
+z napędem mechanicznym. Później rozwija tę samą gałąź, wprowadzając prąd.
+Maszyny pomagają w budowaniu, produkcji i transporcie.
 
-Inspiracje: Create i Immersive Engineering. Jedna gałąź w dwóch etapach:
-
-1. Napęd mechaniczny (energia kinetyczna).
-2. Prąd, jako rozwinięcie tej samej gałęzi.
-
-Służy do budowania, produkcji i transportu.
+Broń i narzędzia składamy etapami, w duchu Tinkers’ Construct. Przykładowo
+najpierw powstaje głowica kilofa, a potem łączymy ją z trzonkiem za pomocą
+liny lub gwoździ.
 
 ## Magia
 
-Inspiracja: Iron's Spells 'n Spellbooks. Służy do:
+Inspiracją jest Iron’s Spells ’n Spellbooks. Zaklęcia pozwalają atakować,
+osłaniać i leczyć siebie lub towarzyszy. Można też zakląć broń, aby zmienić
+jej obrażenia lub wytrzymałość w walce. Zaklinanie nie zwiększa wydobycia
+ani nie usprawnia przetwarzania materiałów.
 
-- ataku (np. kula ognia),
-- obrony (np. chwilowa bariera na sobie lub sojuszniku),
-- leczenia siebie i sojuszników,
-- zaklinania broni np jej ataku wytrzymałości itd.
+Drobne zaklęcia pomocnicze, takie jak Świetlik, mieszczą się w tych zasadach.
 
-Drobne zaklęcia pomocnicze (np. Świetlik) są dozwolone, jeśli nie łamią zasad.
-Zaklęcia broni dotyczą walki, nie zdobywania ani przetwarzania surowców.
+## Rasy, drużyny i dungeony
 
-## Wytwarzanie broni i narzędzi
+Gracz wybiera rasę postaci. W świecie spotyka przeciwników znanych z RPG
+w stylu anime, między innymi gobliny, orki i szkielety. Po wprowadzeniu trybu
+wieloosobowego gracze będą mogli tworzyć drużyny.
 
-Wytwarzanie jest wieloetapowe: najpierw części (np. obuch kilofa), potem
-łączenie ich z trzonkiem, np. za pomocą liny lub gwoździ.
+Dungeony czerpią inspirację z DanMachi. Wyprawa zaczyna się na górze.
+Kolejne piętra tworzą etapy, a im głębiej schodzi drużyna, tym silniejszych
+napotyka przeciwników.
 
-## Rasy i przeciwnicy
+Surowce zdobywamy w świecie i przetwarzamy za pomocą techniki. Za przejście
+dungeonu można dostać złoto, artefakty, wyjątkową broń lub zbroję, której
+nie da się samodzielnie wykonać. Nagrody również podlegają zasadom projektowym.
+Przykładowo artefakt nie może sam przetapiać rudy.
 
-Zamiast potworów w stylu Minecrafta czy Vintage Story przeciwnikami są rasy
-znane z anime RPG, np. gobliny, orki i szkielety. W dungeonach występują mozcniejsze moby. Gracz może wybrać rasę swojej postaci.
+Założenie dotyczące bossów mówi, że jedna ścieżka nie powinna wystarczyć do
+ich pokonania. Trzeba jeszcze pogodzić to z niezależnym rozwojem techniki i magii.
 
-## Dungeony
+## Otwarte pytania
 
-Dungeony są miejscem trudniejszych walk. Inspirowane anime takimi jak np. Danmachi (Zaczynają się od góry i idą coraz niżej im niższe piętro tym cieższe dzielą się na etapy).
-Nie są źródłem materiałów: te
-zdobywamy w świecie i przetwarzamy techniką. Nagrodą mogą być artefakty 
-złoto wyjątkowo mocna broń lub zbroja której nie sa się zrobić samemu.
-
-Nagrody też przestrzegają powyższych zasad (np. żadnego artefaktu, który sam
-przetapia rudę).
-Żadnego bossa nie powinno się dać pokonać tylko jedną ze ścieżek.
-
-## Drużyny
-
-Gracze mogą tworzyć drużyny. Sojusznicy nie zadają sobie obrażeń. Wymaga to
-trybu wieloosobowego, którego gra jeszcze nie ma.
-
-## Do ustalenia
-
-- Czy broń z dungeonu ma być mocniejsza od wytworzonej, czy równie mocna, ale
-  z unikalnym efektem?
-- Czy można w niej wymieniać części? Propozycja: nie.
-- Czy jakieś rasy mają wioski, handel i zadania, czy wszystkie spotkane są
-  wrogami?
-- Jak walczy każda rasa? Propozycja: gobliny w grupie, orki ciężkimi ciosami,
-  szkielety łukiem i tarczą.
-- Co daje każda część broni (obrażenia, szybkość, trwałość)?
-- PvP między drużynami: domyślnie włączone czy wyłączone?
-- Czy gra jest tylko dla naszej ekipy, czy też dla innych?
+- Jak zaprojektować walki z bossami dla graczy rozwijających tylko jedną ścieżkę?
+- Czy broń z dungeonu ma być mocniejsza od wytworzonej, czy równie mocna
+  i wyposażona w unikalny efekt?
+- Czy można w niej wymieniać części? Wstępnie zakładamy, że nie.
+- Jak materiał i rodzaj części wpływają na obrażenia, szybkość i trwałość broni?
+- Czy niektóre rasy mają wioski, handel i zadania? Które są wrogie?
+- Jak walczy każda rasa? Gobliny mogłyby atakować grupami, orki zadawać
+  ciężkie ciosy, a szkielety używać łuku i tarczy.
+- Czy domyślnie włączyć PvP między drużynami?
+- Czy gra ma trafić poza naszą ekipę?

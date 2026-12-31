@@ -160,7 +160,7 @@ impl Stats {
     }
     pub fn required(b: Block) -> Option<usize> {
         match b {
-            Block::Stone | Block::Sandstone | Block::Bricks => Some(0),
+            b if b.rock() || matches!(b, Block::Sandstone | Block::Bricks) => Some(0),
             b if b.log() || b.fallen() || matches!(b, Block::Planks | Block::Chest) => Some(1),
             _ => None,
         }

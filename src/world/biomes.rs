@@ -2,7 +2,7 @@
 //! top solid cell; its upper face is height + 1 in world coordinates.
 use super::*;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Deserialize)]
 pub(crate) enum Biome {
     #[default]
     Legacy,
@@ -10,6 +10,9 @@ pub(crate) enum Biome {
     Forest,
     Grove,
     Taiga,
+    Alpine,
+    Marsh,
+    Hollow,
     Peaks,
     Beach,
     Lake,
@@ -18,6 +21,9 @@ pub(crate) enum Biome {
 impl Biome {
     pub(super) fn grass_tint(self) -> [u8; 3] {
         match self {
+            Self::Marsh => [161, 206, 153],
+            Self::Hollow => [136, 205, 255],
+            Self::Alpine => [219, 231, 210],
             Self::Forest => [155, 216, 218],
             Self::Grove => [229, 255, 177],
             Self::Taiga => [123, 192, 241],
@@ -29,6 +35,9 @@ impl Biome {
     }
     pub(super) fn key(self) -> &'static str {
         match self {
+            Self::Alpine => "biome.alpine",
+            Self::Marsh => "biome.marsh",
+            Self::Hollow => "biome.hollow",
             Self::Legacy => "biome.legacy",
             Self::Meadow => "biome.meadow",
             Self::Forest => "biome.forest",
@@ -42,17 +51,32 @@ impl Biome {
     }
 }
 
+// Continuous elevations let adjacent columns agree on soil and snow cover
+// even when the slope crosses an integer voxel height every other step.
+pub(super) struct Relief {
+    pub(super) elevation: f32,
+    folds: f32,
+    grain: f32,
+    basin: f32,
+    distance: f32,
+    lake: bool,
+    exposed: bool,
+}
+
 fn smooth(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
     t * t * (3. - 2. * t)
 }
 impl World {
     pub fn biome_key(&self, pos: IVec2) -> &'static str {
-        self.seed
-            .map_or(Biome::Legacy, |seed| self.cached_ground(seed, pos).biome)
-            .key()
+        self.habitat(pos).map_or(Biome::Legacy, |(_, b)| b).key()
     }
-    pub(super) fn landform(&self, seed: u32, p: IVec2, land: f32) -> (i32, Biome) {
+    pub(crate) fn habitat(&self, pos: IVec2) -> Option<(i32, Biome)> {
+        let p = self.settings.canonical(IVec3::new(pos.x, 0, pos.y))?.xz();
+        let col = self.cached_ground(self.seed?, p);
+        Some((col.height?, col.biome))
+    }
+    pub(super) fn relief(&self, seed: u32, p: IVec2, land: f32) -> Relief {
         let noise = |size, salt| self.noise(seed, p, size, salt);
         let folds = noise(28, 456);
         let grain = noise(10, 789);
@@ -64,7 +88,46 @@ impl World {
         let mut h = coast.min(6. + basin * 15. + land.max(0.) * 19.);
         let mut lake = coast > -1.;
         // The first few steps are level and dry for all seeds, including tiny worlds.
-        h = (3. + grain * 0.9).lerp(h, smooth((distance - 8.) / 29.));
+        let ranges = self.generator == Generator::Ranges;
+        let mut exposed = false;
+        if ranges {
+            let radius = self.settings.radius as f32;
+            let scale = (radius / 128.).min(1.);
+            // Reserve a flat core and ease into the coastal plain. The lake
+            // has its own smaller footprint on pocket-sized maps.
+            let clearing = (radius * 0.25).clamp(4., 10.);
+            h = 3_f32.lerp(h, smooth((distance - clearing) / (radius * 0.55).min(31.)));
+            // Lower the ocean floor away from the sand shelf.
+            h -= 38. * smooth((-land - 0.48) * 2.) * smooth((distance - 24.) / 48.) * scale;
+            // Keep the entire starter lake clear of the mountain envelope.
+            let inland = smooth((distance - 55.) / 115.) * scale;
+            if inland > 0. {
+                // A mountain belt spans several climate cells. A broad base
+                // lets ridges continue across valleys instead of forming spikes.
+                let province = noise(287, 9346);
+                let belt = smooth((province - 0.15) / 0.81) * smooth((distance - 55.) / 240.);
+                let uplift = smooth((land - 0.19) / 0.76);
+                if belt > 0. {
+                    let spine = (noise(144, 4035) + folds * 0.085).abs();
+                    let crest = smooth(1. - spine);
+                    let ridge = 1. - (folds + 0.13 * grain).abs().min(1.);
+                    let base = 0.47 + 0.53 * smooth((land + 0.8) / 1.6);
+                    h += inland * belt * base * (62. + 255. * crest + 41. * ridge + grain * 4.);
+                }
+                // Displaced layers break out in narrow scarps and isolated tors.
+                let relief = inland * uplift.max(belt * 0.55);
+                if relief > 0. {
+                    let fault = noise(43, 1821) + grain * 0.065;
+                    let ledge = smooth((fault + 0.04) / 0.08);
+                    let tor = smooth((grain + folds * 0.26 - 0.52) * 3.8);
+                    h += relief * (14. + ledge * 23. + tor * 20.) * (1. - belt * 0.65);
+                    exposed = relief > 0.12 && (fault.abs() < 0.065 || tor > 0.2);
+                }
+                exposed |= h > 72. + folds * 27.;
+            }
+        } else {
+            h = (3. + grain * 0.9).lerp(h, smooth((distance - 8.) / 29.));
+        }
         // Scale the starter lake down to a pond on compact maps.
         let scale = (self.settings.radius as f32 / 64.).min(1.);
         let at = Vec2::new((seed % 13) as f32 - 6., -31.);
@@ -73,22 +136,60 @@ impl World {
         if r < 27. && p.abs().max_element() > 3 {
             let bed = (r - 13.) * 0.53;
             let shore = bed.clamp(-7. * scale.sqrt(), 4.);
-            h = shore.lerp(h, smooth((r - 18.) / 9.));
+            let blend = smooth((r - 18.) / 9.);
+            h = if ranges {
+                h.lerp(shore, (1. - blend) * smooth((distance / scale - 9.) / 6.))
+            } else {
+                shore.lerp(h, blend)
+            };
             lake = true;
         }
-        let h = h.round() as i32;
+        Relief {
+            elevation: h,
+            folds,
+            grain,
+            basin,
+            distance,
+            lake,
+            exposed,
+        }
+    }
+
+    pub(super) fn landform(&self, seed: u32, p: IVec2) -> Column {
+        let noise = |size, salt| self.noise(seed, p, size, salt);
+        let land = noise(96, 123);
+        let Relief {
+            elevation,
+            folds,
+            grain,
+            basin,
+            distance,
+            lake,
+            exposed,
+        } = self.relief(seed, p, land);
+        let h = elevation.round() as i32;
+        let ranges = self.generator == Generator::Ranges;
+        let scale = (self.settings.radius as f32 / 64.).min(1.);
         let biome = if h < SEA - 1 {
             if lake { Biome::Lake } else { Biome::Ocean }
         } else if h <= SEA {
             Biome::Beach
-        } else if h >= 18 + (grain * 3.) as i32 {
+        } else if ranges && h >= 108 + (folds * 24. + grain * 9.) as i32 {
+            Biome::Peaks
+        } else if ranges && h >= 36 + (folds * 10.) as i32 {
+            Biome::Alpine
+        } else if !ranges && h >= 18 + (grain * 3.) as i32 {
             Biome::Peaks
         } else if distance < 10. * scale.max(0.55) {
             Biome::Meadow
         } else {
             let woods = noise(38, 772) + grain * 0.16;
             let climate = noise(46, 903);
-            if h >= 11 || climate < -0.46 {
+            if ranges && h <= 2 && basin < -0.15 && woods > -0.28 {
+                Biome::Marsh
+            } else if ranges && h < 14 && woods > 0.43 && climate < -0.14 {
+                Biome::Hollow
+            } else if h >= (if ranges { 15 } else { 11 }) || climate < -0.46 {
                 Biome::Taiga
             } else if woods < -0.08 && self.settings.radius >= 32 {
                 Biome::Meadow
@@ -98,7 +199,52 @@ impl World {
                 Biome::Forest
             }
         };
-        (h, biome)
+        // Below the foothills or on bare rock there is no need to sample
+        // adjacent elevations. Above the snow line steep slopes shed snow.
+        let drop = if ranges && h >= 16 && (!exposed || biome == Biome::Peaks) {
+            self.downhill_drop(seed, p, elevation)
+        } else {
+            0.
+        };
+        Column {
+            height: Some(h),
+            biome,
+            rocky: exposed
+                || drop > if biome == Biome::Alpine { 1.5 } else { 2.2 }
+                || biome == Biome::Peaks
+                || (ranges
+                    && match biome {
+                        Biome::Ocean => grain + folds * 0.37 > 0.32,
+                        Biome::Lake => h >= -5 && grain - folds * 0.28 > 0.46,
+                        _ => false,
+                    }),
+            strata: ranges.then(|| Strata {
+                shift: (folds * 12. + land * 22. + basin * 9.).round() as i16,
+                intrusion: (folds * 0.85 + grain * 0.15 + basin * 0.27) * 100.,
+                // Wind-scoured ribs alternate with drifts in sheltered gullies.
+                snow: (1.6 + (h as f32 - 96.).max(0.) * 0.008 + grain * 2. + folds * 3.8
+                    - basin * 1.8)
+                    .min((4.5 - drop) * 2.)
+                    .clamp(0., 6.) as u8,
+            }),
+            ..default()
+        }
+    }
+
+    fn downhill_drop(&self, seed: u32, p: IVec2, elevation: f32) -> f32 {
+        let mut drop = 0_f32;
+        for dir in [IVec2::X, IVec2::Y, IVec2::NEG_X, IVec2::NEG_Y] {
+            let q = p + dir;
+            if let Some(q) = self.settings.canonical(IVec3::new(q.x, 0, q.y)) {
+                let q = q.xz();
+                let land = self.noise(seed, q, 96, 123);
+                drop = drop.max(elevation - self.relief(seed, q, land).elevation);
+                if drop > 4. {
+                    break;
+                }
+            }
+        }
+        drop
     }
 
     pub(super) fn vegetation(&self, seed: u32, p: IVec2, c: &Column) -> Option<Block> {
@@ -106,22 +252,71 @@ impl World {
         let roll = hash(seed ^ 0x3d87, p.x, p.y) % 1000;
         let kind = hash(seed ^ 0x1dfa, p.x, p.y);
         let under_tree = !c.features.is_empty();
+        let ranges = self.generator == Generator::Ranges;
+        // Thin out the herb layer in coherent patches without affecting
+        // the rolls of starter resources or the geography of earlier saves.
+        let patch = if ranges && (48..380).contains(&roll) {
+            self.noise(seed, p, 9, 2426)
+        } else {
+            0.
+        };
         let b = match c.biome {
+            Biome::Ocean | Biome::Lake
+                if ranges && !c.rocky && c.height? >= SEA - 7 && roll < 235 && patch > -0.15 =>
+            {
+                Waterweed
+            }
             Biome::Ocean | Biome::Lake | Biome::Legacy => return None,
+            Biome::Beach if ranges && patch < -0.22 && roll >= 48 => return None,
             Biome::Beach => match roll {
                 0..=115 if c.height == Some(SEA - 1) => Reed,
                 116..=140 => Pebble,
+                141..=155 => Flint,
                 _ => return None,
             },
-            Biome::Peaks => {
+            Biome::Peaks if ranges && c.block(c.height?) == Some(Snow) => return None,
+            _ if c.rocky => {
                 if roll < 85 {
                     Pebble
+                } else if roll < 110 {
+                    Flint
                 } else {
                     return None;
                 }
             }
             _ if roll < 24 => Pebble,
-            _ if roll < 48 || (under_tree && roll < 86) => Stick,
+            _ if roll >= 994 => Flint,
+            _ if roll < 48 && (c.biome != Biome::Alpine) || (under_tree && roll < 86) => Stick,
+            _ if patch < -0.42 => return None,
+            Biome::Grove if ranges && under_tree && roll < 170 => Fern,
+            Biome::Grove if ranges && patch > 0.24 && roll < 200 => RaspberryBush,
+            Biome::Taiga if ranges && !under_tree && patch < -0.1 && roll < 195 => Heather,
+            Biome::Taiga if ranges && patch > 0.23 && roll < 166 => BlueberryBush,
+            Biome::Forest if ranges && under_tree && patch > 0.21 && roll < 175 => Mushroom,
+            Biome::Meadow if ranges && patch > 0.35 && roll < 95 => Tuft,
+            Biome::Peaks => return None,
+            Biome::Marsh => match roll {
+                48..=202 => Reed,
+                203..=286 => Fern,
+                287..=345 => Tuft,
+                346..=378 => Bush,
+                _ => return None,
+            },
+            Biome::Hollow => match roll {
+                48..=139 => Mushroom,
+                140..=204 => Cornflower,
+                205..=235 => BlueberryBush,
+                236..=310 => Fern,
+                _ => return None,
+            },
+            Biome::Alpine => match roll {
+                48..=100 => Pebble,
+                101..=127 => Edelweiss,
+                128..=174 if patch > 0. => Heather,
+                128..=214 => Tuft,
+                215..=226 => BlueberryBush,
+                _ => return None,
+            },
             Biome::Meadow | Biome::Grove => match roll {
                 48..=61 => RaspberryBush,
                 62..=77 => Bush,
@@ -211,9 +406,14 @@ mod tests {
                 }
             }
         }
-        assert_eq!(biomes.len(), 8);
+        assert_eq!(biomes.len(), 11, "{biomes:?}");
         use Block::*;
         for b in [
+            Flint,
+            Waterweed,
+            Heather,
+            Edelweiss,
+            Pebble,
             RaspberryBush,
             BlueberryBush,
             Bush,
@@ -252,7 +452,7 @@ mod tests {
         assert_eq!(w.water_depth(p.xz()), 0);
         w.set(p, None);
         assert_eq!(w.water_depth(p.xz()), depth);
-        w.biomes = false;
+        w.generator = Generator::Legacy;
         assert_eq!(w.water_depth(p.xz()), 0);
         assert_eq!(w.biome_key(p.xz()), "biome.legacy");
     }

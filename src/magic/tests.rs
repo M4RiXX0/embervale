@@ -109,13 +109,27 @@ fn ward_absorbs_only_the_first_attack() {
     s.stats.hp = 20;
 
     s.stats.spell = Spell::Ward;
-    let camera = Transform::from_xyz(0.5, 60.5, 2.5);
+    let world = World::generate(42, default());
+    let eye = (-256..256)
+        .find_map(|x| {
+            (-256..256).find_map(|z| {
+                let q = IVec2::new(x, z);
+                let (h, b) = world.habitat(q)?;
+                if b != crate::world::Biome::Hollow || world.habitat(q - IVec2::Y)? != (h, b) {
+                    return None;
+                }
+                let eye = Vec3::new(x as f32 + 0.5, h as f32 + 2.5, z as f32 + 0.5);
+                crate::life::clear(&world, eye, -Vec3::Z * 1.2).then_some(eye)
+            })
+        })
+        .unwrap();
+    let camera = Transform::from_translation(eye);
     s.cast(&camera).unwrap();
-    s.encounter.pos = Vec3::new(0.5, 60.5, 1.3);
+    s.encounter.pos = eye - Vec3::Z * 1.2;
     s.encounter.hp = 12;
     app.insert_resource(s)
         .insert_resource(clock)
-        .insert_resource(World::generate(42, default()))
+        .insert_resource(world)
         .add_systems(Update, crate::life::tick);
     app.world_mut()
         .spawn((crate::player::Player::default(), camera));

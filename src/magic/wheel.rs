@@ -169,7 +169,7 @@ pub struct Status {
     light: u32,
     ward: u32,
 }
-const GOLD: Color = Color::srgb_u8(255, 218, 148);
+const GOLD: Color = crate::theme::GOLD;
 const SILVER: Color = Color::srgb_u8(174, 226, 255);
 fn rect(x: f32, y: f32, w: f32, h: f32) -> Node {
     Node {
@@ -324,7 +324,7 @@ pub fn hud(
                     justify_content: JustifyContent::Center,
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.01, 0.025, 0.06, 0.62)),
+                BackgroundColor(crate::theme::SCRIM),
             ))
             .with_children(|p| {
                 let frames = Frames(std::array::from_fn(|i| {
@@ -392,6 +392,10 @@ pub fn hud(
                         SILVER,
                         Detail::Info,
                     );
+                    for mut panel in [rect(46., -43., 288., 39.), rect(-90., 384., 560., 60.)] {
+                        panel.border = UiRect::all(px(1));
+                        p.spawn((panel, crate::hud::plate()));
+                    }
                     label(
                         p,
                         font,
@@ -449,25 +453,51 @@ pub fn hud(
             p.spawn((
                 tab,
                 BorderRadius::all(px(8)),
-                BackgroundColor(Color::srgb_u8(13, 36, 68)),
+                BackgroundColor(crate::theme::PANEL),
                 BorderColor::all(GOLD),
             ))
             .with_children(|q| label(q, font, rect(0., 0., width - 2., 20.), key, 15., GOLD));
-            let mut y = 82.;
-            for (a, n) in [(Spell::Lantern, v.light), (Spell::Ward, v.ward)] {
-                if n > 0 {
-                    label(
-                        p,
-                        font,
-                        rect(-55., y, 151., 20.),
-                        format!("{} · {n} s", locale.text(a.key())),
-                        14.,
-                        SILVER,
-                    );
-                    y += 21.;
-                }
-            }
         });
+    let mut bottom = 106.;
+    for (spell, seconds) in [(Spell::Lantern, v.light), (Spell::Ward, v.ward)] {
+        if seconds == 0 {
+            continue;
+        }
+        commands
+            .spawn((
+                Dial,
+                Node {
+                    position_type: PositionType::Absolute,
+                    right: px(18),
+                    bottom: px(bottom),
+                    width: px(158),
+                    height: px(44),
+                    border: UiRect::all(px(1)),
+                    ..default()
+                },
+                crate::hud::plate(),
+            ))
+            .with_children(|p| {
+                icon(p, font, spell, rect(7., 5., 32., 32.), true);
+                label(
+                    p,
+                    font,
+                    rect(40., 2., 108., 19.),
+                    locale.text(spell.key()),
+                    15.,
+                    crate::theme::CREAM,
+                );
+                label(
+                    p,
+                    font,
+                    rect(40., 21., 108., 18.),
+                    format!("{seconds} s"),
+                    14.,
+                    GOLD,
+                );
+            });
+        bottom += 48.;
+    }
 }
 
 #[test]

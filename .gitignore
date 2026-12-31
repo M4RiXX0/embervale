@@ -1,14 +1,21 @@
-/target
-/saves
-/saves-v*
-/.cache
+# Kompilacja, paczki, pomiary i narzędzia
+/target/
+/embervale-*.log
+__pycache__/
+.venv/
+
+# Dane gracza w wersji źródłowej
+/saves/
+/saves-v*/
+/.cache/
 /graphics.ron
-/graphics.tmp
 /controls.ron
-/controls.tmp
-
 /character.ron
-/character.tmp
-
 /language.ron
-/language.tmp
+/portable.txt
+
+# Przerwane zapisy ustawień (src/paths.rs)
+/graphics.tmp*
+/controls.tmp*
+/character.tmp*
+/language.tmp*

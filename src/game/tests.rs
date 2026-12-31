@@ -277,7 +277,8 @@ fn save_roundtrip_and_reject_floor_edit() {
         forest: default(),
         depleted: vec![],
         version: SAVE_VERSION,
-        biomes: world.biomes,
+        biomes: world.generator != crate::world::Generator::Legacy,
+        ranges: world.generator == crate::world::Generator::Ranges,
         chests: vec![],
         settings: world.settings,
         stats: Stats {
@@ -295,6 +296,8 @@ fn save_roundtrip_and_reject_floor_edit() {
             .collect(),
     };
     data.stats.pack.insert(Block::Stone, 145);
+    data.stats.pack.insert(Block::Flint, 2);
+    data.stats.pack.insert(Block::Branch, 7);
     let mut chest = Chest::default();
     chest.0[2][8] = Some(Stack {
         condition: None,
@@ -667,7 +670,7 @@ fn berry_harvest_persists_regrows_and_restores_pools() {
         .unwrap();
     let (mut loaded, mut w) = Save::read(&path).unwrap();
     fs::remove_file(path).unwrap();
-    assert!(w.biomes);
+    assert_eq!(w.generator, crate::world::Generator::Ranges);
     assert_eq!(w.block(p), Some(Block::Bush));
     w.advance_forest(1.1, Vec3::ZERO);
     assert_eq!(w.block(p), Some(Block::RaspberryBush));
@@ -689,7 +692,7 @@ fn berry_harvest_persists_regrows_and_restores_pools() {
 fn old_world_without_biome_fields_keeps_its_generator() {
     let path = std::env::temp_dir().join(format!("ev-oldgen-{}.ron", std::process::id()));
     let (save, mut w) = fixture();
-    w.biomes = false;
+    w.generator = crate::world::Generator::Legacy;
     let s = Session {
         stats: save.stats,
         ..default()
@@ -698,11 +701,144 @@ fn old_world_without_biome_fields_keeps_its_generator() {
     let old = ron::to_string(&snapshot)
         .unwrap()
         .replace("biomes:false,", "")
+        .replace("ranges:false,", "")
         .replace("berries:{},", "");
     assert!(!old.contains("biomes:"));
     fs::write(&path, old).unwrap();
     let (_, loaded) = Save::read(&path).unwrap();
     fs::remove_file(path).unwrap();
-    assert!(!loaded.biomes);
+    assert_eq!(loaded.generator, crate::world::Generator::Legacy);
     assert_eq!(loaded.spawn(), w.spawn());
+}
+
+#[test]
+fn biome_save_without_ranges_retains_terrain_and_rejects_conflicting_flags() {
+    use crate::world::Generator;
+    let path = std::env::temp_dir().join(format!("ev-ranges-{}.ron", std::process::id()));
+    let (mut data, _) = fixture();
+    let mut old = World::generate(data.stats.seed, default());
+    old.generator = Generator::Biomes;
+    data.settings = old.settings;
+    data.pos = old.spawn().to_array();
+    data.ranges = false;
+    let text = ron::to_string(&data).unwrap().replace("ranges:false,", "");
+    assert!(!text.contains("ranges:"));
+    fs::write(&path, text).unwrap();
+    let (restored, world) = Save::read(&path).unwrap();
+    assert_eq!(world.generator, Generator::Biomes);
+    assert!(!restored.ranges);
+    let new = World::generate(data.stats.seed, default());
+    let mut different = false;
+    for x in (-512..512).step_by(7) {
+        let q = IVec2::new(x, -x);
+        let before = old.map_surface(q);
+        different |= new.map_surface(q) != before;
+        assert_eq!(world.map_surface(q), before);
+        assert_eq!(world.water_depth(q), old.water_depth(q));
+    }
+    assert!(different);
+    data.ranges = true;
+    data.biomes = false;
+    data.write(&path).unwrap();
+    assert!(Save::read(&path).is_err());
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn excavated_lake_bed_stays_wet_after_planting_and_reloading() {
+    let path = std::env::temp_dir().join(format!("ev-bed-{}.ron", std::process::id()));
+    let (data, mut w) = fixture();
+    let q = IVec2::new(0, -8);
+    let depth = w.water_depth(q);
+    let bed = IVec3::new(q.x, crate::world::SEA - 1 - depth, q.y);
+    assert!(depth > 0 && w.solid(bed));
+    w.set(bed, None);
+    assert!(w.supports_gatherable(bed, Block::Waterweed));
+    w.set(bed, Some(Block::Waterweed));
+    assert_eq!(w.water_depth(q), depth + 1);
+    let session = Session {
+        stats: data.stats,
+        ..default()
+    };
+    session
+        .snapshot(&w, w.spawn(), &Player::default(), &SolarTime::default())
+        .write(&path)
+        .unwrap();
+    let (_, mut loaded) = Save::read(&path).unwrap();
+    assert_eq!(loaded.block(bed), Some(Block::Waterweed));
+    assert!(loaded.submerged(bed.as_vec3()));
+    assert_eq!(loaded.water_depth(q), depth + 1);
+    loaded.set(bed, Some(Block::Slate));
+    assert_eq!(loaded.water_depth(q), depth);
+    assert!(!loaded.submerged(bed.as_vec3()));
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn rocks_and_aquatic_plant_roundtrip_rejects_dry_or_floating_weed() {
+    let path = std::env::temp_dir().join(format!("ev-weed-{}.ron", std::process::id()));
+    let (mut data, w) = fixture();
+    let q = IVec2::new(0, -8);
+    let plant = IVec3::new(q.x, -1, q.y);
+    assert!(w.water_depth(q) >= 2);
+    data.edits.push((plant.to_array(), Some(Block::Waterweed)));
+    data.write(&path).unwrap();
+    assert!(Save::read(&path).is_err());
+    data.edits
+        .push(((plant - IVec3::Y).to_array(), Some(Block::Granite)));
+    for b in [
+        Block::Limestone,
+        Block::Granite,
+        Block::Slate,
+        Block::Basalt,
+        Block::Heather,
+        Block::Edelweiss,
+        Block::Waterweed,
+    ] {
+        assert_eq!(data.stats.pack.insert(b, 1), 0);
+    }
+    data.write(&path).unwrap();
+    let (loaded, mut restored) = Save::read(&path).unwrap();
+    assert_eq!(loaded.stats.pack, data.stats.pack);
+    assert_eq!(restored.block(plant), Some(Block::Waterweed));
+    assert!(restored.submerged(plant.as_vec3()));
+    assert_eq!(restored.water_depth(q), 1);
+    assert!(!restored.supports_gatherable(plant, Block::Heather));
+    restored.set(plant - IVec3::Y, None);
+    assert_eq!(restored.block(plant), None);
+    let dry = IVec3::Y * 4;
+    assert!(w.supports_gatherable(dry, Block::Heather));
+    data.edits[0].0 = dry.to_array();
+    data.write(&path).unwrap();
+    assert!(Save::read(&path).is_err());
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn hunting_materials_survive_in_pack_and_as_uncollected_drops() {
+    use Block::*;
+    let path = std::env::temp_dir().join(format!("ev-hunt-{}.ron", std::process::id()));
+    let (mut data, w) = fixture();
+    let items = [RawMeat, Hide, Bone, Fur, Tusk, Horn, RawFish, Scales];
+    for item in items {
+        assert!(item.stackable() && !item.placeable() && !item.gather());
+        assert_eq!(data.stats.pack.insert(item, 3), 0);
+    }
+    assert!(crate::loot::scatter(
+        &mut data.stats,
+        &w,
+        w.spawn(),
+        &items.map(|b| (b, 2))
+    ));
+    data.write(&path).unwrap();
+    let (restored, _) = Save::read(&path).unwrap();
+    assert_eq!(restored.stats.pack, data.stats.pack);
+    assert_eq!(restored.stats.drops.len(), items.len());
+    for (drop, item) in restored.stats.drops.iter().zip(items) {
+        assert_eq!((drop.stack().block, drop.stack().count), (item, 2));
+    }
+    data.edits.push(([0, 6, 0], Some(RawMeat)));
+    data.write(&path).unwrap();
+    assert!(Save::read(&path).is_err());
+    fs::remove_file(path).unwrap();
 }

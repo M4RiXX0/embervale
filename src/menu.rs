@@ -163,10 +163,10 @@ fn skin(assets: &AssetServer, path: &'static str, corner: f32) -> ImageNode {
 
 fn frame(assets: &AssetServer) -> impl Bundle {
     (
-        skin(assets, "ui/menu/filigree.png", 45.),
-        BackgroundColor(Color::srgb_u8(10, 25, 47)),
-        BorderColor::all(Color::srgb_u8(217, 171, 98)),
-        BorderRadius::all(px(15)),
+        skin(assets, "ui/menu/filigree.png", 74.),
+        BackgroundColor(crate::theme::PANEL),
+        BorderColor::all(crate::theme::LINE),
+        BorderRadius::all(px(8)),
         BoxShadow::new(Color::BLACK.with_alpha(0.48), px(0), px(7), px(1), px(18)),
     )
 }
@@ -177,21 +177,20 @@ pub(crate) fn bevel(assets: &AssetServer) -> ImageNode {
 
 fn paint(accent: bool, hover: bool) -> Color {
     match (accent, hover) {
-        (true, true) => Color::srgb_u8(16, 136, 158),
-        (true, false) => Color::srgb_u8(5, 96, 129),
-        (false, true) => Color::srgb_u8(39, 82, 126),
-        (false, false) => Color::srgb_u8(19, 42, 75),
+        (true, true) => Color::srgb_u8(41, 118, 150),
+        (true, false) => Color::srgb_u8(24, 81, 113),
+        (false, true) => Color::srgb_u8(60, 85, 114),
+        (false, false) => crate::theme::STEEL,
     }
 }
-const GOLD: Color = Color::srgb_u8(255, 209, 127);
-const CREAM: Color = Color::srgb_u8(235, 246, 255);
+use crate::theme::{CREAM, GOLD};
 fn edge(accent: bool, hover: bool) -> BorderColor {
     BorderColor::all(if hover {
         GOLD
     } else if accent {
-        Color::srgb_u8(65, 228, 255)
+        crate::theme::FOCUS
     } else {
-        Color::srgb_u8(65, 103, 144)
+        crate::theme::LINE
     })
 }
 
@@ -224,6 +223,17 @@ struct Style<'a> {
     portrait_image: Handle<Image>,
 }
 impl Style<'_> {
+    // Align page titles to the 70 px header in the nine-slice frame.
+    fn heading(&self, parent: &mut ChildSpawnerCommands, title: impl Into<String>, color: Color) {
+        parent
+            .spawn(Node {
+                height: px(62),
+                align_items: AlignItems::Center,
+                margin: UiRect::bottom(px(4)),
+                ..default()
+            })
+            .with_children(|p| self.text(p, title, 28., color));
+    }
     fn text(
         &self,
         parent: &mut ChildSpawnerCommands,
@@ -299,7 +309,10 @@ impl Style<'_> {
                 Node {
                     width: px(w),
                     height: px(48),
-                    border: UiRect::all(px(1)),
+                    border: UiRect {
+                        bottom: px(if accent { 3 } else { 1 }),
+                        ..UiRect::all(px(1))
+                    },
                     padding: UiRect::horizontal(px(5)),
                     column_gap: px(9),
                     align_items: AlignItems::Center,
@@ -308,7 +321,7 @@ impl Style<'_> {
                 },
                 edge(accent, false),
                 BackgroundColor(paint(accent, false)),
-                BorderRadius::all(px(9)),
+                BorderRadius::all(px(5)),
                 bevel(self.assets),
             ))
             .with_children(|p| {
@@ -373,13 +386,12 @@ impl Style<'_> {
         match m.page {
             Page::Play | Page::Map | Page::Inventory => return,
             Page::Loading => {
-                self.text(
+                self.heading(
                     p,
                     self.locale.format(
                         "world.loading",
                         &[("world", &self.locale.world_title(s.slot, &s.title))],
                     ),
-                    28.,
                     GOLD,
                 );
                 p.spawn((
@@ -389,7 +401,7 @@ impl Style<'_> {
                         padding: UiRect::all(px(3)),
                         ..default()
                     },
-                    BackgroundColor(Color::srgb_u8(42, 57, 79)),
+                    BackgroundColor(crate::theme::INSET),
                 ))
                 .with_children(|q| {
                     q.spawn((
@@ -399,7 +411,7 @@ impl Style<'_> {
                             width: percent(0),
                             ..default()
                         },
-                        BackgroundColor(Color::srgb_u8(16, 191, 224)),
+                        BackgroundColor(crate::theme::FOCUS),
                         bevel(self.assets),
                     ));
                 });
@@ -415,7 +427,7 @@ impl Style<'_> {
                 ));
             }
             Page::Pause => {
-                self.text(p, self.locale.text("pause.title"), 32., GOLD);
+                self.heading(p, self.locale.text("pause.title"), GOLD);
                 self.text(
                     p,
                     format!(

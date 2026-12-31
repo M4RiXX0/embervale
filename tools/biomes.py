@@ -1,11 +1,13 @@
 """Generate Embervale's 32 px terrain and botanical sprites."""
-from pathlib import Path
+from sprites import item_sprite
+from generate import output_dir
 from random import Random
+from math import sin, tau
 from PIL import Image, ImageDraw
 
-root = Path(__file__).resolve().parents[1] / "assets/textures"
+items = output_dir("textures/items")
 rng = Random(829)
-blocks = root / "blocks"
+blocks = output_dir("textures/blocks")
 
 def canvas():
     global im, draw
@@ -13,7 +15,7 @@ def canvas():
     draw = ImageDraw.Draw(im)
 
 def save(name, item=False):
-    im.save((root / "items" if item else blocks) / (name + ".png"))
+    (item_sprite(im) if item else im).save((items if item else blocks) / (name + ".png"))
 
 for name, colors in [
     ("sand", ["#dfb975","#eecb88","#f9db98","#ffebb1","#c39866"]),
@@ -126,3 +128,79 @@ for name,colors in [("raspberry",["#761e3e","#eb1a47","#ff785f","#ffdbad"]),
     for x,y in [(10,16),(22,16),(16,23)]:
         berry(x,y,7,colors)
     save(name,True)
+
+# Periodic mineral beds. Wrap crystals and bedding planes at both tile edges.
+
+for name, palette, grain in [
+    ("granite", ["#775958", "#a67469", "#bc8e7c", "#d0a592", "#efd2b4"], 3),
+    ("basalt", ["#303042", "#434255", "#504e60", "#5a596d", "#717187"], 4),
+    ("limestone", ["#a8987e", "#c5b697", "#d2c4a4", "#e2d5b8", "#f1e7cf"], 5),
+    ("slate", ["#394b62", "#495e74", "#566c85", "#667d94", "#859caf"], 6),
+]:
+    canvas()
+    mineral = Random(name)
+    for x in range(32):
+        drift = round(1.3 * sin(tau * x / 32) + 0.6 * sin(tau * x / 16))
+        for y in range(32):
+            band = (y + drift) % (8 if name == "limestone" else 4)
+            tone = 2
+            if name in ("slate", "limestone"):
+                tone += (band == 1) - (band == 0)
+            elif name == "basalt":
+                tone -= (x + round(1.5 * sin(tau * y / 32))) % 16 == 0
+            draw.point((x, y), palette[tone])
+    for _ in range(238 if name == "granite" else 103):
+        x, y = mineral.randrange(32), mineral.randrange(32)
+        width = mineral.randint(1, grain)
+        height = 1 if name == "slate" else mineral.randint(1, 3)
+        tone = mineral.choices(range(5), [1, 4, 3, 4, 1])[0]
+        for j in range(height):
+            for i in range(width):
+                draw.point(((x+i+j//2) % 32, (y+j) % 32), palette[tone])
+    save(name)
+
+# A neutral, pixel-sized undercoat multiplied by species markings in the mesh.
+coat = Image.new("RGB", (64, 64), "#f6f4f3")
+fur = ImageDraw.Draw(coat)
+tufts = Random(5821)
+for _ in range(145):
+    x, y = tufts.randrange(0, 64, 2), tufts.randrange(0, 64, 2)
+    shade = tufts.choice(["#fffefe", "#fffefe", "#e7e6ea", "#dedde0", "#f0eff3"])
+    fur.rectangle((x, y, x + 3, y + 3), shade)
+    fur.rectangle((x + 2, y + 4, x + 5, y + 5), shade)
+coat.save(output_dir("textures/mobs") / "fur.png")
+
+# Alpine rosettes with woolly silver petals.
+canvas()
+for x, y, base in [(8, 15, 13), (23, 13, 18), (15, 7, 16)]:
+    stem(x, y, base)
+    for dx, dy in [(5, 0), (3, 4), (-3, 4), (-5, 0), (-3, -4), (3, -4)]:
+        draw.line((x, y, x + dx, y + dy), "#719295", 4)
+        draw.line((x, y, x + dx, y + dy), "#d8f6e5", 2)
+        draw.point((x + dx, y + dy), "#ffffff")
+    draw.ellipse((x-2, y-2, x+2, y+2), "#f6bc4c", "#935431")
+    draw.line((x-1, y-1, x+1, y-1), "#fff5ac")
+save("edelweiss")
+
+canvas()
+for x, y in [(4, 14), (26, 10), (12, 4), (19, 7), (9, 15), (22, 16)]:
+    stem(x, y, 16)
+    for i in range(5):
+        cx = x + (16 - x) * i // 10 + (i % 2) * 2
+        cy = y + i * 2
+        draw.rectangle((cx-2, cy, cx+1, cy+3), "#692866")
+        draw.rectangle((cx-1, cy, cx+1, cy+1), "#c057af")
+        draw.point((cx, cy), "#ffbde6")
+save("heather")
+
+canvas()
+for x, y in [(5, 11), (11, 4), (17, 15), (21, 7), (27, 16)]:
+    for row in range(y, 32):
+        cx = x + round(2 * sin((row-y) * 0.29))
+        draw.line((cx-1, row, cx+1, row), "#125453")
+        draw.point((cx, row), "#56b36c")
+        if (row-y) % 4 == 0:
+            s = 1 if (row-y) % 8 == 0 else -1
+            draw.line((cx, row, cx+s*4, row-3), "#1b8261", 3)
+            draw.line((cx, row-1, cx+s*3, row-3), "#a3d56b")
+save("waterweed")

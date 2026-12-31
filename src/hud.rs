@@ -160,6 +160,7 @@ pub fn update_hud(
             &[
                 ("up", &controls.label(Key::Jump, &locale)),
                 ("down", &controls.label(Key::Crouch, &locale)),
+                ("sprint", &controls.label(Key::Sprint, &locale)),
             ],
         );
     }
@@ -254,13 +255,13 @@ pub fn update_hud(
     }
 }
 
-pub const GOLD: Color = Color::srgb_u8(255, 224, 160);
-const NAVY: Color = Color::srgba(0.018, 0.06, 0.135, 0.94);
-const EDGE: Color = Color::srgba(0.36, 0.62, 0.83, 0.82);
+pub const GOLD: Color = crate::theme::GOLD;
+const NAVY: Color = crate::theme::GLASS;
+const EDGE: Color = crate::theme::LINE;
 pub fn plate() -> impl Bundle {
     (
         BackgroundColor(NAVY),
-        BorderRadius::all(px(12)),
+        BorderRadius::all(px(8)),
         BorderColor::all(EDGE),
         BoxShadow::new(Color::BLACK.with_alpha(0.34), px(0), px(3), px(2), px(6)),
     )
@@ -311,8 +312,8 @@ pub fn armor(
             Node {
                 position_type: PositionType::Absolute,
                 left: px(18),
-                top: px(124),
-                width: px(170),
+                top: px(111),
+                width: px(154),
                 height: px(36),
                 border: UiRect::all(px(1)),
                 justify_content: JustifyContent::Center,
@@ -368,7 +369,7 @@ fn setup_item(commands: &mut Commands, assets: &AssetServer) {
     commands
         .spawn(Node {
             position_type: PositionType::Absolute,
-            bottom: px(101),
+            bottom: px(96),
             width: percent(100),
             justify_content: JustifyContent::Center,
             ..default()
@@ -385,7 +386,7 @@ fn setup_item(commands: &mut Commands, assets: &AssetServer) {
                         column_gap: px(9),
                         ..default()
                     },
-                    BorderRadius::all(px(12)),
+                    BorderRadius::all(px(8)),
                     BorderColor::all(EDGE),
                     BackgroundColor(NAVY),
                 ))

@@ -140,7 +140,7 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
                     height: percent(100),
                     ..default()
                 },
-                BackgroundColor(Color::srgb_u8(255, 209, 127)),
+                BackgroundColor(crate::theme::GOLD),
                 BorderRadius::all(px(3)),
             ));
         });
@@ -172,10 +172,10 @@ pub fn update(
     let offset = if compact || session.stats.creative {
         0.
     } else {
-        (2. * (520. + 174.) - width).max(0.)
+        (2. * (448. + 174.) - width).max(0.)
     };
     let (layout, visible) = &mut *header;
-    let top = px(if compact { 126. } else { 18. });
+    let top = px(if compact { 116. } else { 18. });
     if layout.top != top || layout.left != px(offset) {
         layout.top = top;
         layout.left = px(offset);
@@ -198,7 +198,7 @@ pub fn update(
                         && !session.stats.creative
                         && session.stats.uses(1) > 0
                         && !keys.down(&input, crate::Key::Crouch)
-                        && let Some(n) = world.timber(p)
+                        && let Some(n) = world.wood_yield(p)
                     {
                         Hint::Timber(n, session.stats.uses(1))
                     } else {
@@ -226,6 +226,7 @@ pub fn update(
         }
         let info: String = match target {
             Some(Hint::CreativeDown) => locale.text("hint.down_creative").into(),
+            Some(Hint::Down(0, true)) => locale.text("hint.down_branches").into(),
             Some(Hint::Down(n, true)) => locale.format("hint.down", &[("n", &n)]),
             Some(Hint::Down(_, false)) => locale.text("hint.down_axe").into(),
             Some(Hint::Timber(n, left)) => locale.format(

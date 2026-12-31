@@ -1,10 +1,11 @@
-"""Native 32-pixel stonework, handles and gathering sprites."""
-from pathlib import Path
+"""64-pixel stonework, handles and gathering sprites."""
+from random import Random
+from sprites import item_sprite
+from generate import output_dir
 from PIL import Image, ImageDraw, ImageFilter
 
-root = Path(__file__).resolve().parents[1] / 'assets/textures'
-items = root / 'items'
-blocks = root / 'blocks'
+items = output_dir("textures/items")
+blocks = output_dir("textures/blocks")
 wood = ['#382322','#673822','#99572f','#c68246','#e7ac64']
 rock = ['#2a2931','#444450','#636573','#898b96','#b5b6b9']
 rough = ['#322d30','#51494b','#736964','#998c7c','#c3b39c']
@@ -71,7 +72,7 @@ for basic,palette in enumerate([rock,rough]):
             cut = part.crop(part.getbbox())
             icon = blank()
             icon.paste(cut,((32-cut.width)//2,(32-cut.height)//2))
-            icon.save(items/(name+'.png'))
+            item_sprite(icon).save(items/(name+'.png'))
         im = haft(20 if i<3 else 10)
         im.alpha_composite(part)
         d = ImageDraw.Draw(im)
@@ -81,7 +82,7 @@ for basic,palette in enumerate([rock,rough]):
             d.line([(x-n,y-n+k-2),(x+n,y+n+k-2)],wood[c])
         for k in (-2,0,2):
             d.line([(x+k-1,y+k+1),(x+k+1,y+k-1)],'#edc781' if k!=2 else '#bd8847')
-        im.save(items/(('basic' if basic else 'stone')+str(i)+'.png'))
+        item_sprite(im).save(items/(('basic' if basic else 'stone')+str(i)+'.png'))
 
 stick = blank()
 d = ImageDraw.Draw(stick)
@@ -99,3 +100,44 @@ d.polygon([(3,14),(9,8),(19,5),(25,10),(17,14),(9,15)],rock[3])
 d.line([(5,13),(10,9),(17,7)],rock[4],2)
 d.line([(18,18),(22,16)],rock[3],2)
 outline(pebble,rock[0]).save(blocks/'pebble.png')
+
+# A pale, tintable pattern. The wisp mesh supplies the violet and amber hues.
+
+rng = Random(812)
+wisp = Image.new("RGB", (64, 64))
+for y in range(64):
+    for x in range(64):
+        edge = min(x, y, 63-x, 63-y)
+        shade = 217 + min(edge, 8)*4 + rng.randrange(-8, 7)
+        wisp.putpixel((x, y), (shade, shade, min(255, shade+6)))
+wisp.save(output_dir("textures/mobs") / "wisp.png")
+
+# Knapped flint with a dark core, cool fracture planes and a chalky edge.
+flint = blank()
+d = ImageDraw.Draw(flint)
+d.polygon([(3,20),(6,13),(15,8),(26,3),(29,4),(25,16),(19,25),(11,28),(4,25)], '#232639')
+d.polygon([(4,20),(7,13),(17,8),(28,4),(19,14),(12,17)], '#667d94')
+d.polygon([(5,20),(13,15),(21,12),(15,23),(10,25)], '#3d526e')
+d.polygon([(13,15),(26,5),(21,14),(16,19)], '#94aeBD')
+d.polygon([(27,6),(24,16),(18,24),(12,26),(18,20)], '#4b607d')
+d.line([(4,20),(7,14),(13,10),(25,5)], '#e4e6d3', 2)
+d.line([(7,17),(14,12),(18,11)], '#bfdbdd')
+d.line([(11,24),(16,21),(20,15)], '#7f9db6')
+d.line([(23,17),(20,21),(19,21)], '#abc8d0')
+d.line([(5,23),(9,26),(12,26)], '#a08f78')
+item_sprite(outline(flint, '#151c2d')).save(items/'flint.png')
+
+# A forked bough with a fresh cut, exposed wood and patches of moss.
+branch = blank()
+d = ImageDraw.Draw(branch)
+for path, width in [([(12,19),(10,11),(12,4)],4), ([(18,13),(24,14),(29,12)],3),
+                    ([(4,27),(10,20),(16,16),(20,8),(26,4)],6)]:
+    for dy, ink, thickness in [(0,wood[1],width),(-1,wood[2],width-1),(-2,wood[3],1)]:
+        d.line([(x,y+dy) for x,y in path],ink,thickness,joint='curve')
+d.line([(8,20),(11,17),(14,16)], '#87934c', 2)
+d.line([(19,7),(22,5)], '#afba66', 2)
+d.line([(15,15),(17,12)], wood[4])
+d.ellipse((2,24,8,30), fill=wood[4], outline=wood[1])
+d.line([(4,26),(6,28)], '#fff0aa', 2)
+d.line([(24,3),(27,6)], wood[4], 2)
+item_sprite(outline(branch,wood[0])).save(items/'branch.png')

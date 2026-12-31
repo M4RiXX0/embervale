@@ -14,7 +14,21 @@ pub enum Race {
 }
 use Race::*;
 mod head;
+mod wildlife;
+pub(crate) use wildlife::{animal, firefly};
+mod surface;
+use crate::game::Layer;
 pub use head::FEATURES;
+pub(crate) use surface::{SkinAtlas, Surface};
+
+pub(crate) const UNIT: f32 = 1. / 16.;
+const PIXELS: f32 = crate::textures::SPRITE as f32 * UNIT;
+
+// Model dimensions are whole texels. Half-texel centres keep odd widths
+// symmetric, including the two arms and the centre of the face.
+pub(crate) fn grid(size: [f32; 3]) -> [f32; 3] {
+    ((Vec3::from(size) * PIXELS).round().max(Vec3::ONE) / PIXELS).to_array()
+}
 
 #[derive(Deserialize)]
 pub(crate) struct RaceDefinition {
@@ -162,7 +176,10 @@ impl Look {
 // Bake the little blocks into one mesh; directional face shading keeps the
 // palette readable independently of the world's sun and exposure.
 #[derive(Default)]
-struct Model(Option<Mesh>);
+struct Model<'a> {
+    mesh: Option<Mesh>,
+    atlas: Option<&'a mut SkinAtlas>,
+}
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub enum Arm {
     Left,
@@ -173,150 +190,73 @@ impl Arm {
         if self == Self::Left { 1. } else { -1. }
     }
 }
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub enum Body {
+    Torso,
+    Thigh(i8),
+    Shin(i8),
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Part {
     Portrait,
-    Torso,
-    Leg(i8),
+    Body(Body),
     Arm(Arm),
 }
-#[derive(Clone, Copy)]
-enum Underwear {
-    Briefs(Sex),
-    Bra,
-}
-impl Underwear {
-    // Half a face, from centre to edge, bottom row first. Digits select
-    // weave rows; dots leave skin visible. Mirror for the other half.
-    fn pattern(self, normal: Vec3) -> &'static [&'static [u8; 8]] {
-        match self {
-            Self::Briefs(Sex::Male) if normal.z > 0. => &[
-                b"000.....",
-                b"1110....",
-                b"222310..",
-                b"33324410",
-                b"44424444",
-                b"44434444",
-                b"55555555",
-                b"66666666",
-            ],
-            Self::Briefs(Sex::Male) if normal.z < 0. => &[
-                b"000000..",
-                b"11111110",
-                b"22222222",
-                b"33333333",
-                b"44444444",
-                b"44444444",
-                b"55555555",
-                b"66666666",
-            ],
-            Self::Briefs(Sex::Male) => &[
-                b"........",
-                b"........",
-                b"00000000",
-                b"33333333",
-                b"44444444",
-                b"44444444",
-                b"55555555",
-                b"66666666",
-            ],
-            Self::Briefs(Sex::Female) if normal.z > 0. => &[
-                b"00......",
-                b"111.....",
-                b"2222....",
-                b"333333..",
-                b"44444444",
-                b"55555555",
-                b"66666666",
-            ],
-            Self::Briefs(Sex::Female) if normal.z < 0. => &[
-                b"0000....",
-                b"111111..",
-                b"2222222.",
-                b"33333333",
-                b"44444444",
-                b"55555555",
-                b"66666666",
-            ],
-            Self::Briefs(Sex::Female) => &[
-                b"........",
-                b"........",
-                b"........",
-                b"........",
-                b"44444444",
-                b"55555555",
-                b"66666666",
-            ],
-            Self::Bra if normal.z > 0. => &[
-                b"66666666",
-                b"22222222",
-                b"23333333",
-                b"34444443",
-                b".3444442",
-                b"...3332.",
-                b"....33..",
-                b"....33..",
-            ],
-            Self::Bra => {
-                if normal.z < 0. {
-                    &[
-                        b"66666666",
-                        b"22222222",
-                        b"33333333",
-                        b"33333333",
-                        b"....33..",
-                        b"....33..",
-                        b"....33..",
-                        b"....33..",
-                    ]
-                } else {
-                    &[
-                        b"66666666",
-                        b"22222222",
-                        b"33333333",
-                        b"33333333",
-                        b"........",
-                        b"........",
-                        b"........",
-                        b"........",
-                    ]
-                }
-            }
-        }
-    }
-}
-impl Model {
+impl Model<'_> {
     fn add(&mut self, c: u32, pos: [f32; 3], size: [f32; 3]) {
+        self.cuboid(c, pos, size, Some(Surface::Detail));
+    }
+    fn textured(&mut self, surface: Surface, c: u32, pos: [f32; 3], size: [f32; 3]) {
+        self.cuboid(c, pos, size, Some(surface));
+    }
+    fn cuboid(&mut self, c: u32, pos: [f32; 3], size: [f32; 3], surface: Option<Surface>) {
+        let cube = self.make_cube(c, pos, size, surface);
+        self.merge(cube);
+    }
+    fn make_cube(
+        &mut self,
+        c: u32,
+        pos: [f32; 3],
+        size: [f32; 3],
+        surface: Option<Surface>,
+    ) -> Mesh {
+        let size = if self.atlas.is_some() {
+            grid(size)
+        } else {
+            size
+        };
         let mut cube = Mesh::from(Cuboid::from_size(size.into()))
             .transformed_by(Transform::from_translation(pos.into()));
-        // Sixteen model units per world block. Project two texels per unit.
-        let origin = Vec3::from_array(pos);
-        let xyz = cube
-            .attribute(Mesh::ATTRIBUTE_POSITION)
-            .unwrap()
-            .as_float3()
-            .unwrap();
-        let uv: Vec<[f32; 2]> = xyz
-            .iter()
-            .zip(
-                cube.attribute(Mesh::ATTRIBUTE_NORMAL)
-                    .unwrap()
-                    .as_float3()
-                    .unwrap(),
-            )
-            .map(|(&v, n)| {
-                let q = (Vec3::from_array(v) - origin) * 2.;
-                let st = if n[0] != 0. {
-                    q.zy()
-                } else if n[1] != 0. {
-                    q.xz()
-                } else {
-                    q.xy()
-                };
-                ((st + Vec2::splat(32.)) / 64.).to_array()
-            })
-            .collect();
-        cube.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
+        if let (Some(surface), Some(atlas)) = (surface, self.atlas.as_deref_mut()) {
+            let xyz = cube
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap()
+                .as_float3()
+                .unwrap();
+            let normals = cube
+                .attribute(Mesh::ATTRIBUTE_NORMAL)
+                .unwrap()
+                .as_float3()
+                .unwrap();
+            let uv = xyz
+                .iter()
+                .zip(normals)
+                .map(|(&v, n)| {
+                    let q = (Vec3::from(v) - Vec3::from(pos)) / Vec3::from(size);
+                    let size = Vec3::from(size);
+                    let (local, extent) = if n[0] != 0. {
+                        (Vec2::new(-q.z * n[0], -q.y), size.zy())
+                    } else if n[1] != 0. {
+                        (Vec2::new(q.x, q.z * n[1]), size.xz())
+                    } else {
+                        (Vec2::new(q.x * n[2], -q.y), size.xy())
+                    };
+                    atlas.uv(surface, n, extent, (local + Vec2::splat(0.5)).round())
+                })
+                .collect::<Vec<_>>();
+            cube.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
+        }
         let rgb = color(c).to_linear();
         let normals = cube
             .attribute(Mesh::ATTRIBUTE_NORMAL)
@@ -326,108 +266,101 @@ impl Model {
         let colors = normals
             .iter()
             .map(|[x, y, z]| {
-                let k = 0.64 + 0.36 * y + 0.24 * z - 0.19 * x;
-                [rgb.red * k, rgb.green * k, rgb.blue * k, 1.]
+                let k = face_light(Vec3::new(*x, *y, *z));
+                if surface == Some(Surface::Face) && *z > 0. {
+                    [k, k, k, 1.]
+                } else {
+                    [rgb.red * k, rgb.green * k, rgb.blue * k, 1.]
+                }
             })
             .collect::<Vec<_>>();
         cube.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
-        self.merge(cube);
-    }
-    // Replace the body section, never stack a clothing shell over it.
-    fn underwear(&mut self, skin: u32, base: f32, size: Vec3, garment: Underwear) {
-        let mut points = Vec::new();
-        let mut normals = Vec::new();
-        let mut colors = Vec::new();
-        let mut uvs = Vec::new();
-        let mut quad = |n: Vec3, origin: Vec3, u: Vec3, v: Vec3, cloth: bool, row: usize| {
-            let rgb = color(if cloth { 0xffffff } else { skin }).to_linear();
-            let shade = 0.64 + 0.36 * n.y + 0.24 * n.z - 0.19 * n.x;
-            for (a, b) in [(0., 0.), (1., 0.), (1., 1.), (0., 0.), (1., 1.), (0., 1.)] {
-                let point = origin + u * a + v * b;
-                points.push((point + Vec3::Y * base).to_array());
-                normals.push(n.to_array());
-                colors.push([rgb.red * shade, rgb.green * shade, rgb.blue * shade, 1.]);
-                let x = if n.x != 0. { point.z } else { point.x };
-                let uv = if cloth {
-                    Vec2::new(16. + x * 2., row as f32 + 0.5)
-                } else {
-                    Vec2::splat(32.) + Vec2::new(x, point.y) * 2.
-                };
-                uvs.push((uv / 64.).to_array());
-            }
-        };
-        let half = size * 0.5;
-        for n in [Vec3::Z, Vec3::NEG_Z, Vec3::X, Vec3::NEG_X] {
-            let across = Vec3::Y.cross(n);
-            let width = across.dot(size).abs();
-            let pattern = garment.pattern(n);
-            let dy = Vec3::Y * (size.y / pattern.len() as f32);
-            let dx = across * (width / 16.);
-            for (row, half_row) in pattern.iter().enumerate() {
-                let start = n * half + dy * row as f32 - dx * 8.;
-                // Merge adjacent pixels with the same material into one strip.
-                let pixel = |i: usize| half_row[if i < 8 { 7 - i } else { i - 8 }];
-                let mut left = 0;
-                while left < 16 {
-                    let value = pixel(left);
-                    let mut right = left + 1;
-                    while right < 16 && pixel(right) == value {
-                        right += 1;
-                    }
-                    quad(
-                        n,
-                        start + dx * left as f32,
-                        dx * (right - left) as f32,
-                        dy,
-                        value != b'.',
-                        value.saturating_sub(b'0') as usize,
-                    );
-                    left = right;
-                }
-            }
-        }
-        for n in [Vec3::Y, Vec3::NEG_Y] {
-            let u = Vec3::X * size.x;
-            let v = n.cross(Vec3::X) * size.z;
-            quad(
-                n,
-                Vec3::Y * half.y + n * half - (u + v) * 0.5,
-                u,
-                v,
-                matches!(garment, Underwear::Briefs(_)),
-                1,
-            );
-        }
-        let normals_count = points.len() as u32;
-        self.merge(
-            Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, default())
-                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points)
-                .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-                .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
-                .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
-                .with_inserted_indices(bevy::mesh::Indices::U32((0..normals_count).collect())),
-        );
+        cube
     }
     fn merge(&mut self, cube: Mesh) {
-        if let Some(mesh) = &mut self.0 {
+        if let Some(mesh) = &mut self.mesh {
             mesh.merge(&cube).unwrap()
         } else {
-            self.0 = Some(cube)
+            self.mesh = Some(cube)
         }
     }
 }
+fn face_light(n: Vec3) -> f32 {
+    0.64 + 0.36 * n.y + 0.24 * n.z - 0.19 * n.x
+}
+
+// Replace only the back face. Its four edges stay flush with the hips,
+// and the UVs still span one continuous rear panel.
+fn round_seat(hips: &mut Mesh, atlas: &mut SkinAtlas, center: Vec3, size: Vec3) {
+    use bevy::mesh::{Indices, PrimitiveTopology};
+    let normals = hips
+        .attribute(Mesh::ATTRIBUTE_NORMAL)
+        .unwrap()
+        .as_float3()
+        .unwrap();
+    let remaining = hips
+        .indices()
+        .unwrap()
+        .iter()
+        .filter(|&i| normals[i][2] >= 0.)
+        .map(|i| i as u32)
+        .collect();
+    hips.insert_indices(Indices::U32(remaining));
+
+    const STEPS: u32 = 4;
+    let depth = 1. / PIXELS;
+    let mut positions = Vec::new();
+    let mut normals = Vec::new();
+    let mut colors = Vec::new();
+    let mut uvs = Vec::new();
+    let mut indices = Vec::new();
+    for row in 0..=STEPS {
+        for col in 0..=STEPS {
+            let uv = Vec2::new(col as f32, row as f32) / STEPS as f32;
+            let x = 1. - 2. * uv.x;
+            let y = 1. - 2. * uv.y;
+            let dx = 1. - x * x;
+            let dy = 1. - y * y;
+            let pos = center + Vec3::new(x, y, -1.) * size * 0.5 - Vec3::Z * depth * dx * dy;
+            let normal = Vec3::new(
+                4. * depth * x * dy / size.x,
+                4. * depth * y * dx / size.y,
+                -1.,
+            )
+            .normalize();
+            let k = face_light(normal);
+            positions.push(pos.to_array());
+            normals.push(normal.to_array());
+            colors.push([k, k, k, 1.]);
+            uvs.push(atlas.uv(Surface::Briefs, &Vec3::NEG_Z.to_array(), size.xy(), uv));
+            if row < STEPS && col < STEPS {
+                let a = row * (STEPS + 1) + col;
+                let b = a + STEPS + 1;
+                indices.extend([a, b, a + 1, a + 1, b, b + 1]);
+            }
+        }
+    }
+    let panel = Mesh::new(PrimitiveTopology::TriangleList, default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+        .with_inserted_indices(Indices::U32(indices));
+    hips.merge(&panel).unwrap();
+}
+
 const GOLD: u32 = 0xffc258;
 pub fn wisp() -> Mesh {
     let mut m = Model::default();
-    m.add(0x563079, [0., 0., 0.], [0.83, 0.68, 0.68]);
-    m.add(0x301e4e, [0., -0.05, 0.33], [0.75, 0.38, 0.12]);
+    m.cuboid(0x563079, [0., 0., 0.], [0.83, 0.68, 0.68], None);
+    m.cuboid(0x301e4e, [0., -0.05, 0.33], [0.75, 0.38, 0.12], None);
     for side in [-1., 1.] {
-        m.add(0xffad43, [side * 0.18, 0., 0.41], [0.17, 0.11, 0.07]);
-        m.add(0xc895fa, [side * 0.34, 0.4, 0.], [0.15, 0.26, 0.19]);
-        m.add(0x843d9c, [side * 0.49, -0.17, 0.], [0.17, 0.23, 0.38]);
-        m.add(0xaa5cad, [side * 0.23, -0.37, 0.], [0.17, 0.19, 0.31]);
+        m.cuboid(0xffad43, [side * 0.18, 0., 0.41], [0.17, 0.11, 0.07], None);
+        m.cuboid(0xc895fa, [side * 0.34, 0.4, 0.], [0.15, 0.26, 0.19], None);
+        m.cuboid(0x843d9c, [side * 0.49, -0.17, 0.], [0.17, 0.23, 0.38], None);
+        m.cuboid(0xaa5cad, [side * 0.23, -0.37, 0.], [0.17, 0.19, 0.31], None);
     }
-    m.0.unwrap()
+    m.mesh.unwrap()
 }
 pub fn ears() -> Mesh {
     let mut m = Model::default();
@@ -436,8 +369,9 @@ pub fn ears() -> Mesh {
         m.add(0xffc146, [x, h, z], [0.13, 0.26, 0.13]);
         m.add(0xffeb87, [x, h + 0.15, z], [0.07, 0.08, 0.07]);
     }
-    m.0.unwrap()
+    m.mesh.unwrap()
 }
+const TROUSERS: u32 = 0x414563;
 const BOOT: u32 = 0x422c31;
 const IRON: u32 = 0x899bb5;
 const EDGE: u32 = 0xc4d1db;
@@ -468,38 +402,32 @@ impl Look {
         Vec3::new(
             arm.side() * (width + self.arm_width()) * 0.5,
             self.legs() + 9.,
-            -0.22,
+            -0.25,
         )
     }
-    pub fn mesh(self, gear: crate::game::Gear) -> Mesh {
-        self.build(gear, Part::Portrait)
+    pub fn mesh(self, gear: crate::game::Gear, atlas: &mut SkinAtlas) -> Mesh {
+        self.build(gear, Part::Portrait, atlas)
     }
-    pub fn body(self, gear: crate::game::Gear, part: i8) -> Mesh {
-        self.build(
-            gear,
-            if part == 0 {
-                Part::Torso
-            } else {
-                Part::Leg(part)
-            },
-        )
+    pub fn body(self, gear: crate::game::Gear, part: Body, atlas: &mut SkinAtlas) -> Mesh {
+        self.build(gear, Part::Body(part), atlas)
     }
-    pub fn arm(self, gear: crate::game::Gear, arm: Arm) -> Mesh {
-        self.build(gear, Part::Arm(arm))
+    pub fn arm(self, gear: crate::game::Gear, arm: Arm, atlas: &mut SkinAtlas) -> Mesh {
+        self.build(gear, Part::Arm(arm), atlas)
             .transformed_by(Transform::from_translation(-self.shoulder(arm)))
     }
-    fn build(self, gear: crate::game::Gear, part: Part) -> Mesh {
+    fn build(self, gear: crate::game::Gear, part: Part, atlas: &mut SkinAtlas) -> Mesh {
         let palettes = self.palettes();
         let [skin, _, _, cloth] = std::array::from_fn(|i| palettes[i].1[self.colors[i]]);
-        let mut m = Model::default();
-        use crate::game::Layer;
+        let mut m = Model {
+            mesh: None,
+            atlas: Some(atlas),
+        };
+
         let female = self.sex == Sex::Female;
-        let [hat, shirt, pants, shoes] = gear.clothes;
+        let [_, shirt, pants, shoes] = gear.clothes;
         let plate =
             |i: usize| gear.outer[i].map(|l| if l == Layer::Iron { IRON } else { 0x976039 });
-        let helmet = plate(0)
-            .map(|c| (c, EDGE))
-            .or(hat.then_some((cloth, cloth)));
+        let outfit = |i: usize| Surface::Gear(gear.outer[i].unwrap_or(Layer::Cloth), i);
         let (width, leg) = self.dimensions();
         let w = width - if female { 0.5 } else { 0. };
         let arm = self.arm_width();
@@ -507,76 +435,127 @@ impl Look {
         for joint in [Arm::Right, Arm::Left] {
             let side = joint.side();
             if part == Part::Portrait || part == Part::Arm(joint) {
-                let x = side * (w + arm) * 0.5;
+                let Vec3 { x, z, .. } = self.shoulder(joint);
                 let y = leg + 1.;
                 let end = 9.;
-                let z = -0.22;
                 // End the skin inside the cuff. A second cap at the shoulder
                 // would be coplanar with the sleeve in both projections.
-                let bare_end = if shirt { 3.12 } else { end };
-                m.add(
+                let bare_end = if shirt { 3.25 } else { end };
+                // A single straight arm keeps the grip eight units below the shoulder.
+                m.textured(
+                    Surface::Skin,
                     skin,
                     [x, y + (bare_end - 1.) / 2., z],
                     [arm, bare_end + 1., 4.],
                 );
                 if shirt && plate(1).is_none() {
-                    m.add(shadow(cloth), [x, y + 3., z], [arm + 0.24, 0.48, 4.14]);
-                    m.add(GOLD, [x, y + 3.35, z], [arm + 0.23, 0.18, 4.13]);
+                    m.add(shadow(cloth), [x, y + 3., z], [arm + 0.5, 0.5, 4.5]);
+                    m.add(GOLD, [x, y + 3.375, z], [arm + 0.5, 0.25, 4.5]);
                 }
                 if shirt {
-                    m.add(
+                    m.textured(
+                        Surface::Sleeve,
                         cloth,
                         [x, y + (end + 3.) / 2., z],
-                        [arm + 0.12, end - 3., 4.08],
+                        [arm + 0.25, end - 3., 4.25],
                     );
                 }
                 if let Some(c) = plate(1) {
-                    m.add(c, [x, y + 7., z], [arm + 0.65, 3., 4.6]);
-                    m.add(c, [x, y + 2.7, z], [arm + 0.4, 2., 4.2]);
-                    m.add(GOLD, [x, y + 2., z], [arm + 0.5, 0.28, 4.3]);
+                    m.textured(outfit(1), c, [x, y + 7.5, z], [arm + 0.75, 3.5, 4.75]);
+                    m.add(shadow(c), [x, y + 5.75, z], [arm + 1., 0.5, 5.]);
+                    m.add(
+                        GOLD,
+                        [x + side * arm * 0.34, y + 6.5, z + 2.375],
+                        [0.42, 0.42, 0.22],
+                    );
+                    m.textured(outfit(1), c, [x, y + 2.7, z], [arm + 0.5, 2., 4.5]);
+                    m.add(GOLD, [x, y + 2., z], [arm + 0.75, 0.25, 4.75]);
                 }
                 if part == Part::Arm(joint) {
-                    return m.0.unwrap();
+                    return m.mesh.unwrap();
                 }
             }
-            if part != Part::Portrait && part != Part::Leg(side as i8) {
-                continue;
-            }
+            let thigh = part == Part::Portrait || part == Part::Body(Body::Thigh(side as i8));
+            let shin = part == Part::Portrait || part == Part::Body(Body::Shin(side as i8));
             let x = side * w * 0.25;
-            m.add(skin, [x, leg / 2., 0.], [w / 2. - 0.08, leg, 4.]);
-            if pants {
-                m.add(
-                    INK,
-                    [x, leg / 2. + 0.7, 0.],
-                    [w / 2. - 0.04, leg - 1., 4.12],
-                );
+            let knee = leg * 0.5;
+            // Keep the same seam in the portrait and the articulated model.
+            for (enabled, bottom, top) in [(thigh, knee, leg), (shin, 0., knee)] {
+                if !enabled {
+                    continue;
+                }
+                // Only expose the ankle below trousers. Hidden skin would
+                // otherwise share the end caps of the articulated clothes.
+                if !pants || bottom == 0. {
+                    let end = if pants { 1.25 } else { top };
+                    m.textured(
+                        Surface::Skin,
+                        skin,
+                        [x, (bottom + end) * 0.5, 0.],
+                        [w / 2. - 0.5, end - bottom, 4.],
+                    );
+                }
+                if pants {
+                    let hem = bottom.max(1.25);
+                    m.textured(
+                        Surface::Gear(Layer::Cloth, 2),
+                        TROUSERS,
+                        [x, (hem + top) * 0.5, 0.],
+                        [w / 2. - 0.25, top - hem, 4.25],
+                    );
+                }
+                if let Some(c) = plate(2) {
+                    let hem = bottom.max(knee - 1.5);
+                    m.textured(
+                        outfit(2),
+                        c,
+                        [x, (hem + top) * 0.5, 0.],
+                        [w / 2., top - hem, 4.5],
+                    );
+                }
             }
-            if let Some(c) = plate(2) {
-                m.add(c, [x, leg * 0.65, 0.], [w / 2. - 0.05, leg * 0.63, 4.4]);
-                m.add(GOLD, [x, leg * 0.46, 2.24], [w / 2. - 0.48, 0.32, 0.15]);
+            if thigh && let Some(c) = plate(2) {
+                m.add(shadow(c), [x, leg * 0.5, 2.25], [w / 2. - 0.38, 1.72, 0.36]);
+                m.add(c, [x, leg * 0.52, 2.48], [w / 2. - 0.72, 1.18, 0.24]);
+                m.add(GOLD, [x, leg * 0.46, 2.62], [w / 2. - 0.48, 0.32, 0.15]);
             }
-            if shoes || plate(3).is_some() {
+            if shin && (shoes || plate(3).is_some()) {
                 let foot = plate(3).unwrap_or(BOOT);
-                m.add(foot, [x, 1., 0.3], [w / 2. - 0.02, 2., 4.8]);
-                m.add(INK, [x, 0.16, 0.3], [w / 2., 0.41, 5.15]);
+                m.textured(outfit(3), foot, [x, 1., 0.3], [w / 2. - 0.02, 2., 4.8]);
+                m.add(INK, [x, 0.25, 0.3], [w / 2., 0.5, 5.25]);
+                m.add(shadow(foot), [x, 1.52, 2.71], [w / 2. - 0.22, 0.55, 0.32]);
                 m.add(GOLD, [x, 2.77, 2.34], [1., 0.45, 0.16]);
-                m.add(foot, [x, 2.55, 0.], [w / 2., 1.5, 4.6]);
+                m.textured(outfit(3), foot, [x, 2.55, 0.], [w / 2., 1.5, 4.6]);
             }
         }
-        if matches!(part, Part::Leg(_)) {
-            return m.0.unwrap();
+        if matches!(part, Part::Body(Body::Thigh(_) | Body::Shin(_))) {
+            return m.mesh.unwrap();
         }
         let waist = w - if female { 0.5 } else { 0. };
         // Contiguous sections of the torso, not clothing shells over the skin.
         let rise = if female { 3.5 } else { 4. };
-        let hips = Vec3::new(w, rise, if female { 4.3 } else { 4.2 });
+        let hips = Vec3::new(w, rise, 4.25);
         if !pants && plate(2).is_none() {
-            m.underwear(skin, leg, hips, Underwear::Briefs(self.sex));
+            let center = Vec3::new(0., leg + rise * 0.5, 0.);
+            let mut briefs = m.make_cube(
+                0xffffff,
+                center.to_array(),
+                hips.to_array(),
+                Some(Surface::Briefs),
+            );
+            round_seat(&mut briefs, m.atlas.as_deref_mut().unwrap(), center, hips);
+            m.merge(briefs);
         } else {
-            m.add(skin, [0., leg + rise * 0.5, 0.], hips.to_array());
+            m.textured(
+                Surface::Skin,
+                skin,
+                [0., leg + rise * 0.5, 0.],
+                hips.to_array(),
+            );
         }
         let waist_top = if female { 6. } else { 10. };
-        m.add(
+        m.textured(
+            Surface::Skin,
             skin,
             [0., leg + (waist_top + rise) * 0.5, 0.],
             [waist, waist_top - rise, 4.2],
@@ -584,16 +563,17 @@ impl Look {
         if female {
             let chest = Vec3::new(w, 4., 4.3);
             if shirt || plate(1).is_some() {
-                m.add(skin, [0., leg + 8., 0.], chest.to_array());
+                m.textured(Surface::Skin, skin, [0., leg + 8., 0.], chest.to_array());
             } else {
-                m.underwear(skin, leg + 6., chest, Underwear::Bra);
+                m.textured(Surface::Top, 0xffffff, [0., leg + 8., 0.], chest.to_array());
             }
         }
         if pants || plate(2).is_some() {
-            m.add(
-                plate(2).unwrap_or(INK),
+            m.textured(
+                outfit(2),
+                plate(2).unwrap_or(TROUSERS),
                 [0., leg + 0.8, 0.],
-                [w + 0.18, 2.9, 4.86],
+                [w + 0.25, 3., 4.75],
             );
         }
         if shirt {
@@ -619,15 +599,34 @@ impl Look {
                         [0.32, 0.32, 0.13],
                     );
                 }
-                m.add(shadow(cloth), [0., leg + 3.1, 0.], [w + 0.3, 0.45, 5.1]);
+                m.add(shadow(cloth), [0., leg + 3.125, 0.], [w + 0.5, 0.5, 5.25]);
                 m.add(BOOT, [w * 0.33, leg + 2.05, 2.97], [1.65, 1.9, 0.75]);
                 m.add(0x966340, [w * 0.33, leg + 2.56, 3.36], [1.7, 0.75, 0.18]);
                 m.add(GOLD, [w * 0.33, leg + 2.26, 3.51], [0.36, 0.36, 0.18]);
             }
-            m.add(cloth, [0., leg + 5.9, 0.], [w + 0.22, 8.35, 5.]);
+            m.textured(
+                Surface::Gear(Layer::Cloth, 1),
+                cloth,
+                [0., leg + 6., 0.],
+                [w + 0.25, 8.5, 5.],
+            );
         }
         if let Some(c) = plate(1) {
-            m.add(c, [0., leg + 6., 0.], [w + 0.45, 7.3, 5.4]);
+            m.textured(outfit(1), c, [0., leg + 6., 0.], [w + 0.45, 7.3, 5.4]);
+            for side in [-1., 1.] {
+                m.add(
+                    shadow(c),
+                    [side * (w * 0.5 - 0.44), leg + 6.18, 2.79],
+                    [0.52, 6.6, 0.24],
+                );
+                for height in [4.1, 8.52] {
+                    m.add(
+                        GOLD,
+                        [side * (w * 0.5 - 0.44), leg + height, 2.96],
+                        [0.37, 0.37, 0.16],
+                    );
+                }
+            }
             for j in 0..3 {
                 m.add(
                     BOOT,
@@ -637,45 +636,43 @@ impl Look {
             }
         }
         if shirt || plate(1).is_some() {
-            m.add(BOOT, [0., leg + 2.35, 0.], [w + 0.6, 1., 5.56]);
-            m.add(GOLD, [0., leg + 2.35, 2.8], [1.6, 1., 0.3]);
+            m.add(BOOT, [0., leg + 2.375, 0.], [w + 0.75, 1., 5.75]);
+            m.add(GOLD, [0., leg + 2.375, 2.875], [1.5, 1., 0.25]);
         }
         if part != Part::Portrait {
-            return m.0.unwrap();
+            return m.mesh.unwrap();
         }
         let h = leg + 14.;
-        self.head(helmet, |rgb, [x, y, z], size| {
-            m.add(rgb, [x, y + h, z], size)
+        self.head(self.helmet(gear), |surface, rgb, [x, y, z], size| {
+            m.textured(surface, rgb, [x, y + h, z], size)
         });
-        m.0.unwrap()
+        m.mesh.unwrap()
     }
 }
-pub fn tool(i: usize) -> Mesh {
-    let kind = if i < 5 { "stone" } else { "basic" };
-    let file = crate::paths::assets().join(format!("textures/items/{kind}{}.png", i % 5));
-    let image = crate::paths::read_limited(&file, 4194304)
-        .ok()
-        .and_then(|b| crate::textures::png(&b, 512, 512).ok())
-        .map(|im| {
-            im.resize_exact(32, 32, image::imageops::FilterType::Nearest)
-                .to_rgba8()
-        })
-        .unwrap_or_else(|| image::RgbaImage::from_pixel(32, 32, image::Rgba([255, 0, 255, 255])));
+pub fn tool(image: &Image) -> Mesh {
+    use crate::textures::SPRITE;
+    let pixels = image.data.as_ref().unwrap().as_chunks::<4>().0;
+    let step = 32. / SPRITE as f32;
     // Extrude the silhouette only: no faces between neighbouring pixels.
     let mut positions = Vec::new();
     let mut normals = Vec::new();
     let mut colors = Vec::new();
     let solid = |x: i32, y: i32| {
-        (0..32).contains(&x)
-            && (0..32).contains(&y)
-            && image.get_pixel(x as u32, y as u32)[3] >= 128
+        (0..SPRITE as i32).contains(&x)
+            && (0..SPRITE as i32).contains(&y)
+            && pixels[y as usize * SPRITE + x as usize][3] >= 128
     };
-    for (x, y, p) in image.enumerate_pixels() {
+    for (index, p) in pixels.iter().enumerate() {
+        let (x, y) = (index % SPRITE, index / SPRITE);
         if p[3] < 128 {
             continue;
         }
         let c = Color::srgb_u8(p[0], p[1], p[2]).to_linear();
-        let center = Vec3::new(x as f32 - 4., 27. - y as f32, 0.);
+        let center = Vec3::new(
+            (x as f32 + 0.5) * step - 4.5,
+            27.5 - (y as f32 + 0.5) * step,
+            0.,
+        );
         for (u, v, shade) in [
             (Vec3::X, Vec3::Y, 1.),
             (-Vec3::X, Vec3::Y, 0.9),
@@ -690,7 +687,8 @@ pub fn tool(i: usize) -> Mesh {
             }
             for corner in [-u - v, u - v, u + v, -u - v, u + v, -u + v] {
                 positions.push(
-                    ((center + (corner + normal) * Vec3::new(0.5, 0.5, 1.25)) * 0.31).to_array(),
+                    ((center + (corner + normal) * Vec3::new(step * 0.5, step * 0.5, 1.25)) * 0.31)
+                        .to_array(),
                 );
                 normals.push(normal.to_array());
                 colors.push([c.red * shade, c.green * shade, c.blue * shade, 1.]);
@@ -759,7 +757,7 @@ mod tests {
         }
     }
     #[test]
-    fn underwear_is_flush_and_arms_mirror_each_other() {
+    fn only_the_rear_panel_curves_and_arms_mirror_each_other() {
         for race in Race::ALL {
             for sex in [Sex::Male, Sex::Female] {
                 let look = Look {
@@ -767,13 +765,16 @@ mod tests {
                     sex,
                     ..default()
                 };
-                let torso = look.body(default(), 0);
+                let mut atlas = SkinAtlas::new(look);
+                let torso = look.body(default(), Body::Torso, &mut atlas);
                 let positions = torso
                     .attribute(Mesh::ATTRIBUTE_POSITION)
                     .unwrap()
                     .as_float3()
                     .unwrap();
-                let half_depth = if sex == Sex::Female { 2.15 } else { 2.1 };
+                let half_depth = 2.125;
+                let rear = -half_depth - 1. / PIXELS;
+                assert!(positions.iter().any(|v| v[2] == rear));
                 for v in positions {
                     assert!(v[1] <= look.legs() + 10.001);
                     assert!(
@@ -782,10 +783,13 @@ mod tests {
                                 - if sex == Sex::Female { 0.25 } else { 0. }
                                 + 0.001
                     );
-                    assert!(v[2].abs() <= half_depth + 0.001);
+                    assert!((rear..=half_depth).contains(&v[2]));
+                    if v[2] < -half_depth {
+                        assert!(v[1] > look.legs() && v[1] < look.legs() + 4.);
+                    }
                 }
-                let left = look.arm(default(), Arm::Left);
-                let right = look.arm(default(), Arm::Right);
+                let left = look.arm(default(), Arm::Left, &mut atlas);
+                let right = look.arm(default(), Arm::Right, &mut atlas);
                 let bottom = |mesh: &Mesh| {
                     mesh.attribute(Mesh::ATTRIBUTE_POSITION)
                         .unwrap()
@@ -806,6 +810,30 @@ mod tests {
         }
     }
     #[test]
+    fn rear_panel_stays_inside_the_tunic_without_trousers() {
+        let gear = crate::game::Gear {
+            clothes: [false, true, false, false],
+            ..default()
+        };
+        for sex in [Sex::Male, Sex::Female] {
+            let look = Look { sex, ..default() };
+            let torso = look.body(gear, Body::Torso, &mut SkinAtlas::new(look));
+            let vertices = torso
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap()
+                .as_float3()
+                .unwrap();
+            let center_y = look.legs() + if sex == Sex::Male { 2. } else { 1.75 };
+            let rear = vertices
+                .iter()
+                .filter(|v| v[0] == 0. && v[1] == center_y)
+                .map(|v| v[2])
+                .fold(f32::INFINITY, f32::min);
+            assert_eq!(rear, -2.375);
+        }
+    }
+
+    #[test]
     fn sleeve_covers_skin_at_both_shoulders() {
         let gear = crate::game::Gear {
             clothes: [false, true, false, false],
@@ -818,18 +846,19 @@ mod tests {
                     sex,
                     ..default()
                 };
+                let mut atlas = SkinAtlas::new(look);
                 for hand in [false, true] {
                     let mesh = if hand {
-                        look.arm(gear, Arm::Right)
+                        look.arm(gear, Arm::Right, &mut atlas)
                     } else {
-                        look.mesh(gear)
+                        look.mesh(gear, &mut atlas)
                     };
                     let positions = mesh
                         .attribute(Mesh::ATTRIBUTE_POSITION)
                         .unwrap()
                         .as_float3()
                         .unwrap();
-                    // Each cuboid contributes 24 vertices: skin, cuff, trim, sleeve.
+                    // Each cuboid contributes 24 vertices: arm, cuff, trim, sleeve.
                     let end = |part: usize| {
                         positions[24 * part..24 * (part + 1)]
                             .iter()
@@ -866,8 +895,9 @@ mod tests {
                         ..default()
                     },
                 ] {
-                    let arm = look.arm(armor, Arm::Right);
-                    let body = look.mesh(armor);
+                    let mut atlas = SkinAtlas::new(look);
+                    let arm = look.arm(armor, Arm::Right, &mut atlas);
+                    let body = look.mesh(armor, &mut atlas);
                     // The equipped arm is the portrait's right arm, relative to its shoulder.
                     let vertices = |mesh: &Mesh| {
                         mesh.attribute(Mesh::ATTRIBUTE_POSITION)
@@ -893,7 +923,9 @@ mod tests {
             }
         }
         for i in 0..10 {
-            assert!(tool(i).count_vertices() > 24);
+            let kind = if i < 5 { "stone" } else { "basic" };
+            let image = crate::textures::sprite(&format!("textures/items/{kind}{}", i % 5));
+            assert!(tool(&image).count_vertices() > 24);
         }
     }
 }

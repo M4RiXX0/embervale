@@ -7,6 +7,9 @@ use crate::{
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
+mod wildlife;
+pub(crate) use wildlife::Species;
+
 const GROW: f32 = 45.;
 const LIMIT: usize = 256;
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -101,6 +104,7 @@ impl Session {
 }
 #[derive(Default)]
 pub struct Encounter {
+    wildlife: wildlife::Wildlife,
     pub target: Option<u8>,
     pub(crate) pos: Vec3,
     pub(crate) hp: u8,
@@ -164,26 +168,27 @@ impl Encounter {
     }
 }
 pub(crate) fn clear(world: &World, eye: Vec3, d: Vec3) -> bool {
-    let n = (d.length() * 4.).ceil().max(1.) as i32;
-    (1..=n).all(|i| !world.solid((eye + d * (i as f32 / n as f32)).floor().as_ivec3()))
+    !world.obstructed(eye, d)
 }
-// One roaming spirit per encounter, never active while paused or in creative mode.
+fn haunted(world: &World, pos: Vec3) -> bool {
+    let p = pos.floor().as_ivec3();
+    world
+        .habitat(p.xz())
+        .is_some_and(|(h, b)| b == crate::world::Biome::Hollow && (1..=6).contains(&(p.y - h)))
+        && world.solid_at(pos).is_none()
+}
 pub fn tick(
     mut s: ResMut<Session>,
     world: Res<World>,
-    camera: Single<&Transform, With<Player>>,
+    camera: Single<(&Transform, &Player)>,
     time: Res<Time>,
 ) {
-    if s.stats.creative {
-        return;
-    }
     let dt = time.delta_secs();
-    s.tick_magic(&world, dt);
-    let growth = s.stats.growth_rate();
-    for c in &mut s.stats.crops {
-        c.age = (c.age + dt * growth).min(GROW);
-    }
-    let eye = camera.translation;
+    let (camera, player) = *camera;
+    let seed = s.stats.seed;
+    s.encounter
+        .wildlife
+        .tick(&world, seed, camera, player.crouched, dt);
     let e = &mut s.encounter;
     if let Some(strike) = &mut e.strike {
         strike.phase = (strike.phase + dt / strike.duration).min(1.);
@@ -191,18 +196,36 @@ pub fn tick(
             e.strike = None;
         }
     }
+    if s.stats.creative {
+        return;
+    }
+    s.tick_magic(&world, dt);
+    let growth = s.stats.growth_rate();
+    for c in &mut s.stats.crops {
+        c.age = (c.age + dt * growth).min(GROW);
+    }
+    let eye = camera.translation;
+    let e = &mut s.encounter;
+    if !haunted(&world, eye) || (e.hp > 0 && !haunted(&world, e.pos)) {
+        e.hp = 0;
+        e.target = None;
+        e.spawn = (e.spawn - dt).max(0.);
+        return;
+    }
     e.attack -= dt;
     e.target = None;
     if e.hp == 0 {
         e.spawn -= dt;
         if e.spawn <= 0. {
             e.spawn = 4.;
-            let forward = (*camera.forward() * Vec3::new(1., 0., 1.)).normalize_or_zero();
+            let forward = (*camera.forward() * Vec3::new(1., 0., 1.))
+                .try_normalize()
+                .unwrap_or(Vec3::NEG_Z);
             for i in [0., 1., -1., 2., -2., 3.] {
                 let offset = Quat::from_rotation_y(i) * forward * 10. - Vec3::Y * 0.35;
                 let mut pos = eye + offset;
                 world.settings.cross(&mut pos);
-                if world.editable(pos.floor().as_ivec3()) && clear(&world, eye, offset) {
+                if haunted(&world, pos) && clear(&world, eye, offset) {
                     e.pos = pos;
                     e.hp = WISP_HP;
                     e.attack = 2.;
@@ -214,7 +237,7 @@ pub fn tick(
     }
     let d = e.relative(&world, eye);
     let dist = d.length();
-    if dist > 28. || world.solid(e.pos.floor().as_ivec3()) {
+    if dist > 28. || world.solid_at(e.pos).is_some() {
         e.hp = 0;
         e.spawn = 10.;
         return;
@@ -222,7 +245,7 @@ pub fn tick(
     let dest = -d - Vec3::Y * 0.35;
     if dist > 1.45 {
         let step = dest.normalize_or_zero() * dt.min(0.1) * 1.25;
-        if !world.solid((e.pos + step).floor().as_ivec3()) {
+        if haunted(&world, e.pos + step) {
             e.pos += step;
             world.settings.cross(&mut e.pos);
         }
@@ -237,6 +260,37 @@ pub fn tick(
         s.notify("reward.attack");
     }
 }
+fn spirit_distance(e: &mut Encounter, world: &World, camera: &Transform) -> Option<f32> {
+    if e.hp == 0 {
+        return None;
+    }
+    let eye = camera.translation;
+    let mut d = e.relative(world, eye);
+    // Movement runs after the chase. Keep the camera outside the model even
+    // when the player sprints straight into it.
+    if d.length_squared() < 1.0 {
+        let away = d.try_normalize().unwrap_or(*camera.forward());
+        if !clear(world, eye, away) || !world.editable((eye + away).floor().as_ivec3()) {
+            // Losing the target against a wall is not a player respawn.
+            e.hp = 0;
+            e.target = None;
+            e.spawn = 30.;
+            return None;
+        }
+        e.pos = eye + away;
+        world.settings.cross(&mut e.pos);
+        d = away;
+    }
+    let t = d.dot(*camera.forward());
+    if !(0.0..=3.5).contains(&t)
+        || (d - *camera.forward() * t).length_squared() > 0.33
+        || !clear(world, eye, d)
+    {
+        return None;
+    }
+    Some(t)
+}
+
 pub fn interact(
     s: &mut Session,
     world: &World,
@@ -249,57 +303,43 @@ pub fn interact(
         e.strike = None;
     }
     let contact = e.strike.as_mut().is_some_and(|a| {
-        let hit = !a.resolved && a.phase >= Strike::CONTACT;
+        // Do not defer an exact contact frame due to accumulated f32 error.
+        let hit = !a.resolved && a.phase + f32::EPSILON >= Strike::CONTACT;
         a.resolved |= hit;
         hit
     });
-    if e.hp == 0 {
-        return false;
-    }
     let eye = camera.translation;
-    let mut d = e.relative(world, eye);
-    // Movement runs after the chase. Keep the camera outside the model even
-    // when the player sprints straight into it.
-    if d.length_squared() < 1.0 {
-        let away = d.try_normalize().unwrap_or(*camera.forward());
-        if !clear(world, eye, away) || !world.editable((eye + away).floor().as_ivec3()) {
-            // Losing the target against a wall is not a player respawn.
-            *e = Encounter {
-                magic: std::mem::take(&mut e.magic),
-                ..Encounter::fresh()
-            };
+    let spirit = spirit_distance(e, world, camera);
+    let animal = e.animal_target(world, eye, *camera.forward(), spirit.unwrap_or(3.5));
+    if animal.is_none() {
+        if spirit.is_none() {
             return false;
         }
-        e.pos = eye + away;
-        world.settings.cross(&mut e.pos);
-        d = away;
+        e.target = Some(e.hp);
     }
-    let t = d.dot(*camera.forward());
-    if !(0.0..=3.5).contains(&t)
-        || (d - *camera.forward() * t).length_squared() > 0.33
-        || !clear(world, eye, d)
-    {
-        return false;
-    }
-    e.target = Some(e.hp);
     if mouse.pressed(MouseButton::Left) && e.strike.is_none() {
         e.strike = Some(Strike::new(blade, &s.stats));
     }
     if contact {
-        if let Some(strike) = &mut e.strike {
-            strike.landed = true;
-        }
         let damage = match blade {
             Some(3) => 6,
             Some(_) => 4,
             None => 2,
         } + s.stats.attribute(0) as u8
             + u8::from(s.stats.training.talent == Some(2));
+        if let Some(hit) = animal {
+            if !s.hit_animal(world, hit, damage) {
+                return true;
+            }
+        } else {
+            if let Some(strike) = &mut e.strike {
+                strike.landed = true;
+            }
+            s.hit_spirit(damage);
+        }
         if let Some(i) = blade {
             s.stats.wear(i);
         }
-
-        s.hit_spirit(damage);
     }
     true
 }
@@ -307,18 +347,48 @@ pub fn interact(
 #[derive(Resource)]
 pub struct Art {
     spirit: Handle<Mesh>,
+    firefly: Handle<Mesh>,
+    glow: Handle<StandardMaterial>,
+    hurt: Handle<StandardMaterial>,
     ears: Handle<Mesh>,
-    material: Handle<StandardMaterial>,
+    animals: [[Handle<Mesh>; 9]; Species::ALL.len()],
+    skin: Handle<StandardMaterial>,
+    fur: Handle<StandardMaterial>,
+    vertex_color: Handle<StandardMaterial>,
 }
 pub fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
 ) {
     commands.insert_resource(Art {
         spirit: meshes.add(avatar::wisp()),
+        firefly: meshes.add(avatar::firefly()),
+        hurt: materials.add(StandardMaterial {
+            base_color: Color::srgb(1., 0.35, 0.32),
+            unlit: true,
+            ..default()
+        }),
+        glow: materials.add(StandardMaterial {
+            emissive: LinearRgba::rgb(3.2, 2.4, 0.12),
+            unlit: true,
+            ..default()
+        }),
         ears: meshes.add(avatar::ears()),
-        material: materials.add(StandardMaterial {
+        animals: Species::ALL
+            .map(|species| std::array::from_fn(|frame| meshes.add(avatar::animal(species, frame)))),
+        skin: materials.add(StandardMaterial {
+            base_color_texture: Some(images.add(crate::textures::sprite("textures/mobs/wisp"))),
+            unlit: true,
+            ..default()
+        }),
+        fur: materials.add(StandardMaterial {
+            base_color_texture: Some(images.add(crate::textures::sprite("textures/mobs/fur"))),
+            unlit: true,
+            ..default()
+        }),
+        vertex_color: materials.add(StandardMaterial {
             unlit: true,
             ..default()
         }),
@@ -333,22 +403,36 @@ pub fn display(
     s: Res<Session>,
     world: Res<World>,
     camera: Single<&Transform, With<Player>>,
-    mut existing: Query<(Entity, &mut Transform, &mut Mesh3d), VisibleModels>,
+    mut existing: Query<
+        (
+            Entity,
+            &mut Transform,
+            &mut Mesh3d,
+            &mut MeshMaterial3d<StandardMaterial>,
+        ),
+        VisibleModels,
+    >,
 ) {
     let eye = camera.translation;
     let mut iter = existing.iter_mut();
-    let mut show = |tf: Transform, mesh: &Handle<Mesh>| {
-        if let Some((_, mut tr, mut model)) = iter.next() {
+    let mut show = |tf: Transform, mesh: &Handle<Mesh>, material: &Handle<StandardMaterial>| {
+        if let Some((id, mut tr, mut model, mut paint)) = iter.next() {
+            if paint.0 != *material {
+                paint.0 = material.clone();
+            }
             tr.set_if_neq(tf);
             if model.0 != *mesh {
                 model.0 = mesh.clone();
+                commands
+                    .entity(id)
+                    .remove::<bevy::camera::primitives::Aabb>();
             }
         } else {
             commands.spawn((
                 Visual,
                 tf,
                 Mesh3d(mesh.clone()),
-                MeshMaterial3d(art.material.clone()),
+                MeshMaterial3d(material.clone()),
             ));
         }
     };
@@ -361,17 +445,36 @@ pub fn display(
             if e.strike.is_some_and(|a| a.landed && a.phase < 0.72) {
                 tf.scale = Vec3::splat(0.84);
             }
-            show(tf, &art.spirit);
+            show(tf, &art.spirit, &art.skin);
+        }
+        if haunted(&world, eye) {
+            for tf in e.wildlife.lights(eye) {
+                show(tf, &art.firefly, &art.glow);
+            }
+        }
+        for (index, (species, tf, frame)) in e.wildlife.poses(&world, eye).enumerate() {
+            let material = if e.wildlife.flashing(index) {
+                &art.hurt
+            } else if species.swims() {
+                &art.vertex_color
+            } else {
+                &art.fur
+            };
+            show(tf, &art.animals[species as usize][frame], material);
         }
         for crop in &s.stats.crops {
             let mut d = IVec3::from_array(crop.pos).as_vec3() + Vec3::new(0.5, 0., 0.5) - eye;
             world.settings.cross(&mut d);
             if crop.age >= GROW && d.length_squared() < 48. * 48. {
-                show(Transform::from_translation(eye + d), &art.ears);
+                show(
+                    Transform::from_translation(eye + d),
+                    &art.ears,
+                    &art.vertex_color,
+                );
             }
         }
     }
-    for (entity, _, _) in iter {
+    for (entity, ..) in iter {
         commands.entity(entity).despawn();
     }
 }
@@ -441,4 +544,85 @@ mod tests {
         assert_eq!(s.stats.xp, 110);
         assert_eq!(s.stats.level(), 2);
     }
+}
+
+#[test]
+fn spirits_only_spawn_in_open_hollows_and_leave_at_the_boundary() {
+    let w = World::generate(0, default());
+    let mut app = App::new();
+    let mut time = Time::<()>::default();
+    time.advance_by(std::time::Duration::from_secs_f32(0.1));
+    let spawn = w.spawn();
+    let eye = (-300..300)
+        .step_by(2)
+        .find_map(|x| {
+            (-300..300).step_by(2).find_map(|z| {
+                let q = IVec2::new(x, z);
+                let (h, b) = w.habitat(q)?;
+                if b != crate::world::Biome::Hollow {
+                    return None;
+                }
+                let eye = Vec3::new(x as f32 + 0.5, h as f32 + 2.55, z as f32 + 0.5);
+                let d = Vec3::new(0., -0.35, -10.);
+                (haunted(&w, eye)
+                    && haunted(&w, eye + d)
+                    && clear(&w, eye, d)
+                    && [-4, 0, 4]
+                        .into_iter()
+                        .all(|i| haunted(&w, eye + d * 0.5 + Vec3::X * i as f32)))
+                .then_some(eye)
+            })
+        })
+        .unwrap();
+
+    app.insert_resource(w)
+        .insert_resource(time)
+        .init_resource::<Session>()
+        .add_systems(Update, tick);
+    let id = app
+        .world_mut()
+        .spawn((Player::default(), Transform::from_translation(spawn)))
+        .id();
+    for _ in 0..50 {
+        app.update();
+    }
+    assert_eq!(app.world().resource::<Session>().encounter.hp, 0);
+    assert!(
+        app.world()
+            .resource::<Session>()
+            .encounter
+            .wildlife
+            .lights(spawn)
+            .next()
+            .is_none()
+    );
+    app.world_mut()
+        .get_mut::<Transform>(id)
+        .unwrap()
+        .translation = eye;
+    app.update();
+    let encounter = &app.world().resource::<Session>().encounter;
+    assert_eq!(encounter.hp, WISP_HP);
+    assert!(encounter.wildlife.lights(eye).next().is_some());
+    assert!(
+        encounter
+            .wildlife
+            .lights(eye)
+            .all(|tf| haunted(app.world().resource::<World>(), tf.translation))
+    );
+    app.world_mut()
+        .get_mut::<Transform>(id)
+        .unwrap()
+        .translation = spawn;
+    app.update();
+    assert_eq!(app.world().resource::<Session>().encounter.hp, 0);
+    assert!(
+        app.world()
+            .resource::<Session>()
+            .encounter
+            .wildlife
+            .lights(spawn)
+            .next()
+            .is_none()
+    );
 }
