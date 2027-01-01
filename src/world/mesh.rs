@@ -562,6 +562,12 @@ impl World {
     pub(crate) fn terrain_layers(&self, chunk: IVec2, distant: bool) -> TerrainLayers {
         PATCHES.with_borrow_mut(|patches| self.mesh_into::<CHUNK>(chunk, distant, true, patches))
     }
+    /// Called on a worker snapshot including the complete one-cell halo.
+    /// Only unedited procedural meshes can be shared across sessions.
+    pub(crate) fn pristine_seed(&self) -> Option<u32> {
+        self.seed
+            .filter(|_| self.edits.is_empty() && self.forest.owned.is_empty())
+    }
     fn mesh_into<const SIDE: i32>(
         &self,
         chunk: IVec2,

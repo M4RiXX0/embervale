@@ -22,6 +22,11 @@ W przysiadzie postać ugina kolana i stawia krótsze kroki. Spójrz w dół, że
 nogi i założone ubrania. Bloki są trzymane z boku, narzędzia mają grubość nadaną
 według obrysu ikony, a inne przedmioty pokazują tę samą grafikę co w plecaku.
 
+Chód ma prędkość 4,5 kratki/s. Po przytrzymaniu **Ctrl** postać rozpędza się
+do 7 kratek/s w 0,18 s. Rytm rąk, nóg i kołysania kamery wynika z przebytej
+drogi. Przy lądowaniu kolana lekko się uginają. **Ustawienia → Ekran → Ruch
+kamery** pozwala zmniejszyć kołysanie i odrzut po trafieniu lub je wyłączyć.
+
 ## Światy i tryby
 
 **Nowy świat** otwiera formularz nazwy i parametrów. Nazwa może mieć do 24 znaków,
@@ -48,8 +53,9 @@ Każdy świat pamięta swoją opcję LAN, również po ponownym wczytaniu. Wył�
 udostępniania rozłącza gości i blokuje kolejne połączenia. Wpis na liście
 znika po około czterech sekundach. Wyjście gospodarza kończy sesję.
 
-Gdy ktoś dołączył, czas płynie także w menu, na mapie i w plecaku. Możesz wtedy
-odnieść obrażenia. Liczba graczy w pauzie uwzględnia gospodarza. Wszyscy grają
+Po dołączeniu gościa otwarcie menu przez Esc nie zatrzymuje świata. Na
+[serwerze dedykowanym](lan.md#serwer-dedykowany) czas płynie nawet bez graczy.
+Licznik uwzględnia tylko połączone osoby. Wszyscy grają
 w tym samym trybie i dzielą teren, zwierzęta, uprawy, łupy, skrzynie i paleniska.
 Każda postać ma własny ekwipunek, rozwój, zdrowie, odkrytą mapę i pozycję.
 Świat wraz z postępem gości zapisuje gospodarz. Zachowaj plik `lan-id` ze
@@ -213,7 +219,8 @@ W **Ustawieniach** w menu głównym i pauzie znajdziesz pięć zakładek.
 - **Ekran** pozwala zmienić tryb, rozmiar okna, pionowe pole widzenia
   (40–100°), synchronizację pionową i limit FPS. Domyślnie limit jest wyłączony.
 - **Świat** ustawia zasięg widoku od 2 do 32 chunków, jakość obrazu,
-  wygładzanie krawędzi, styl kolorów, mgłę i poświatę. Nowa instalacja
+  wygładzanie krawędzi, styl kolorów, mgłę i poświatę. **Automatyczny balans
+  CPU i GPU** dostosowuje obciążenie do czasu klatek. Nowa instalacja
   startuje z zasięgiem 16 chunków. Jeśli masz już zapisane 8, wybierz tu 16
   lub użyj **Domyślne**.
 - **Cienie** pozwalają wybrać zasięg względem widoku, rozdzielczość mapy,
@@ -231,8 +238,15 @@ zatwierdzenia. Skrót F11 działa od razu. Szczegóły opisują
 
 Pasek podczas wejścia do gry pokazuje liczbę przygotowanych siatek chunków
 w początkowym obszarze widoku, bez ponownego liczenia kopii w pętli.
-Esc i utrata fokusu zatrzymują grę. W pauzie możesz zapisać świat, zmienić
-ustawienia, sprawdzić sterowanie, wznowić grę lub zapisać i wrócić do menu.
+W czasie gry **Esc** otwiera pauzę. Gdy grasz samodzielnie na lokalnym
+serwerze, świat zatrzymuje się także w ustawieniach otwartych z pauzy.
+Dotyczy to również świata udostępnionego bez gości. Jeśli ktoś dołączy,
+symulacja ruszy nawet przy otwartej pauzie. Gdy ostatni gość wyjdzie,
+świat ponownie się zatrzyma, o ile wciąż masz otwartą pauzę.
+
+**Plecak, mapa, skrzynia, warsztat i przełączenie okna nie zatrzymują czasu.**
+Nadal możesz spaść, zgłodnieć lub odnieść obrażenia. Esc w plecaku lub na
+mapie zamyka ten widok. Naciśnij ponownie Esc w grze, żeby otworzyć pauzę.
 
 ### Rozmiar i granice nowego świata
 
@@ -278,8 +292,20 @@ Domyślny promień to 65 536 kratek (4096 chunków) z pętlą. Pełny świat ma 
   aż pasek pokaże zakończenie kopania. Zebrany blok trafia na odpowiednią pozycję.
   Po zebraniu znaleziska kopanie jest wstrzymane na 0,35 s, także przy trzymaniu LPM.
   PPM zużywa jeden blok. C zamienia 1 drewno w 4 deski, V zamienia 4 kamienie
-  w 4 kamienne cegły. Wysoki upadek zadaje obrażenia. Po utracie całego zdrowia lub
-  wypadnięciu z mapy odradzasz się na środku, zachowując zasoby.
+  w 4 kamienne cegły. Wysoki upadek zadaje obrażenia.
+
+### Obrażenia i odrodzenie
+
+Po trafieniu krawędzie ekranu czerwienieją, a liczba przy celowniku pokazuje
+faktyczną utratę HP po uwzględnieniu pancerza. Gdy zostaje najwyżej jedna
+czwarta zdrowia, krawędzie delikatnie pulsują.
+
+Po śmierci zobaczysz jej przyczynę i współrzędne miejsca, w którym zginęła
+postać. Wybierz **Odrodź się** lub naciśnij **Enter**. Wrócisz przy wybranym
+palenisku, a gdy nie ma tam miejsca, na środku świata. Zachowujesz ekwipunek
+i doświadczenie. Świetlny krąg oznacza powrót. Przez 1,65 s zwierzęta nie mogą
+cię zranić. Możesz też wyjść do menu. Przy kolejnym wejściu zaczniesz
+w miejscu odrodzenia.
 
 ## Rozwój w przetrwaniu — E → Rozwój
 

@@ -96,8 +96,73 @@ pub fn read_config(path: impl AsRef<Path>) -> io::Result<String> {
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
+/// Disposable raw pixels. Keep the input signature and pixel checksum in
+/// the same atomic replacement, even when two clients start at once.
+pub fn baked_pixels(
+    path: &Path,
+    inputs: impl std::hash::Hash,
+    size: usize,
+    bake: impl FnOnce() -> Vec<u8>,
+) -> Vec<u8> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    inputs.hash(&mut hash);
+    let signature = |pixels: &[u8]| {
+        let mut h = hash.clone();
+        pixels.hash(&mut h);
+        h.finish().to_le_bytes()
+    };
+    if let Ok(mut bytes) = read_limited(path, size + 8)
+        && bytes.len() == size + 8
+        && signature(&bytes[..size]) == bytes[size..]
+    {
+        bytes.truncate(size);
+        return bytes;
+    }
+    let mut bytes = bake();
+    assert_eq!(bytes.len(), size);
+    if let Some(parent) = path.parent()
+        && fs::create_dir_all(parent).is_ok()
+    {
+        bytes.extend_from_slice(&signature(&bytes));
+        if let Err(e) = replace(path, &bytes) {
+            bevy::log::debug!("{}: {e}", path.display());
+        }
+        bytes.truncate(size);
+    }
+    bytes
+}
+
+#[test]
+fn cached_pixels_rebuild_after_edits_damage_or_io_error() {
+    let root = env::temp_dir().join(format!("ember-cache-{}", std::process::id()));
+    let path = root.join("test.rgba");
+    let bake = || vec![1, 2, 3, 4];
+    assert_eq!(baked_pixels(&path, "a", 4, bake), bake());
+    assert_eq!(baked_pixels(&path, "a", 4, || panic!("cache miss")), bake());
+    assert_eq!(baked_pixels(&path, "b", 4, || vec![5; 4]), vec![5; 4]);
+    let mut corrupt = fs::read(&path).unwrap();
+    corrupt[2] ^= 0x80;
+    fs::write(&path, corrupt).unwrap();
+    assert_eq!(baked_pixels(&path, "b", 4, bake), bake());
+    fs::write(&path, [1; 16]).unwrap();
+    assert_eq!(baked_pixels(&path, "b", 4, bake), bake());
+    assert_eq!(baked_pixels(&path.join("no-file"), 0, 4, bake), bake());
+    fs::remove_dir_all(root).unwrap();
+}
+
 // Only remove temporary files we created. Never truncate a pre-existing path.
 pub fn replace(dest: &Path, bytes: &[u8]) -> io::Result<()> {
+    replace_file(dest, bytes, true)
+}
+
+/// Derived geometry is disposable. Atomic publication still matters for
+/// concurrent readers, but it does not need a file and directory fsync per chunk.
+pub fn replace_cache(dest: &Path, bytes: &[u8]) -> io::Result<()> {
+    replace_file(dest, bytes, false)
+}
+
+fn replace_file(dest: &Path, bytes: &[u8], durable: bool) -> io::Result<()> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static SERIAL: AtomicU64 = AtomicU64::new(0);
     for _ in 0..64 {
@@ -111,14 +176,17 @@ pub fn replace(dest: &Path, bytes: &[u8]) -> io::Result<()> {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
         };
-        let result = file.write_all(bytes).and_then(|_| file.sync_all());
+        let result = file
+            .write_all(bytes)
+            .and_then(|_| if durable { file.sync_all() } else { Ok(()) });
         drop(file);
         if let Err(e) = result.and_then(|_| fs::rename(&tmp, dest)) {
             let _ = fs::remove_file(tmp);
             return Err(e);
         }
         #[cfg(unix)]
-        if let Some(dir) = dest.parent()
+        if durable
+            && let Some(dir) = dest.parent()
             && let Err(e) = fs::File::open(dir).and_then(|dir| dir.sync_all())
         {
             bevy::log::warn!("Directory sync after rename: {e}");

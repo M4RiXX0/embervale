@@ -113,6 +113,7 @@ pub fn update(
 /// skipped, or hidden without changing inventory contents.
 #[derive(Message, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub enum Feedback {
+    Hurt(u32),
     Broken(IVec3, Block),
     Collected(Vec3, crate::pack::Stack),
 }
@@ -136,19 +137,29 @@ pub struct Fragment {
     size: Vec3,
     remaining: f32,
 }
+/// Visual contacts are derived on each client from the same stride that
+/// drives the knees. No extra network messages or per-avatar particle pools.
+#[derive(Message)]
+pub struct Footfall {
+    pub position: Vec3,
+    pub drift: Vec3,
+    pub wide: bool,
+    pub splash: bool,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn debris(
     mut commands: Commands,
     mut events: MessageReader<Feedback>,
+    mut steps: MessageReader<Footfall>,
     time: Res<Time>,
     world: Res<crate::world::World>,
     session: Res<Session>,
-    cursor: Single<&CursorOptions>,
     art: (Res<Models>, Res<ChipPaint>),
     mut fragments: Query<(Entity, &mut Fragment, &mut Transform)>,
 ) {
     let (models, material) = art;
-    let dt = if cursor.visible {
+    let dt = if session.paused {
         0.
     } else {
         time.delta_secs().min(0.08)
@@ -231,6 +242,53 @@ pub fn debris(
                     rotation,
                     scale: size,
                 },
+                NotShadowCaster,
+            ));
+        }
+    }
+    for step in steps.read() {
+        if dt == 0. || session.menu || budget == 0 {
+            continue;
+        }
+        let mut origin = step.position;
+        let p = (origin - Vec3::Y * 0.09).floor().as_ivec3();
+        let tile = if step.splash {
+            origin.y = crate::world::SEA as f32;
+            Block::Snow
+        } else {
+            match world.block(p) {
+                Some(Block::Grass | Block::Dirt) => Block::Dirt,
+                Some(b @ (Block::Sand | Block::Snow)) => b,
+                Some(b) if b.solid() && step.wide => Block::Stone,
+                _ => continue,
+            }
+        };
+        let count = budget.min(if step.wide { 9 } else { 3 });
+        budget -= count;
+        let angle = (crate::world::hash(9, p.x, p.z) & 255) as f32 * 0.0245;
+        for i in 0..count {
+            let a = angle + i as f32 * 2.4;
+            let radial = Vec3::new(a.cos(), 0., a.sin());
+            let lift = if step.splash {
+                3.4
+            } else if step.wide {
+                2.35
+            } else {
+                1.65
+            };
+            let size = Vec3::new(0.055, if step.splash { 0.09 } else { 0.043 }, 0.048)
+                * (0.9 + 0.27 * (a * 3.).sin());
+            commands.spawn((
+                Fragment {
+                    size,
+                    velocity: radial * 0.8 + step.drift * 1.4 + Vec3::Y * (lift + 0.3 * a.sin()),
+                    spin: Vec3::new(7., 0., 4.),
+                    remaining: if step.wide { 0.38 } else { 0.26 },
+                },
+                Mesh3d(models.0[tile as usize].clone()),
+                MeshMaterial3d(material.0.clone()),
+                Transform::from_translation(origin + radial * 0.12 + Vec3::Y * 0.06)
+                    .with_scale(size),
                 NotShadowCaster,
             ));
         }

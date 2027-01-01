@@ -154,9 +154,16 @@ w zasobach i nie wpływa na wygląd nieba.
 | `textures/items/pick_head.png`, `textures/items/axe_head.png`, `textures/items/spade_head.png`, `textures/items/sword_blade.png`, `textures/items/knife_blade.png` | Części narzędzi i broni |
 
 4. Uruchom ponownie grę. Nie trzeba kompilować po zmianie PNG. Przy pierwszym
-   starcie i po zmianie zawartości gra buduje `.cache/atlas.png` z obramowaniem
-   po 8 px. Nie edytuj atlasu ręcznie. Aby wymusić odbudowę, usuń `.cache/atlas.key`.
+   starcie i po zmianie zawartości gra buduje `.cache/atlas.rgba` z obramowaniem
+   po 8 px i pięcioma poziomami szczegółowości. Aby wymusić odbudowę, usuń
+   ten plik przy zamkniętej grze. Stare `atlas.png` i `atlas.key` są pomijane.
    Brakujące lub błędne grafiki zastępuje szachownica (nakładkę – przezroczystość).
+
+Plik `.cache/weather.rg8` przechowuje trójwymiarową teksturę chmur. Obie
+tekstury zajmują łącznie około 13,8 MiB. Gra sprawdza długość i sumę kontrolną
+każdego pliku. Uszkodzone dane odbudowuje, a przy braku możliwości zapisu
+korzysta z obliczonego obrazu w pamięci. Przy zmianie sposobu generowania
+zwiększ wersję w wywołaniu `baked_pixels` w `textures.rs` lub `clouds.rs`.
 
 ## Dodanie bloku
 

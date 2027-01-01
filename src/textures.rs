@@ -510,84 +510,83 @@ fn build(files: &[Vec<u8>]) -> Vec<u8> {
 // Stride is divisible by 16, so no 2x2 footprint crosses an atlas cell.
 // Average linear light weighted by opacity, never the RGB of transparent holes.
 fn mip_chain(data: &mut Vec<u8>) {
+    use bevy::tasks::{AsyncComputeTaskPool, ParallelSliceMut};
+
     let lut: [f32; 256] = std::array::from_fn(|i| linear(i as u8));
     let mut start = 0;
     for level in 0..MIPS - 1 {
         let h = HEIGHT >> level;
         let w = WIDTH >> level;
         let next = data.len();
-        data.reserve(h * w);
-        for y in (0..h).step_by(2) {
-            for x in (0..w).step_by(2) {
+        data.resize(next + h * w, 0);
+        let (source, mut output) = data.split_at_mut(next);
+        let source = &source[start..];
+        // Workers only write their own band and read the complete previous level.
+        let band = 16 * w * 2;
+        let filter = |index: usize, pixels: &mut [u8]| {
+            for (p, dest) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let x = 2 * (p % (w / 2));
+                let y = 2 * (index * 16 + p / (w / 2));
                 let mut rgb = [0.; 3];
                 let mut alpha = 0u32;
                 for k in [0, 1, w, w + 1] {
-                    let i = start + 4 * (y * w + x + k);
-                    let a = u32::from(data[i + 3]);
+                    let i = 4 * (y * w + x + k);
+                    let a = u32::from(source[i + 3]);
                     alpha += a;
                     for c in 0..3 {
-                        rgb[c] += lut[data[i + c] as usize] * a as f32;
+                        rgb[c] += lut[source[i + c] as usize] * a as f32;
                     }
                 }
-                data.extend(rgb.map(|v| srgb(v / alpha.max(1) as f32)));
-                data.push(((alpha + 2) / 4) as u8);
+                dest[..3].copy_from_slice(&rgb.map(|v| srgb(v / alpha.max(1) as f32)));
+                dest[3] = ((alpha + 2) / 4) as u8;
             }
+        };
+        if let Some(pool) = AsyncComputeTaskPool::try_get().filter(|p| p.thread_num() > 1) {
+            output.par_chunk_map_mut(pool, band, filter);
+        } else {
+            filter(0, output);
         }
         start = next;
     }
 }
 
 pub fn atlas() -> Image {
-    use std::{
-        fs,
-        hash::{DefaultHasher, Hash, Hasher},
-    };
     let files = FILES.map(read_texture);
-    let mut hash = DefaultHasher::new();
-    (9u8, FILES, Tile::extents(), GRASS, FOLIAGE, &files).hash(&mut hash);
-    let key = hash.finish().to_string();
-    let width = WIDTH;
-    let dir = crate::paths::data().join(".cache");
-    let path = dir.join("atlas.png");
-    let stamp = dir.join("atlas.key");
-    let data = crate::paths::read_config(&stamp)
-        .ok()
-        .filter(|s| s == &key)
-        .and_then(|_| crate::paths::read_limited(&path, 2 * 1024 * 1024).ok())
-        .and_then(|bytes| png(&bytes, width as u32, HEIGHT as u32).ok())
-        .filter(|img| img.width() == width as u32 && img.height() == HEIGHT as u32)
-        .map(|img| img.into_rgba8().into_raw())
-        .unwrap_or_else(|| {
-            let data = build(&files);
-            use image::ImageEncoder;
-            let mut encoded = Vec::new();
-            if fs::create_dir_all(&dir).is_ok()
-                && image::codecs::png::PngEncoder::new(&mut encoded)
-                    .write_image(
-                        &data,
-                        width as u32,
-                        HEIGHT as u32,
-                        image::ExtendedColorType::Rgba8,
-                    )
-                    .is_ok()
-                && crate::paths::replace(&path, &encoded).is_ok()
-            {
-                let _ = crate::paths::replace(&stamp, key.as_bytes());
-            }
+    let bytes = (0..MIPS)
+        .map(|level| (WIDTH >> level) * (HEIGHT >> level) * 4)
+        .sum();
+    let data = crate::paths::baked_pixels(
+        &crate::paths::data().join(".cache/atlas.rgba"),
+        (
+            10u8,
+            FILES,
+            Tile::extents(),
+            GRASS,
+            FOLIAGE,
+            WIDTH,
+            HEIGHT,
+            MIPS,
+            &files,
+        ),
+        bytes,
+        || {
+            let mut data = build(&files);
+            data.reserve_exact(bytes + 8 - data.len());
+            mip_chain(&mut data);
             data
-        });
-    let mut image = Image::new(
+        },
+    );
+    let mut image = Image::new_uninit(
         Extent3d {
-            width: width as u32,
+            width: WIDTH as u32,
             height: HEIGHT as u32,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        data,
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::default(),
     );
-    mip_chain(image.data.as_mut().unwrap());
+    image.data = Some(data);
     image.texture_descriptor.mip_level_count = MIPS;
     let mut sampler = bevy::image::ImageSamplerDescriptor::nearest();
     sampler.mipmap_filter = bevy::image::ImageFilterMode::Linear;

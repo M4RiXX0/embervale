@@ -81,7 +81,7 @@ pub fn update_hud(
     controls: Res<Controls>,
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time<Real>>,
-    cache: Res<ChunkEntities>,
+    (cache, balance): (Res<ChunkEntities>, Res<crate::performance::Balance>),
     mut perf: Local<Performance>,
     world: Res<World>,
     s: Res<game::Session>,
@@ -264,7 +264,14 @@ pub fn update_hud(
                 ("z", &format_args!("{:.1}", tf.translation.z)),
                 ("cx", &chunk.x),
                 ("cz", &chunk.y),
-                ("stats", &cache.stats(&locale, visible)),
+                (
+                    "stats",
+                    &format_args!(
+                        "{}\n{}",
+                        cache.stats(&locale, visible),
+                        balance.summary(&locale)
+                    ),
+                ),
             ],
         ));
     }

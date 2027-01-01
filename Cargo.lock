@@ -1966,9 +1966,11 @@ name = "embervale"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "bytemuck",
  "image",
  "ron",
  "serde",
+ "wgpu",
 ]
 
 [[package]]

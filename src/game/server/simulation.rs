@@ -14,6 +14,7 @@ pub struct Input {
     pub sequence: u64,
     pub language: Option<crate::i18n::Language>,
     pub active: bool,
+    pub respawn: bool,
     pub free: bool,
     pub motion: Vec2,
     pub scroll: f32,
@@ -34,6 +35,7 @@ impl Input {
             self.motion = Vec2::ZERO;
         }
         newer.taps |= self.taps;
+        newer.respawn |= self.respawn;
         newer.clicks |= self.clicks;
         newer.motion += self.motion;
         newer.scroll += self.scroll;
@@ -154,22 +156,24 @@ impl Pawn {
         let mut ecs = bevy::prelude::World::new();
         ecs.insert_resource(locale);
         ecs.init_resource::<Controls>();
+        ecs.init_resource::<Time>();
         ecs.init_resource::<Messages<crate::impact::Feedback>>();
         ecs.init_resource::<Response>();
         let entity = ecs.spawn((Player::default(), Transform::default())).id();
         let mut schedule = Schedule::default();
         schedule.set_executor_kind(bevy::ecs::schedule::ExecutorKind::SingleThreaded);
 
-        let free = |m: Res<Mode>| m.active && m.free;
+        let alive = |s: Res<Session>| s.present();
+        let free = |m: Res<Mode>, s: Res<Session>| m.active && m.free && s.present();
         schedule.add_systems(
             (
                 player::look.run_if(free),
                 lighting::update.run_if(move || primary),
                 life::population.run_if(move || primary),
-                life::tick,
+                life::tick.run_if(alive),
                 camp::tick.run_if(move || primary),
                 interaction::grow_trees.run_if(move || primary),
-                player::movement,
+                player::movement.run_if(alive),
                 interaction::edit_blocks.run_if(free),
                 loot::simulate,
             )
@@ -206,7 +210,20 @@ impl Pawn {
         {
             self.ecs.insert_resource(Locale::cached(language));
         }
-        self.orders(frame);
+        frame.session.returning = (frame.session.returning - frame.time.delta_secs()).max(0.);
+        if frame.session.present() {
+            self.orders(frame);
+        } else {
+            if self.input.respawn && frame.session.death.take().is_some() {
+                frame.tf.translation = frame.session.navigation.respawn(frame.world);
+                frame.session.returning = RETURN_TIME;
+                frame.session.notify("play.respawn");
+            }
+            // Do not apply a click, a held key or an inventory command sent
+            // before a fatal hit, including on the return frame.
+            self.input.active = false;
+        }
+        self.input.respawn = false;
         let ecs = &mut self.ecs;
         let s = &mut *frame.session;
         if !self.input.active {
@@ -219,7 +236,8 @@ impl Pawn {
 
         self.input.install(ecs, self.primary);
         ecs.insert_resource(nearby);
-        ecs.insert_resource(*frame.time);
+        // Only count simulation ticks for cooldowns, including on a headless server.
+        ecs.resource_mut::<Time>().advance_by(frame.time.delta());
         ecs.insert_resource(std::mem::take(s));
         ecs.insert_resource(std::mem::take(frame.world));
         ecs.insert_resource(std::mem::take(frame.sun));
@@ -240,6 +258,14 @@ impl Pawn {
             ecs.resource_mut::<Messages<crate::impact::Feedback>>()
                 .drain(),
         );
+        if !s.present() {
+            self.open = None;
+            self.aim = default();
+        }
+        if s.damage != 0 {
+            self.feedback
+                .push(crate::impact::Feedback::Hurt(std::mem::take(&mut s.damage)));
+        }
         self.feedback.truncate(512);
     }
 }

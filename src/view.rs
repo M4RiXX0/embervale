@@ -114,13 +114,28 @@ impl Lens {
 
 pub fn follow(
     world: Res<World>,
-    menu: Res<Menu>,
+    (menu, settings): (Res<Menu>, Res<crate::graphics::Graphics>),
     time: Res<Time>,
+    session: Res<crate::game::Session>,
+    (gait, pulse): (Res<crate::player::Gait>, Res<crate::fx::Pulse>),
     eye: Single<&Transform, (With<Player>, Without<Lens>)>,
     mut camera: Single<(&mut Transform, &mut Lens)>,
 ) {
     let (tf, lens) = &mut *camera;
-    let pose = lens.place(&world, &eye, menu.perspective, time.delta_secs().min(0.1));
+    let mut pose = lens.place(&world, &eye, menu.perspective, time.delta_secs().min(0.1));
+    if settings.motion_percent > 0 && session.present() {
+        let weight = settings.motion_percent as f32 * 0.01;
+        let kick = pulse.recoil();
+        let mut roll = kick.y;
+        if lens.active == Perspective::Eyes && menu.perspective == Perspective::Eyes {
+            let (mut offset, sway) = gait.camera_offset();
+            offset.y -= 0.085 * (session.returning / crate::game::RETURN_TIME).powi(4);
+            pose.translation = offset * weight;
+            roll += sway;
+        }
+        pose.rotation *=
+            Quat::from_rotation_z(roll * weight) * Quat::from_rotation_x(kick.x * weight);
+    }
     tf.set_if_neq(pose);
 }
 
@@ -134,7 +149,9 @@ pub fn reticle(
 ) {
     let (lens, camera, tf) = *lens;
     let mut center = Vec2::splat(50.);
-    if lens.active == Perspective::Behind {
+    if lens.active == Perspective::Behind
+        || (lens.active == Perspective::Eyes && *tf != Transform::IDENTITY)
+    {
         let distance = aim
             .0
             .and_then(|(p, _)| Hitbox::cube(p).clip(eye.translation, *eye.forward(), 6.))

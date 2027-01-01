@@ -1,3 +1,5 @@
+mod cache;
+pub use cache::GeometryCache;
 pub mod occlusion;
 mod packed;
 
@@ -44,6 +46,7 @@ impl Layer<Handle<Mesh>> {
 }
 
 struct Upload {
+    cached: bool,
     key: IVec2,
     mesh: Layer<Mesh>,
     deep: Option<Layer<Mesh>>,
@@ -54,17 +57,18 @@ struct Upload {
 }
 
 impl Upload {
-    fn build(snapshot: world::World, key: IVec2, far: bool) -> Self {
+    fn build(snapshot: world::World, key: IVec2, far: bool, cache: &GeometryCache) -> Self {
+        let ((terrain, water), cached) = cache.layers(&snapshot, key, far);
         let world::TerrainLayers {
             surface: mesh,
             deep,
             field: plants,
             slabs,
-        } = snapshot.terrain_layers(key, far);
+        } = terrain;
         let mesh = Layer::terrain(mesh, key);
         let deep = deep.map(|m| Layer::terrain(m, key));
         let plants = plants.map(Layer::plants);
-        let water = snapshot.water_mesh(key).map(Layer::new);
+        let water = water.map(Layer::new);
         let bytes = std::iter::once(&mesh)
             .chain(&deep)
             .chain(&water)
@@ -75,6 +79,7 @@ impl Upload {
             })
             .sum();
         Self {
+            cached,
             key,
             mesh,
             deep,
@@ -159,6 +164,7 @@ impl FieldView {
 
 #[derive(Resource, Default)]
 pub struct ChunkEntities {
+    pub cache_hits: usize,
     instances: HashMap<(IVec2, IVec2), Instance>,
     meshes: HashMap<IVec2, Resident>,
     copies: HashMap<IVec2, Vec<IVec2>>,
@@ -273,6 +279,9 @@ impl ChunkEntities {
     }
     pub fn geometry_bytes(&self) -> usize {
         self.meshes.values().map(|m| m.bytes).sum()
+    }
+    pub fn loaded(&self) -> bool {
+        self.initial_load_done
     }
     pub fn ready(&self) -> bool {
         let (done, total) = self.progress();
@@ -500,6 +509,8 @@ impl ChunkEntities {
 
 #[allow(clippy::too_many_arguments)]
 pub fn rebuild_chunks(
+    disk: Res<GeometryCache>,
+    balance: Res<crate::performance::Balance>,
     time: Res<Time<Real>>,
     graphics: Res<graphics::Graphics>,
     mut commands: Commands,
@@ -522,8 +533,8 @@ pub fn rebuild_chunks(
     }
     let center = world::chunk_of(camera.translation.floor().as_ivec3());
     let moved = cache.last != Some((center, graphics.distance, graphics.quality));
-    let field = FieldView::new(center, *graphics);
-    let mut previous_field = std::mem::replace(&mut cache.field, field);
+    let field = FieldView::new(center, balance.graphics(*graphics));
+    let mut previous_field = cache.field;
     if !moved
         && field == previous_field
         && world.dirty.is_empty()
@@ -534,6 +545,7 @@ pub fn rebuild_chunks(
     {
         return;
     }
+    cache.field = field;
     cache.uploaded = 0;
     if moved || !world.dirty.is_empty() {
         let shift = cache.last.map_or(IVec2::ZERO, |(old, _, _)| {
@@ -625,10 +637,15 @@ pub fn rebuild_chunks(
     let loading = menu.page == crate::menu::Page::Loading || !cache.initial_load_done;
     let limit = if loading {
         (pool.thread_num() * 12).clamp(8, 128)
+    } else if balance.cpu_busy {
+        pool.thread_num().div_ceil(2).max(1)
     } else {
         (pool.thread_num() * 2).clamp(2, 24)
     };
-    let budget = upload_budget(time.delta_secs() * 1000., loading);
+    let mut budget = upload_budget(time.delta_secs() * 1000., loading);
+    if !loading && (balance.cpu_busy || balance.detail_step > 0) {
+        budget = budget.min(768 * 1024);
+    }
     let cache = &mut *cache;
     cache.running.retain(|_, task| {
         if let Some(upload) = check_ready(task) {
@@ -643,6 +660,7 @@ pub fn rebuild_chunks(
             break;
         }
         let Upload {
+            cached,
             key,
             mesh,
             deep,
@@ -651,6 +669,7 @@ pub fn rebuild_chunks(
             slabs,
             bytes,
         } = cache.pending.pop_front().unwrap();
+        cache.cache_hits += usize::from(cached);
         cache.uploaded += bytes;
         cache.meshes.insert(
             key,
@@ -673,11 +692,12 @@ pub fn rebuild_chunks(
         let Some(k) = cache.queue.pop() else {
             break;
         };
+        let disk = disk.clone();
         let snapshot = world.mesh_snapshot(k);
         let far = cache.distant.contains(&k);
         cache.running.insert(
             k,
-            pool.spawn(async move { Upload::build(snapshot, k, far) }),
+            pool.spawn(async move { Upload::build(snapshot, k, far, &disk) }),
         );
     }
 }
@@ -732,6 +752,7 @@ mod tests {
         assert_eq!(c.queue.pop(), Some(IVec2::ZERO));
         assert_eq!(c.queue.pop(), Some(k));
         let upload = || Upload {
+            cached: false,
             key: k,
             slabs: default(),
             mesh: Layer::new(world::World::default().mesh(k)),
@@ -861,7 +882,7 @@ mod tests {
         let pool = bevy::tasks::TaskPoolBuilder::new().num_threads(1).build();
         cache.running.insert(
             k,
-            pool.spawn(async { Upload::build(default(), IVec2::ZERO, false) }),
+            pool.spawn(async { Upload::build(default(), IVec2::ZERO, false, &default()) }),
         );
         cache.plan(k, 4, true, settings, &HashSet::from([k]));
         assert!(cache.running.is_empty());

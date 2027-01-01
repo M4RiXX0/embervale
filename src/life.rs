@@ -149,12 +149,15 @@ pub fn population(
     let dt = time.delta_secs();
     let (camera, player) = *camera;
     let seed = s.stats.seed;
+    let owner = s.present();
+    let observers = &nearby.0[..];
     if !s.stats.creative {
         if s.encounter.wildlife.ready_to_step(dt) {
-            if let Some(message) =
-                s.encounter
-                    .wildlife
-                    .challenge(&world, camera.translation, player.crouched)
+            if owner
+                && let Some(message) =
+                    s.encounter
+                        .wildlife
+                        .challenge(&world, camera.translation, player.crouched)
             {
                 s.notify(message);
             }
@@ -169,9 +172,18 @@ pub fn population(
             c.age = (c.age + dt * growth).min(GROW);
         }
     }
+    // A spectator at a respawn point cannot attract animals. With no
+    // observers the population sleeps, while crops and world time continue.
+    let (eye, quiet, rest) = if owner {
+        (camera, player.crouched, observers)
+    } else if let Some((first, rest)) = observers.split_first() {
+        (&first.tf, first.quiet, rest)
+    } else {
+        return;
+    };
     s.encounter
         .wildlife
-        .tick_group(&world, seed, camera, player.crouched, dt, &nearby.0);
+        .tick_group(&world, seed, eye, quiet, dt, rest);
 }
 pub fn tick(
     mut s: ResMut<Session>,
@@ -190,12 +202,15 @@ pub fn tick(
     if s.stats.creative {
         return;
     }
+    let hp = s.stats.hp;
     s.stats.metabolism(dt);
+    s.damage += hp.saturating_sub(s.stats.hp);
     s.tick_magic(&world, dt);
-    if let Some(damage) = s
-        .encounter
-        .wildlife
-        .charge_contact(&world, camera.translation)
+    if s.returning == 0.
+        && let Some(damage) = s
+            .encounter
+            .wildlife
+            .charge_contact(&world, camera.translation)
     {
         s.charge_hit(damage);
     }
@@ -207,7 +222,7 @@ impl Session {
             self.encounter.magic.ward = 0.;
             self.notify("magic.blocked");
         } else {
-            self.stats.take_damage(damage);
+            self.hit(damage);
             self.notify("reward.attack");
         }
     }

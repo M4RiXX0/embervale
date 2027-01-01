@@ -2,6 +2,8 @@
 use super::*;
 #[derive(PartialEq)]
 pub struct View {
+    death: Option<crate::game::Death>,
+    remote: bool,
     shared: bool,
     players: usize,
     connecting: bool,
@@ -38,6 +40,7 @@ pub fn render(
     locale: Res<Locale>,
     graphics: Res<Graphics>,
     stage: Res<crate::hand::Stage>,
+    art: Res<crate::fx::Art>,
     icons: Res<Icons>,
     controls: Res<Controls>,
     mut commands: Commands,
@@ -54,7 +57,7 @@ pub fn render(
         || (s.slot == 0
             && !matches!(
                 m.page,
-                Page::Inventory | Page::Editor | Page::Help | Page::Graphics
+                Page::Inventory | Page::Editor | Page::Help | Page::Graphics | Page::Death
             ))
     {
         if previous.take().is_some() {
@@ -69,6 +72,7 @@ pub fn render(
         return;
     }
     let (w, h) = match m.page {
+        Page::Death => (940., 670.),
         Page::Inventory if m.chest.is_some() => (1150., 640.),
         Page::Inventory => (1060., 640.),
         Page::Worlds => (850., 700.),
@@ -76,7 +80,7 @@ pub fn render(
         Page::Editor => (1210., 690.),
         Page::Home => (1050., 710.),
         Page::Help => (720., 940.),
-        Page::Graphics => (756., 714.),
+        Page::Graphics => (756., 772.),
         Page::Settings => (720., 520.),
         _ => (720., 700.),
     };
@@ -85,6 +89,8 @@ pub fn render(
         scale.0 = size;
     }
     let view = View {
+        death: s.death,
+        remote: s.remote,
         shared: s.shared,
         players: m.players,
         connecting: m.connecting,
@@ -152,10 +158,14 @@ pub fn render(
     ));
     if s.menu || m.page == Page::Loading {
         root.insert(ImageNode::new(assets.load("ui/menu/dusk.png")));
-    } else {
+    } else if m.page != Page::Death {
         root.insert(BackgroundColor(crate::theme::SCRIM));
     }
     root.with_children(|p| {
+        if m.page == Page::Death {
+            ui.death(p, &s, &art);
+            return;
+        }
         if m.page == Page::Inventory {
             ui.inventory(p, &s, &m, &icons, &controls);
             return;

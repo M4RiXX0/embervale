@@ -298,8 +298,24 @@ impl Stats {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Death {
+    Fall,
+    Attack,
+    Void,
+}
+
+/// Time allowed to finish the return animation before wildlife can hit again.
+pub const RETURN_TIME: f32 = 1.65;
+
 #[derive(Resource, Default)]
 pub struct Session {
+    pub paused: bool,
+    /// Dedicated worlds keep the owner's save data but never simulate their body.
+    pub unattended: bool,
+    pub death: Option<Death>,
+    pub returning: f32,
+    pub damage: u32,
     pub shared: bool,
     pub remote: bool,
     pub guests: std::collections::BTreeMap<u64, server::Profile>,
@@ -323,6 +339,16 @@ pub struct Session {
     pub encounter: crate::life::Encounter,
 }
 impl Session {
+    pub fn present(&self) -> bool {
+        !self.unattended && self.death.is_none()
+    }
+
+    pub fn hit(&mut self, amount: u8) {
+        let hp = self.stats.hp;
+        self.stats.take_damage(amount);
+        self.damage += hp - self.stats.hp;
+    }
+
     pub fn size(&self) -> i32 {
         self.settings.radius / if self.chunks { CHUNK } else { 1 }
     }
@@ -336,7 +362,7 @@ pub fn playing(
     cursor: Single<&CursorOptions>,
     menu: Res<crate::menu::Menu>,
 ) -> bool {
-    !session.menu && !cursor.visible && !menu.wait_release
+    !session.menu && session.death.is_none() && !cursor.visible && !menu.wait_release
 }
 pub const DIGITS: [KeyCode; 9] = [
     KeyCode::Digit1,
@@ -444,7 +470,6 @@ pub fn manage(
                     time: &time,
                 },
                 manual,
-                !cursor.visible,
             )
         } else {
             false
@@ -468,6 +493,9 @@ pub fn manage(
             s.menu = true;
             s.remote = false;
             s.shared = false;
+            s.death = None;
+            s.returning = 0.;
+            s.paused = false;
             s.message.clear();
             if lost {
                 s.notify("lan.lost");

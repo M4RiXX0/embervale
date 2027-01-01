@@ -6,6 +6,7 @@ pływasz w jeziorach, składasz narzędzia, uprawiasz rośliny i odkrywasz podzi
 Gra działa na komputerze, w polskiej i angielskiej wersji językowej.
 Aby zagrać razem, włącz udostępnianie przy tworzeniu świata lub w pauzie.
 Pozostali gracze wybierają **Multiplayer · LAN** i nazwę świata.
+Udostępniony świat możesz też uruchomić [bez okna gry](docs/lan.md#serwer-dedykowany).
 Zobacz [zasady gry w sieci](docs/rozgrywka.md#multiplayer-w-sieci-lokalnej)
 oraz [plany rozwoju](DESIGN.md).
 
@@ -52,15 +53,16 @@ LPM i PPM oznaczają lewy i prawy przycisk myszy. Klawisze zmienisz w menu **Ste
 | M | Otwórz lub zamknij mapę okolicy (320 × 320 bloków) |
 | LPM / PPM na mapie | Wskaż cel lub usuń znacznik |
 | F1 | Ukryj lub pokaż HUD i model gracza |
-| F3 | FPS, średni i najdłuższy czas klatki z ostatniego okna 0,5 s, współrzędne chunka, siatki, instancje, zadania, kolejka i szacowany rozmiar geometrii |
+| F3 | FPS, czas klatki, CPU i GPU, poziom redukcji detali, pozycja, siatki i zadania |
 | Wznów / Esc w pauzie | Powrót do gry i przejęcie myszy |
 | WASD | Ruch (chód: 4,5 kratki/s) |
 | Mysz | Rozglądanie |
 | F | Włącz / wyłącz lot w trybie kreatywnym |
 | Spacja | Skok, wznoszenie lub wypływanie na powierzchnię |
-| Ctrl (przytrzymaj) | Sprint (12 kratek/s) lub turbo w locie |
+| Ctrl (przytrzymaj) | Sprint do 7 kratek/s lub turbo w locie |
 | Shift (przytrzymaj) | Kucanie (1,8 kratki/s) z ochroną krawędzi, opadanie w locie lub nurkowanie |
-| E | Postać i plecak |
+| E | Postać i plecak. Czas w świecie nadal płynie |
+| Enter po śmierci | Odrodzenie przy palenisku lub na starcie świata |
 | G | Napij się, patrząc na wodę (przetrwanie) |
 | PPM z bukłakiem | Napełnij przy wodzie lub napij się z pełnego bukłaka |
 | PPM na palenisku | Dołóż opał, zacznij pieczenie lub odbierz posiłek |
@@ -75,7 +77,7 @@ LPM i PPM oznaczają lewy i prawy przycisk myszy. Klawisze zmienisz w menu **Ste
 | F5 | Zmień perspektywę |
 | F6 | Zapisz świat (gospodarz) |
 | F11 lub Alt + Enter | Przełącz okno i pełny ekran |
-| Esc | Otwórz menu i uwolnij mysz. Gra z gośćmi trwa dalej |
+| Esc w grze | Otwórz menu i uwolnij mysz. Zatrzymuje symulację tylko u gospodarza bez gości |
 | T | Zatrzymaj lub wznów cykl dnia i nocy |
 | Z, potem PPM pustą ręką przy ogniu | Prześpij noc przy rozpalonym palenisku bez jedzenia |
 | Strzałki lewo / prawo | Ręczna zmiana pory dnia |
@@ -126,6 +128,7 @@ Instrukcje dla agentów AI są w pliku `AGENTS.md` w repozytorium.
 | Szybka kontrola kompilacji i formatu | `python3 tools/dev.py check --quick` |
 | Pełna kontrola jak w CI | `python3 tools/dev.py check` |
 | Zrzuty HUD-u i koła zaklęć | `python3 tools/dev.py smoke hud energy drink spellbook bindings --shot` |
+| Obrażenia, śmierć, odrodzenie i bieg | `python3 tools/dev.py smoke hurt death return revival sprint --shot` |
 | Szczyty, odsłonięte skały i uroczysko | `python3 tools/dev.py smoke ranges cliffs hollow --shot` |
 | Statystyki narzędzi i postęp poziomu | `python3 tools/dev.py smoke weapons training --shot` |
 | Fauna, pasek zdrowia i łupy | `python3 tools/dev.py smoke hunt charge wildlife flight shoal herring --shot` |

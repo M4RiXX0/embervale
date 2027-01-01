@@ -1,5 +1,7 @@
 //! Menu state, navigation and shared widgets. Page builders live in child modules.
+mod death;
 mod input;
+pub use death::life_screen;
 mod render;
 mod settings;
 use crate::i18n::{Language, Locale};
@@ -41,6 +43,7 @@ pub(super) enum Page {
     Graphics,
     Settings,
     Pause,
+    Death,
     Loading,
     Play,
     Map,
@@ -90,6 +93,7 @@ impl WorkPage {
 
 #[derive(Resource, Default)]
 pub struct Menu {
+    pub(crate) respawn: bool,
     pub(crate) requests: Vec<Order>,
     pub(crate) servers: Vec<(std::net::SocketAddr, String)>,
     pub(crate) join: Option<std::net::SocketAddr>,
@@ -157,6 +161,7 @@ pub(super) enum Action {
     Next(bool),
     Exit,
     Resume,
+    Respawn,
     Save,
     Leave,
     GraphicsPage(GraphicsTab),
@@ -174,6 +179,8 @@ pub(super) enum Action {
     GroundCover(bool),
     Fov(i32),
     HudSize(i32),
+    CameraMotion(i32),
+    Adaptive(bool),
     FpsLimit(i32),
     Shadows(bool),
     Quality(bool),
@@ -265,6 +272,13 @@ fn edge(accent: bool, hover: bool) -> BorderColor {
 }
 
 impl Menu {
+    pub(crate) fn requests_pause(&self) -> bool {
+        // Settings, controls and graphics opened from Pause keep it paused.
+        !matches!(
+            self.page,
+            Page::Play | Page::Inventory | Page::Map | Page::Death
+        )
+    }
     pub fn open_station(&mut self, station: Station, cursor: &mut CursorOptions) {
         self.chest = None;
         self.station = Some(station);
@@ -474,7 +488,7 @@ impl Style<'_> {
         use Action::*;
         let back = if s.menu { Page::Home } else { Page::Pause };
         match m.page {
-            Page::Play | Page::Map | Page::Inventory => return,
+            Page::Play | Page::Map | Page::Inventory | Page::Death => return,
             Page::Loading => {
                 self.heading(
                     p,
@@ -541,7 +555,7 @@ impl Style<'_> {
             Page::Pause => {
                 self.heading(
                     p,
-                    self.locale.text(if m.players > 1 {
+                    self.locale.text(if s.remote || m.players > 1 {
                         "lan.menu"
                     } else {
                         "pause.title"
@@ -558,7 +572,7 @@ impl Style<'_> {
                     17.,
                     CREAM,
                 );
-                if m.players > 1 {
+                if s.remote || m.players > 1 {
                     self.text(
                         p,
                         self.locale.format("lan.players", &[("count", &m.players)]),

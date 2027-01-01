@@ -4,7 +4,9 @@ use crate::{
     game::Session,
     world::{Hitbox, MAX_Y, MIN_Y, World},
 };
-use bevy::{input::mouse::AccumulatedMouseMotion, prelude::*, window::CursorOptions};
+#[cfg(test)]
+use bevy::window::CursorOptions;
+use bevy::{input::mouse::AccumulatedMouseMotion, prelude::*};
 
 #[derive(Component)]
 pub struct Shadow;
@@ -21,7 +23,10 @@ pub fn contact_shadow(
     let foot = player.feet(tf);
     let start = (foot - Vec3::Y * 0.06).floor().as_ivec3();
     let mut ground: Option<f32> = None;
-    if !session.menu && (!menu.hide_hud || menu.perspective != crate::view::Perspective::Eyes) {
+    if !session.menu
+        && session.present()
+        && (!menu.hide_hud || menu.perspective != crate::view::Perspective::Eyes)
+    {
         for n in 0..=3 {
             world.solid_boxes(start - IVec3::Y * n, |shape| {
                 if foot.xz().cmpge(shape.min.xz()).all()
@@ -51,7 +56,7 @@ const BODY_HEIGHT: f32 = 1.8;
 const DUCK: f32 = 0.4;
 const HALF_WIDTH: f32 = 0.28;
 const WALK: f32 = 4.5;
-const SPRINT: f32 = 12.;
+const SPRINT: f32 = 7.;
 const FLIGHT: f32 = 16.;
 const FAST_FLIGHT: f32 = 40.;
 
@@ -69,11 +74,13 @@ pub struct Player {
     #[serde(skip)]
     residual: Vec3,
     #[serde(skip)]
-    swim: Swim,
+    pub(crate) swim: Swim,
+    #[serde(skip)]
+    running: f32,
 }
 
-#[derive(Clone, Copy, Default)]
-struct Swim {
+#[derive(Clone, Copy, Default, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Swim {
     drift: Vec2,
     phase: f32,
     blend: f32,
@@ -81,6 +88,13 @@ struct Swim {
 }
 
 impl Swim {
+    pub(crate) fn valid(self) -> bool {
+        self.drift.length_squared() <= 4.21 * 4.21
+            && (0.0..=std::f32::consts::TAU).contains(&self.phase)
+            && (0.0..=1.).contains(&self.blend)
+            && (0.0..=1.).contains(&self.splash)
+    }
+
     fn steer(&mut self, target: Vec2, dt: f32) -> Vec2 {
         // Exponential drag gives the same glide at different frame rates.
         let rate = if target == Vec2::ZERO { 5.5 } else { 10. };
@@ -359,6 +373,7 @@ pub fn movement(
     mut player: Single<(&mut Transform, &mut Player)>,
 ) {
     let (transform, state) = &mut *player;
+    let attacked = session.stats.hp == 0;
     let look = crate::avatar::Look {
         race: session.stats.race,
         ..default()
@@ -408,6 +423,8 @@ pub fn movement(
         dt,
         state.recovery(),
     );
+    let on_foot = !swimming && !state.flying;
+    let running = state.run_speed(boost && on_foot, dt);
     let speed = match (state.flying, boost) {
         (false, _) if swimming => {
             if boost {
@@ -418,7 +435,7 @@ pub fn movement(
         }
         (false, _) if state.crouched => 1.8,
         (false, false) => WALK,
-        (false, true) => SPRINT,
+        (false, true) => running,
         (true, false) => FLIGHT,
         (true, true) => FAST_FLIGHT,
     };
@@ -524,9 +541,7 @@ pub fn movement(
                 }
                 if axis == 1 {
                     if !session.stats.creative && state.velocity < -13. {
-                        session
-                            .stats
-                            .take_damage(((-state.velocity - 12.) * 0.8).ceil() as u8);
+                        session.hit(((-state.velocity - 12.) * 0.8).ceil() as u8);
                     }
                     state.grounded = amount < 0.;
                     state.velocity = 0.;
@@ -543,39 +558,200 @@ pub fn movement(
             .check_return(world.settings, transform.translation);
     }
     if transform.translation.y < MIN_Y as f32 || session.stats.hp == 0 {
+        use crate::game::Death;
+        session.death = Some(if transform.translation.y < MIN_Y as f32 {
+            Death::Void
+        } else if attacked {
+            Death::Attack
+        } else {
+            Death::Fall
+        });
+        session.returning = 0.;
+        session.mining = None;
         transform.translation = session
             .navigation
             .record_death(&world, transform.translation);
         **state = Player::default();
         transform.rotation = Quat::IDENTITY;
         session.stats.restore();
-        session.encounter = default();
-        session.notify("play.respawn");
+        // Wildlife is shared across all pawns. Only reset personal actions.
+        session.encounter.strike = None;
+        session.encounter.magic = default();
+        session.message.clear();
     }
 }
 
-#[derive(Default)]
+impl Player {
+    /// Accelerate into a sprint for a fraction of a stride. Releasing the
+    /// movement key still stops immediately. Integrate the ramp over dt.
+    fn run_speed(&mut self, boost: bool, dt: f32) -> f32 {
+        if !boost {
+            self.running = 0.;
+            return WALK;
+        }
+        let duration = 0.18;
+        let before = self.running;
+        self.running = (before + dt / duration).min(1.);
+        let ramp = (self.running - before) * duration;
+        let mean = 1. - (1. - (before + self.running) * 0.5) * ramp / dt.max(f32::EPSILON);
+        WALK.lerp(SPRINT, mean)
+    }
+}
+
+#[derive(Resource, Default)]
 pub struct Gait {
     previous: Option<Vec3>,
     phase: f32,
     swing: Vec2,
     breath: f32,
+    run: f32,
+    landing: f32,
+    bow: f32,
+    pub(crate) spread: f32,
+    falling_speed: f32,
+    stride_buffer: Vec3,
+    contact: bool,
+    splash: bool,
 }
 
 impl Gait {
+    /// Reassemble from a bowed stance. Blend back into locomotion as soon
+    /// as the player moves, with no change to the physical capsule or reach.
+    pub(crate) fn returning(&mut self, time: f32) {
+        let weight = (1. - 2. * self.swing.length()).max(0.);
+        let t = time / crate::game::RETURN_TIME;
+        self.bow = 0.30 * t.powi(3) * weight;
+        self.spread = (std::f32::consts::PI * t).sin().max(0.) * 0.75 * weight;
+    }
+
     fn step(&mut self, local: Vec3, dt: f32, walking: bool, crouched: bool) {
         self.breath = (self.breath + dt * 1.7) % std::f32::consts::TAU;
         let delta = local.xz();
         let distance = delta.length();
         // Ignore teleports. Cap cadence at sprint speed so the feet stay readable.
-        let target = if walking && distance > 0.0001 && distance <= SPRINT * dt + 0.01 {
-            self.phase = (self.phase + (distance * 3.6).min(dt * 22.)) % std::f32::consts::TAU;
-            let reach = if crouched { 0.24 } else { 0.44 };
+        let moving = walking && distance > 0.0001 && distance <= SPRINT * dt + 0.02;
+        let run = if moving {
+            ((distance / dt.max(0.001) - WALK) / (SPRINT - WALK)).clamp(0., 1.)
+        } else {
+            0.
+        };
+        self.run = self.run.lerp(run, 1. - (-12. * dt).exp());
+        let target = if moving {
+            let cadence = if crouched {
+                3.8
+            } else {
+                2.31_f32.lerp(1.82, run)
+            };
+            self.phase = (self.phase + (distance * cadence).min(dt * 14.)) % std::f32::consts::TAU;
+            let reach = if crouched { 0.24 } else { 0.44 + run * 0.16 };
             delta / distance * reach
         } else {
             Vec2::ZERO
         };
-        self.swing = self.swing.lerp(target, 1. - (-15. * dt).exp());
+        self.swing = self.swing.lerp(target, 1. - (-19. * dt).exp());
+    }
+
+    pub fn camera_offset(&self) -> (Vec3, f32) {
+        let amount = self.swing.length().min(0.65);
+        let contact = (2. * self.phase).cos();
+        let lift = -contact - 0.20 * (4. * self.phase).cos();
+        let side = self.phase.sin() * amount;
+        (
+            Vec3::new(
+                side * 0.030,
+                lift * amount * (0.043 + 0.013 * self.run) - self.landing * 0.063,
+                0.,
+            ),
+            -side * (0.010 + 0.006 * self.run),
+        )
+    }
+
+    fn sample(&mut self, local: Vec3, p: &Player, dt: f32) {
+        let landed = p.grounded && self.falling_speed > 3.;
+        let splash = p.swim.splash > 0.65 && self.falling_speed > 3.;
+        if landed {
+            self.landing = ((self.falling_speed - 3.) / 12.).clamp(0., 1.);
+        } else {
+            self.landing *= (-12. * dt).exp();
+        }
+        self.falling_speed = if p.flying || p.swim.blend > 0. {
+            0.
+        } else {
+            -p.velocity
+        };
+        let side = self.phase.sin().is_sign_positive();
+        self.step(
+            local,
+            dt,
+            p.grounded && !p.flying && p.rest == Rest::None && p.swim.blend < 0.25,
+            p.crouched,
+        );
+        self.splash = splash;
+        self.contact = splash
+            || (landed && self.landing >= 0.24)
+            || (self.run > 0.36 && side != self.phase.sin().is_sign_positive());
+    }
+
+    pub(crate) fn footfall(&self, tf: &Transform, p: &Player) -> Option<crate::impact::Footfall> {
+        if !self.contact || p.flying || p.crouched {
+            return None;
+        }
+        let side = self.phase.sin().signum();
+        let right = Quat::from_rotation_y(p.yaw) * Vec3::X;
+        let drift = self.swing.x * right + self.swing.y * right.cross(Vec3::Y);
+        Some(crate::impact::Footfall {
+            position: p.feet(tf) + right * 0.15 * side,
+            drift,
+            wide: self.landing > 0.22 || self.splash,
+            splash: self.splash,
+        })
+    }
+}
+
+/// One phase drives feet, arms and the camera. Never derive bob from keys.
+pub fn gait(
+    session: Res<Session>,
+    world: Res<World>,
+    time: Res<Time>,
+    camera: Single<(&Transform, &Player)>,
+    mut gait: ResMut<Gait>,
+    mut steps: MessageWriter<crate::impact::Footfall>,
+) {
+    let (tf, player) = *camera;
+    if session.menu || !session.present() {
+        *gait = default();
+        return;
+    }
+    let previous = gait
+        .previous
+        .replace(tf.translation)
+        .unwrap_or(tf.translation);
+    if session.paused {
+        return;
+    }
+    let dt = time.delta_secs().min(0.1);
+    let mut delta = tf.translation - previous;
+    world.settings.cross(&mut delta);
+    if session.remote {
+        // A 20 Hz snapshot may cover several display frames.
+        if player.flying || !player.grounded || delta.length_squared() > 2.25 {
+            gait.stride_buffer = Vec3::ZERO;
+        } else {
+            gait.stride_buffer += delta.with_y(0.);
+        }
+        let speed = if session.stats.sprinting {
+            SPRINT
+        } else {
+            WALK
+        };
+        delta = gait.stride_buffer.clamp_length_max(speed * dt);
+        gait.stride_buffer -= delta;
+    }
+    let facing = Quat::from_rotation_y(player.yaw + std::f32::consts::PI);
+    gait.sample(facing.inverse() * delta, player, dt);
+    gait.returning(session.returning);
+    if let Some(step) = gait.footfall(tf, player) {
+        steps.write(step);
     }
 }
 type OutsideAvatar = (Without<Body>, Without<crate::avatar::Arm>);
@@ -587,14 +763,12 @@ type ArmPose<'a> = (
 pub fn pose_body(
     camera: Single<(&Transform, &Player), OutsideAvatar>,
     mut arms: Query<ArmPose<'_>, Without<Body>>,
-    time: Res<Time>,
     (session, menu, lens): (
         Res<Session>,
         Res<crate::menu::Menu>,
         Query<&crate::view::Lens>,
     ),
-    cursor: Single<&CursorOptions>,
-    mut gait: Local<Gait>,
+    gait: Res<Gait>,
     mut parts: Query<(&Body, &mut Transform, &mut Visibility)>,
 ) {
     let (tf, player) = *camera;
@@ -602,24 +776,6 @@ pub fn pose_body(
         race: session.stats.race,
         ..menu.look
     };
-    let facing =
-        Quat::from_rotation_y(tf.rotation.to_euler(EulerRot::YXZ).0 + std::f32::consts::PI);
-    if session.menu {
-        *gait = default();
-    } else {
-        let previous = gait
-            .previous
-            .replace(tf.translation)
-            .unwrap_or(tf.translation);
-        if !cursor.visible && !menu.wait_release {
-            gait.step(
-                facing.inverse() * (tf.translation - previous),
-                time.delta_secs().min(0.05),
-                player.grounded && !player.flying && player.rest == Rest::None,
-                player.crouched,
-            );
-        }
-    }
     let swing = gait.swing * gait.phase.sin();
     let stride = swing.y;
     let lateral = swing.x * 0.22;
@@ -644,7 +800,7 @@ pub fn pose_body(
                 0.04 + 0.23 * swim.phase.cos(),
             );
         } else {
-            let spread = 0.21 + 0.014 * breath - lateral;
+            let spread = 0.21 + 0.014 * breath - lateral + gait.spread;
             let swing = -0.56 * stride - 0.12 + 0.022 * breath;
             let relaxed = Quat::from_rotation_z(spread) * Quat::from_rotation_x(swing);
             let paddle = Quat::from_rotation_y(0.04 - 0.23 * swim.phase.cos())
@@ -658,7 +814,10 @@ pub fn pose_body(
         .is_none_or(|lens| lens.active == crate::view::Perspective::Eyes);
     for (part, mut tr, mut visibility) in &mut parts {
         visibility.set_if_neq(
-            if session.menu || (first && (menu.hide_hud || *part == Body::Head)) {
+            if session.menu
+                || !session.present()
+                || (first && (menu.hide_hud || *part == Body::Head))
+            {
                 Visibility::Hidden
             } else {
                 Visibility::Inherited
@@ -696,20 +855,28 @@ pub(crate) fn part_pose(
         Rest::Lying => (0.2, -std::f32::consts::FRAC_PI_2, 0., 0.),
         Rest::Sitting => (0.13, -side.abs() * std::f32::consts::FRAC_PI_2, 0., 0.),
         Rest::None => {
-            let height = (hip - player.pose_drop()).max(0.1);
+            let height = (hip - player.pose_drop() - gait.bow).max(0.1);
             // Equal-length segments project to hip * cos(bend). Lift only
             // the recovering foot while the supporting leg stays extended.
             let recovery = (-side * gait.swing.y * gait.phase.cos()).max(0.);
-            let bend = (height / hip).acos() + recovery * 0.55;
+            let bend =
+                (height / hip).acos() + recovery * (0.55 + 0.23 * gait.run) + gait.landing * 0.26;
             (height, side * stride, side * (0.085 + lateral), bend)
         }
     };
     // Lean from the shoulders, keeping the head clear of the camera.
     let kick = side * (swim.phase * 2.).sin() * swim.blend;
-    let angle = angle + lean + kick * 0.32;
+    let angle = angle
+        + lean
+        + kick * 0.32
+        + if side == 0. {
+            gait.run * 0.12 + gait.bow
+        } else {
+            0.
+        };
     let bend = bend + kick.max(0.) * 0.29;
     let pivot = feet
-        + Vec3::Y * height
+        + Vec3::Y * (height - gait.landing * 0.025)
         + forward
             * if player.rest == Rest::Lying {
                 1.05
@@ -731,17 +898,27 @@ impl Gait {
             .replace(tf.translation)
             .unwrap_or(tf.translation);
         let facing = Quat::from_rotation_y(p.yaw + std::f32::consts::PI);
-        self.step(
-            facing.inverse() * (tf.translation - previous),
-            dt,
-            p.grounded && !p.flying && p.rest == Rest::None,
-            p.crouched,
-        );
+        let delta = tf.translation - previous;
+        let stride = if delta.length_squared() > 2.25 {
+            Vec3::ZERO
+        } else {
+            delta.with_y(0.).clamp_length_max(SPRINT * dt)
+        };
+        self.sample(facing.inverse() * stride, p, dt);
     }
-    pub(crate) fn arm(&self, side: crate::avatar::Arm) -> Quat {
+    pub(crate) fn arm(&self, side: crate::avatar::Arm, p: &Player, action: f32) -> Quat {
         let d = side.side();
-        Quat::from_rotation_z(d * (0.21 + 0.014 * self.breath.sin()))
-            * Quat::from_rotation_x(-0.56 * d * self.swing.y * self.phase.sin() - 0.12)
+        let swing = self.swing.y * self.phase.sin();
+        let reach = if d < 0. { action } else { 0. };
+        let relaxed = Quat::from_rotation_z(d * (0.21 + 0.014 * self.breath.sin() + self.spread))
+            * Quat::from_rotation_y(0.35 * reach)
+            * Quat::from_rotation_x(-0.56 * d * swing - 0.12 - 1.65 * reach);
+        let swim = p.swim;
+        let lift = 1.38 + swim.blend * (0.08 + 0.42 * swim.power()) + 0.30 * p.pitch.min(0.);
+        let pull = d * swim.phase.sin() * (0.17 + 0.42 * swim.power());
+        let paddle = Quat::from_rotation_y(d * 0.04 - 0.23 * swim.phase.cos())
+            * Quat::from_rotation_x(pull - lift);
+        relaxed.slerp(paddle, swim.blend * (1. - reach))
     }
 }
 
@@ -787,6 +964,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn sprint_accelerates_and_stops_without_sliding_at_any_frame_rate() {
+        for fps in [20, 30, 60, 120, 144] {
+            let mut player = Player::default();
+            let dt = 1. / fps as f32;
+            let mut distance = 0.;
+            for step in 0..fps {
+                let speed = player.run_speed(true, dt);
+                assert!((WALK..=SPRINT).contains(&speed));
+                if step == 0 {
+                    assert!(speed < 5.);
+                }
+                distance += speed * dt;
+            }
+            assert!((distance - 6.775).abs() < 0.0001);
+            assert_eq!(player.run_speed(false, dt), WALK);
+            assert!(player.run_speed(true, dt) < 5.);
+        }
+    }
     #[test]
     fn gait_tracks_direction_and_settles_at_the_same_rate_across_frame_rates() {
         let simulate = |fps: i32, direction: Vec3| {
@@ -1138,7 +1334,11 @@ mod tests {
         use KeyCode::*;
         for (flying, keys, speed) in [
             (false, &[KeyD][..], 4.5),
-            (false, &[KeyD, ControlLeft], 12.),
+            (
+                false,
+                &[KeyD, ControlLeft],
+                WALK + (SPRINT - WALK) * 0.025 / 0.18,
+            ),
             (false, &[KeyD, ShiftLeft], 1.8),
             (true, &[KeyD], 16.),
             (true, &[KeyD, ControlRight], 40.),

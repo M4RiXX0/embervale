@@ -13,12 +13,33 @@ Wypisuje mediany czasu odczytów i budowy siatek 16 × 16 dla każdego ziarna.
 Pełne dane, w tym wyniki dla 32 × 32, zapisuje w `target/bench.log`.
 Przed następnym pomiarem skopiuj ten plik, jeśli chcesz go zachować.
 `smoke` otwiera okno dla każdej sceny i zapisuje osobne logi w `target/smoke/`.
-Okno testowe utrzymuje ciągłą pracę po utracie fokusu. Podczas zwykłej gry
-w tle nadal obowiązuje odstęp 125 ms między odświeżeniami.
+Okno testowe utrzymuje ciągłą pracę po utracie fokusu. W zwykłej grze
+aktywna symulacja w tle odświeża się co około 33 ms, a bezczynne menu
+lub lokalna pauza bez obsługi LAN co 125 ms.
 Przed porównaniem sprawdź wersję generatora, ziarna i liczbę wierzchołków.
 Do pomiaru maksymalnej wydajności wyłącz w ustawieniach testowych limit FPS
 i synchronizację pionową. Zanotuj rozdzielczość, pole widzenia i profil jakości.
 Historyczne wyniki poniżej dotyczą starszych wersji gry.
+
+## Pomiar obciążenia w grze
+
+`performance.rs` mierzy czas od początku pracy aplikacji w `First` po
+ograniczniku klatek do `Last`. Jest to czas ścienny systemów głównych.
+Nie obejmuje wszystkich wątków renderowania i nie określa procentowego
+użycia procesora. Na urządzeniach udostępniających znaczniki czasu wgpu
+`performance/gpu.rs` co około 110 ms wstawia parę znaczników wokół
+`CameraDriverLabel` i asynchronicznie odczytuje 16 bajtów. Przy zajętym
+buforze następna próbka czeka. CPU i GPU pracują równolegle, więc ich
+czasy mogą się pokrywać. Pomiar GPU obejmuje kamery i ich przebiegi,
+bez oczekiwania na synchronizację okna.
+
+Do porównań przy tej samej jakości używaj pliku RON z `adaptive:false` i
+parametru `--graphics`. W przeciwnym razie sprawdź w logu `Frame balance`
+oraz poziom redukcji. Porównuj te same sceny i zanotuj, czy gra budowała
+[pamięć podręczną tekstur](zasoby.md). Każdy katalog `smoke` jest nowy.
+W trakcie gry Bevy rozdziela generowanie siatek i poziomów szczegółowości
+atlasu między wątki. Zmiana pozycji kamery lub geometrii unieważnia
+zapamiętane cztery projekcje zasłonięcia. Sam obrót kamery ich nie zmienia.
 
 ## Pomiar ruchu gracza
 

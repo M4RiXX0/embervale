@@ -328,14 +328,14 @@ pub fn equip(
 
 pub fn animate(
     session: Res<Session>,
+    (time, pulse, gait): (Res<Time>, Res<crate::fx::Pulse>, Res<crate::player::Gait>),
     (cursor, menu): (Single<&CursorOptions>, Res<Menu>),
-    time: Res<Time>,
     mouse: Res<ButtonInput<MouseButton>>,
     mut motion: Local<Motion>,
     mut arm: Single<(&RightArm, &mut Transform)>,
     camera: Single<&Transform, (With<crate::player::Player>, Without<RightArm>)>,
 ) {
-    if session.menu {
+    if session.menu || !session.present() {
         *motion = default();
         return;
     }
@@ -345,7 +345,7 @@ pub fn animate(
         motion.item = item;
         motion.switch = 1.;
     }
-    let dt = if playing {
+    let dt = if !session.paused {
         time.delta_secs().min(0.06)
     } else {
         0.
@@ -390,7 +390,9 @@ pub fn animate(
         // Keep the tool in view and leave room for the player's attack.
         lift += (joint.stroke.y - 1.) * 0.18 * joint.stroke.x;
     }
-    let mut roll = 0.;
+    let kick = pulse.recoil();
+    lift += kick.x * 6. - session.returning.powi(2) * 0.16;
+    let mut roll = kick.y * 4.;
     if !session.stats.creative && session.encounter.magic.pulse > 0. {
         let pulse = (session.encounter.magic.pulse / 0.6 * std::f32::consts::PI).sin();
         lift += 0.24 * pulse;
@@ -418,12 +420,14 @@ pub fn animate(
         lift += 0.22 * thrust - 0.14 * windup;
         roll += tilt * thrust - 0.18 * windup;
     }
-    let relaxed = if item.is_none() {
-        (-pitch).clamp(0., 1.)
+    let spread = if menu.perspective != crate::view::Perspective::Eyes {
+        (0.21 + gait.spread) * (1. - swing)
+    } else if item.is_none() {
+        0.21 * (-pitch).clamp(0., 1.)
     } else {
         0.
     };
-    tf.rotation = Quat::from_rotation_z(-0.21 * relaxed)
+    tf.rotation = Quat::from_rotation_z(-spread)
         * Quat::from_rotation_y(inward)
         * Quat::from_rotation_x(-lift)
         * Quat::from_rotation_y(roll);

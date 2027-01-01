@@ -214,7 +214,7 @@ pub fn simulate(
     mut effects: MessageWriter<crate::impact::Feedback>,
 ) {
     let eye = camera.translation;
-    if controls.tap(&keys, CommandKey::Throw) {
+    if s.present() && controls.tap(&keys, CommandKey::Throw) {
         let i = s.stats.selected;
         if s.stats.drops.len() >= MAX_DROPS {
             s.notify("error.drop_limit");
@@ -239,9 +239,15 @@ pub fn simulate(
         } else {
             time.delta_secs().min(0.1)
         };
-        collect(&mut s.stats, &world, eye, dt, |p, item| {
-            effects.write(crate::impact::Feedback::Collected(p, item));
-        });
+        if s.present() {
+            collect(&mut s.stats, &world, eye, dt, |p, item| {
+                effects.write(crate::impact::Feedback::Collected(p, item));
+            });
+        } else if mode.primary {
+            for drop in &mut s.stats.drops {
+                drop.advance(&world, dt);
+            }
+        }
         *cooldown -= time.delta_secs();
         if mode.primary && *cooldown <= 0. && s.stats.drops.len() > 1 {
             merge(&mut s.stats.drops, &world);

@@ -9,7 +9,6 @@ use std::any::TypeId;
 #[derive(Component)]
 pub struct Terrain;
 
-const WIDTH: usize = 192;
 // Overlap near the four diagonals so most boxes fit a single projection.
 const EDGE: f32 = 1.5;
 const MARGIN: f32 = 0.04;
@@ -38,9 +37,9 @@ impl Band {
     }
 }
 
-type Screen = [Band; WIDTH];
-fn coordinate(value: f32) -> f32 {
-    (value + EDGE) * (WIDTH as f32 / (2. * EDGE))
+type Screen = [Band];
+fn coordinate(value: f32, width: usize) -> f32 {
+    (value + EDGE) * (width as f32 / (2. * EDGE))
 }
 
 fn fill(screen: &mut Screen, left: f32, right: f32, band: Band) {
@@ -48,8 +47,8 @@ fn fill(screen: &mut Screen, left: f32, right: f32, band: Band) {
         return;
     }
     // Round the occluder inward, the occludee outward.
-    let first = coordinate(left).ceil() as usize;
-    let end = (coordinate(right) as usize).min(WIDTH);
+    let first = coordinate(left, screen.len()).ceil() as usize;
+    let end = (coordinate(right, screen.len()) as usize).min(screen.len());
     if first < end {
         for cell in &mut screen[first..end] {
             cell.include(band);
@@ -110,9 +109,9 @@ fn hidden(screen: &Screen, lo: Vec3A, hi: Vec3A) -> bool {
     let b = hi / lo.z;
     let c = lo / hi.z;
     let d = hi / hi.z;
-    let left = coordinate(a.x.min(c.x));
-    let right = coordinate(b.x.max(d.x));
-    if left < 0. || right > WIDTH as f32 {
+    let left = coordinate(a.x.min(c.x), screen.len());
+    let right = coordinate(b.x.max(d.x), screen.len());
+    if left < 0. || right > screen.len() as f32 {
         return false;
     }
     let low = a.y.min(c.y);
@@ -127,13 +126,16 @@ fn hidden(screen: &Screen, lo: Vec3A, hi: Vec3A) -> bool {
 
 #[derive(Default)]
 pub struct Buffer {
-    sides: Vec<Screen>,
+    sides: [Vec<Band>; 4],
+    previous: Option<(Vec3A, usize, u32)>,
 }
 
 impl Buffer {
-    fn clear(&mut self) {
-        self.sides.resize(4, [Band::default(); WIDTH]);
-        self.sides.fill([Band::default(); WIDTH]);
+    fn clear(&mut self, width: usize) {
+        for side in &mut self.sides {
+            side.clear();
+            side.resize(width, Band::default());
+        }
     }
 
     fn rasterize(&mut self, slab: &Aabb, delta: Vec3A) {
@@ -167,6 +169,7 @@ fn project(side: usize, p: Vec3A, s: Vec3A) -> (Vec3A, Vec3A) {
 }
 
 pub fn cull(
+    balance: Res<crate::performance::Balance>,
     cache: Res<ChunkEntities>,
     mut cameras: Query<
         (&GlobalTransform, &mut VisibleEntities, &Projection),
@@ -187,19 +190,28 @@ pub fn cull(
         return;
     }
     let eye = Vec3A::from(camera.translation());
-    buffer.clear();
-    for &(k, offset) in cache.instances.keys() {
-        let p = k * world::CHUNK + offset;
-        let distance = ((p + IVec2::splat(world::CHUNK / 2)).as_vec2() - eye.xz()).abs();
-        if distance.max_element() > 80. || cache.stale.contains(&k) {
-            continue;
-        }
-        let delta = Vec3A::new(offset.x as f32, 0., offset.y as f32) - eye;
-        for slab in &cache.meshes[&k].slabs {
-            buffer.rasterize(slab, delta);
+    // The four projections depend on position and terrain, not on camera
+    // orientation. A fresh edit or translated world copy invalidates all four.
+    let width = balance.occlusion_width();
+    if width == 0 {
+        return;
+    }
+    let key = (eye, width, cache.last_changed().get());
+    if buffer.previous != Some(key) {
+        buffer.previous = Some(key);
+        buffer.clear(width);
+        for &(k, offset) in cache.instances.keys() {
+            let p = k * world::CHUNK + offset;
+            let distance = ((p + IVec2::splat(world::CHUNK / 2)).as_vec2() - eye.xz()).abs();
+            if distance.max_element() > 80. || cache.stale.contains(&k) {
+                continue;
+            }
+            let delta = Vec3A::new(offset.x as f32, 0., offset.y as f32) - eye;
+            for slab in &cache.meshes[&k].slabs {
+                buffer.rasterize(slab, delta);
+            }
         }
     }
-
     // Only terrain instances have translation-only transforms and conservative
     // bounds for procedural animation. The light retains its own caster lists.
     visible.get_mut(TypeId::of::<Mesh3d>()).retain(|&entity| {
@@ -228,7 +240,7 @@ mod tests {
             Vec3::new(1., 0., 1.),
         ] {
             let mut view = Buffer::default();
-            view.clear();
+            view.clear(192);
             view.rasterize(&bounds(12. * direction, Vec3::splat(3.)), Vec3A::ZERO);
             for (p, blocked) in [
                 (direction * 80., true),
@@ -248,7 +260,7 @@ mod tests {
     #[test]
     fn never_closes_a_gap_or_culls_the_opposite_copy_of_a_world() {
         let mut view = Buffer::default();
-        view.clear();
+        view.clear(192);
         let half = Vec3::new(4., 2., 4.);
         for y in [-2.2, 2.2] {
             view.rasterize(&bounds(Vec3::new(0., y, -20.), half), Vec3A::Z * 32.);
@@ -271,7 +283,7 @@ mod tests {
             bounds(Vec3::new(6., -1., -8.), Vec3::new(3., 4., 5.)),
         ];
         let mut view = Buffer::default();
-        view.clear();
+        view.clear(192);
         for solid in &solids {
             view.rasterize(solid, Vec3A::ZERO);
         }

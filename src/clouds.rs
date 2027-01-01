@@ -115,7 +115,7 @@ impl Weather {
     }
 }
 
-pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+fn bake() -> Vec<u8> {
     let weather = Weather::new();
     let mut data = vec![0; SIDE * SIDE * LAYERS * 2];
     // Pack X, height and Z in that order. Each worker writes disjoint slices.
@@ -134,6 +134,16 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
             });
         }
     });
+    data
+}
+
+pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+    let data = crate::paths::baked_pixels(
+        &crate::paths::data().join(".cache/weather.rg8"),
+        (1u8, SIDE, LAYERS),
+        SIDE * SIDE * LAYERS * 2,
+        bake,
+    );
     let mut image = Image::new(
         Extent3d {
             width: SIDE as u32,

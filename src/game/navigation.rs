@@ -58,6 +58,9 @@ impl Navigation {
         let mut cell = eye.floor().as_ivec3();
         cell.y = cell.y.clamp(MIN_Y, MAX_Y + 4);
         self.grave = world.settings.canonical(cell).map(|p| p.to_array());
+        self.respawn(world)
+    }
+    pub fn respawn(&self, world: &World) -> Vec3 {
         self.home
             .map(IVec3::from_array)
             .filter(|&p| world.block(p) == Some(Block::Hearth))

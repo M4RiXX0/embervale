@@ -67,7 +67,7 @@ pub fn input(
             if window.focused {
                 menu.resume(&mut cursor, &mouse);
             } else {
-                menu.page = Page::Pause;
+                menu.page = Page::Play;
             }
         }
         return;
@@ -76,20 +76,28 @@ pub fn input(
     if menu.page == Page::Map {
         if map || esc {
             menu.resume(&mut cursor, &mouse);
-        } else if !window.focused {
-            menu.page = Page::Pause;
-            menu.save = true;
         }
         return;
     }
     if menu.page == Page::Play {
+        if !window.focused {
+            if !cursor.visible {
+                cursor.visible = true;
+                cursor.grab_mode = CursorGrabMode::None;
+                menu.save = true;
+            }
+            return;
+        }
+        if cursor.visible {
+            menu.resume(&mut cursor, &mouse);
+        }
         if controls.tap(&keys, CommandKey::View) {
             menu.perspective = menu.perspective.next();
         }
         if controls.tap(&keys, CommandKey::Hud) {
             menu.hide_hud = !menu.hide_hud;
         }
-        if esc || !window.focused {
+        if esc {
             cursor.visible = true;
             cursor.grab_mode = CursorGrabMode::None;
             menu.page = Page::Pause;
@@ -193,13 +201,14 @@ pub fn input(
         }
     } else {
         typed.clear();
-        if menu.page == Page::Inventory {
+        if menu.page == Page::Death {
+            if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]) {
+                action = Some(Action::Respawn);
+            }
+        } else if menu.page == Page::Inventory {
             if !window.focused {
                 menu.drag = None;
-                menu.chest = None;
                 menu.picked = None;
-                menu.page = Page::Pause;
-                menu.save = true;
                 return;
             }
             let quick = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
@@ -339,8 +348,13 @@ pub fn input(
             }
         }
         Action::Save => menu.save = true,
+        Action::Respawn => menu.respawn = s.death.is_some(),
         Action::Leave => menu.leave = true,
         Action::GraphicsPage(tab) => menu.graphics_tab = tab,
+        Action::CameraMotion(delta) => {
+            menu.pending.motion_percent = (menu.pending.motion_percent + delta).clamp(0, 100)
+        }
+        Action::Adaptive(value) => menu.pending.adaptive = value,
         Action::AntiAlias(mode) => menu.pending.antialiasing = mode,
         Action::ShadowDistance(step) => {
             menu.pending.shadow_distance += step;

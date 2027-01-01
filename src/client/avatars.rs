@@ -27,6 +27,7 @@ pub fn display(
     client: Res<Client>,
     world: Res<World>,
     time: Res<Time>,
+    mut steps: MessageWriter<crate::impact::Footfall>,
     eye: Single<&Transform, With<Player>>,
     mut others: Query<(Entity, &mut Other)>,
     mut transforms: Query<&mut Transform, Without<Player>>,
@@ -36,12 +37,12 @@ pub fn display(
 ) {
     let avatars = &client.avatars;
     for (id, other) in &others {
-        if !avatars.iter().any(|a| other.matches(a)) {
+        if !avatars.iter().any(|a| !a.fallen && other.matches(a)) {
             commands.entity(id).despawn();
         }
     }
     let dt = time.delta_secs().min(0.1);
-    for a in avatars {
+    for a in avatars.iter().filter(|a| !a.fallen) {
         let mut d = a.eye - eye.translation;
         world.settings.cross(&mut d);
         let target =
@@ -56,6 +57,12 @@ pub fn display(
             }
             let pose = other.pose;
             other.gait.follow(&pose, &a.player, dt);
+            other.gait.returning(a.returning);
+            if d.length_squared() < 32. * 32.
+                && let Some(step) = other.gait.footfall(&pose, &a.player)
+            {
+                steps.write(step);
+            }
             for &(id, part) in &other.parts {
                 if let Ok(mut tf) = transforms.get_mut(id) {
                     *tf = part_pose(part, a.look, &pose, &a.player, &other.gait);
@@ -63,7 +70,7 @@ pub fn display(
             }
             for &(id, side) in &other.arms {
                 if let Ok(mut tf) = transforms.get_mut(id) {
-                    tf.rotation = other.gait.arm(side);
+                    tf.rotation = other.gait.arm(side, &a.player, a.action);
                 }
             }
             continue;
@@ -108,7 +115,7 @@ pub fn display(
                 for side in [Arm::Left, Arm::Right] {
                     let mesh = a.look.arm(a.gear, side, &mut atlas);
                     let tr = Transform::from_translation(a.look.shoulder(side))
-                        .with_rotation(other.gait.arm(side));
+                        .with_rotation(other.gait.arm(side, &a.player, a.action));
                     let arm = commands
                         .spawn((
                             ChildOf(id),

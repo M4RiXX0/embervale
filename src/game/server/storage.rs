@@ -7,6 +7,13 @@ impl Server {
         let sun = &mut *frame.sun;
         let tf = &mut *frame.tf;
         let player = &mut *frame.player;
+        let lease = match crate::library::claim(&s.file) {
+            Ok(file) => file,
+            Err(error) => {
+                s.notify(crate::i18n::Message::FileError(error.to_string()));
+                return None;
+            }
+        };
         if create == s.file.exists() {
             s.notify("save.changed");
             return None;
@@ -31,7 +38,9 @@ impl Server {
                 s.navigation = data.navigation;
                 s.exploration = exploration::Exploration::restore(data.explored);
                 s.stats = data.stats;
-                s.stats.adapt(look.race);
+                if !s.unattended {
+                    s.stats.adapt(look.race);
+                }
                 *player = data.player;
                 *sun = data.sun;
                 tf.translation = Vec3::from_array(data.pos);
@@ -70,13 +79,26 @@ impl Server {
             }
         }
         s.encounter = default();
+        s.death = None;
+        s.returning = 0.;
+        s.damage = 0;
+        s.paused = true;
 
-        Some(Self::new(locale))
+        let mut server = Self::new(locale);
+        server.lease = Some(lease);
+        Some(server)
     }
 
-    pub fn checkpoint(&self, frame: &mut Frame<'_>, manual: bool, playing: bool) -> bool {
+    pub fn checkpoint(&self, frame: &mut Frame<'_>, manual: bool) -> bool {
         let s = &mut *frame.session;
-        if playing || self.connected() {
+        // A guest may build over the saved eye of the absent owner.
+        if !s.present()
+            && player::collides(frame.world, frame.tf.translation, frame.player.lowering())
+        {
+            frame.tf.translation = s.navigation.respawn(frame.world);
+            *frame.player = default();
+        }
+        if !s.paused {
             s.elapsed += frame.time.delta_secs();
         }
         s.poll_save();

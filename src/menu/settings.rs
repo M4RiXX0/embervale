@@ -283,7 +283,7 @@ impl Style<'_> {
         });
         // Keep the tabs and action buttons in place when switching pages.
         p.spawn(Node {
-            height: px(338),
+            height: px(396),
             ..column(10.)
         })
         .with_children(|q| match m.graphics_tab {
@@ -312,6 +312,13 @@ impl Style<'_> {
                     );
                 }
                 self.stepper(q, "graphics.fov", format!("{}°", g.fov), Fov, 5);
+                self.stepper(
+                    q,
+                    "graphics.camera_motion",
+                    format!("{}%", g.motion_percent),
+                    CameraMotion,
+                    25,
+                );
                 let limit = if g.fps_limit == 0 {
                     self.locale.text("graphics.unlimited").to_owned()
                 } else {
@@ -368,6 +375,7 @@ impl Style<'_> {
                         ),
                     ],
                 );
+                self.toggle(q, "graphics.adaptive", g.adaptive, Adaptive);
                 self.toggle(q, "graphics.fog", g.fog, Fog);
                 self.toggle(q, "graphics.bloom", g.bloom, Bloom);
             }

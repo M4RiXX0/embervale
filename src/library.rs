@@ -93,6 +93,27 @@ pub fn scan(root: &Path) -> io::Result<Vec<Entry>> {
 pub fn root() -> PathBuf {
     crate::paths::data().join(SAVE_DIR)
 }
+
+/// Atomic save replacement changes the inode. Lock a stable sibling file
+/// across the lifetime of a server, including manual saves and autosaves.
+pub(crate) fn claim(path: &Path) -> io::Result<fs::File> {
+    let lock = parse(path).map_or_else(
+        || path.with_extension("lock"),
+        |(id, ..)| path.with_file_name(format!("world-{id}.lock")),
+    );
+    if let Some(parent) = lock.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .create(true)
+        .open(lock)?;
+    file.try_lock()
+        .map_err(|_| io::Error::other("save.in_use"))?;
+    Ok(file)
+}
 pub fn new_world(
     root: &Path,
     title: &str,
@@ -161,6 +182,7 @@ impl Entry {
         Ok(())
     }
     pub fn change(&self, name: Option<&str>) -> io::Result<()> {
+        let _lease = claim(&self.file)?;
         let root = self.file.parent().unwrap();
         let dest = if let Some(title) = name {
             self.destination(root, title)?
@@ -182,6 +204,7 @@ impl Entry {
         if !self.trash {
             return Err(io::Error::other("error.trash_first"));
         }
+        let _lease = claim(&self.file)?;
         self.check()?;
         fs::remove_file(&self.file)
     }

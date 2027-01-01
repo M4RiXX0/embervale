@@ -34,7 +34,7 @@ pub struct Client {
     instance: u64,
     connecting: Option<Mutex<mpsc::Receiver<io::Result<Link>>>>,
     remote: Option<Link>,
-    avatars: Vec<Avatar>,
+    pub(crate) avatars: Vec<Avatar>,
     pub ready: bool,
     pub lost: bool,
     last: Option<Instant>,
@@ -195,9 +195,10 @@ impl Devices<'_> {
     fn capture(&self, s: &Session, m: &mut Menu, cursor: &CursorOptions) -> Input {
         let mut input = Input {
             orders: std::mem::take(&mut m.requests),
+            respawn: std::mem::take(&mut m.respawn),
             ..default()
         };
-        if s.menu || cursor.visible || m.wait_release {
+        if s.menu || s.death.is_some() || cursor.visible || m.wait_release {
             return input;
         }
         input.active = true;
@@ -288,6 +289,11 @@ pub fn update(
         input.motion = Vec2::ZERO;
     }
     if client.remote.is_none() {
+        link.pause = if s.slot == 0 {
+            (output.cursor.visible || output.menu.wait_release) && s.death.is_none()
+        } else {
+            output.menu.requests_pause()
+        };
         link.input = input;
         link.look = output.menu.look;
         return;

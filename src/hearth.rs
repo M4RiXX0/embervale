@@ -2,7 +2,7 @@
 use crate::{ChunkMaterial, TerrainMaterial, game, graphics, hand, loot, player, world};
 use bevy::{
     asset::RenderAssetUsages, light::NotShadowCaster, mesh::Indices, prelude::*,
-    render::render_resource::PrimitiveTopology, window::CursorOptions,
+    render::render_resource::PrimitiveTopology,
 };
 use std::f32::consts::TAU;
 
@@ -133,7 +133,6 @@ pub fn display(
     settings: Res<graphics::Graphics>,
     world: Res<world::World>,
     eye: Single<&Transform, With<player::Player>>,
-    cursor: Single<&CursorOptions>,
     time: Res<Time>,
     mut cache: Local<Nearby>,
     art: (Res<FireArt>, Res<hand::Stage>, Res<loot::Models>),
@@ -144,7 +143,7 @@ pub fn display(
     if session.hearths.is_empty() && cache.fires.is_empty() && existing.is_empty() {
         return;
     }
-    if !session.menu && !cursor.visible {
+    if !session.menu && !session.paused {
         cache.t = (cache.t + time.delta_secs()) % 60.;
     }
     let (fire, stage, models) = art;

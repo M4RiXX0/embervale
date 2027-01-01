@@ -79,7 +79,7 @@ fn private_server_pauses_and_consumes_local_commands_once() {
     server.sharing(&host.session).unwrap();
     assert!(server.listener.is_none());
     let sun = host.sun.clone();
-    server.tick(&mut host.frame(), default(), &locale, default());
+    server.tick(&mut host.frame(), default(), &locale, default(), true);
     assert_eq!(host.sun, sun);
     let input = Input {
         active: true,
@@ -87,14 +87,145 @@ fn private_server_pauses_and_consumes_local_commands_once() {
         belt: Some(2),
         ..default()
     };
-    server.tick(&mut host.frame(), default(), &locale, input);
+    server.tick(&mut host.frame(), default(), &locale, input, false);
     assert_ne!(host.sun, sun);
     assert_eq!(host.session.stats.selected, 2);
     assert!(server.local.input.belt.is_none());
 }
+
+#[test]
+fn inventory_does_not_freeze_gravity_or_metabolism_but_blocks_movement_keys() {
+    let locale = Locale::read(default());
+    let mut scene = Scene::new();
+    scene.session.stats.creative = false;
+    let mut server = Server::new(&locale);
+    scene.tf.translation.y += 3.;
+    let eye = scene.tf.translation;
+    let sun = scene.sun.clone();
+    let hydration = scene.session.stats.needs.hydration;
+    let input = Input {
+        active: false,
+        held: 1 << crate::controls::CommandKey::Forward as u32,
+        orders: vec![Order::Select(2)],
+        ..default()
+    };
+    server.tick(&mut scene.frame(), default(), &locale, input, false);
+    assert_eq!(scene.session.stats.selected, 2);
+    assert_eq!(eye.xz(), scene.tf.translation.xz());
+    assert!(scene.tf.translation.y < eye.y);
+    assert!(scene.session.stats.needs.hydration < hydration);
+    assert_ne!(scene.sun, sun);
+    let before = scene.tf;
+    let fuel = scene.session.stats.needs.hydration;
+    server.tick(&mut scene.frame(), default(), &locale, default(), true);
+    assert_eq!(scene.tf, before);
+    assert_eq!(scene.session.stats.needs.hydration, fuel);
+}
+
+#[test]
+fn dedicated_tick_has_no_owner_and_can_checkpoint_a_blocked_owner_position() {
+    let mut scene = Scene::new();
+    let locale = Locale::read(default());
+    let mut server = Server::new(&locale);
+    scene.session.unattended = true;
+    scene.session.stats.creative = false;
+    scene.session.stats.pack = default();
+    let sun = scene.sun.clone();
+    let hydration = scene.session.stats.needs.hydration;
+    let eye = scene.tf.translation;
+    server.tick(&mut scene.frame(), default(), &locale, default(), true);
+    assert!(!scene.session.paused && !scene.session.present());
+    assert_ne!(scene.sun, sun);
+    assert_eq!(scene.session.stats.needs.hydration, hydration);
+    assert_eq!(scene.tf.translation, eye);
+    assert!(server.avatars.is_empty());
+    scene.world.set(eye.floor().as_ivec3(), Some(Block::Bricks));
+    let path = std::env::temp_dir().join(format!("ember-owner-{}.ron", std::process::id()));
+    scene.session.file = path.clone();
+    assert!(server.checkpoint(&mut scene.frame(), true));
+    let (save, _) = Save::read(&path).unwrap();
+    assert_ne!(save.pos, eye.to_array());
+    assert_eq!(save.stats.needs.hydration, hydration);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn fatal_damage_and_return_are_authoritative_and_replicated_once() {
+    use crate::impact::Feedback;
+    let mut host = Scene::new();
+    host.session.stats.creative = false;
+    let mut guest = Guest::join(hello(15), &host.frame(), &[]).unwrap();
+    let mut replica = Scene::new();
+    replica.session.menu = true;
+    let sync = |host: &mut Scene, g: &mut Guest, client: &mut Scene| {
+        let state = State::capture(&mut host.frame(), g, &[]);
+        let wire = ron::to_string(&state).unwrap();
+        let state: State = ron::from_str(&wire).unwrap();
+        let view = state.apply(&mut client.frame()).unwrap();
+        client.session.menu = false;
+        view.feedback
+    };
+    guest.tf.translation = Vec3::new(8.5, 85., 8.5);
+    let max = guest.session.stats.hp;
+    guest.session.encounter.magic.ward = 1.;
+    guest.session.charge_hit(4);
+    guest.tick(&mut host.frame(), default());
+    assert!(sync(&mut host, &mut guest, &mut replica).is_empty());
+    guest.session.charge_hit(4);
+    guest.tick(&mut host.frame(), default());
+    assert!(matches!(
+        sync(&mut host, &mut guest, &mut replica).as_slice(),
+        [Feedback::Hurt(4)]
+    ));
+    assert_eq!(replica.session.stats.hp, max - 4);
+    guest.session.charge_hit(99);
+    guest.tick(&mut host.frame(), default());
+    assert!(
+        matches!(sync(&mut host, &mut guest, &mut replica).as_slice(), [Feedback::Hurt(n)] if *n == max-4)
+    );
+    assert_eq!(replica.session.death, Some(Death::Attack));
+    assert!(replica.session.navigation.grave.is_some());
+    assert!(host.session.death.is_none());
+    assert!(host.session.guests[&15].valid(&host.world, &host.session.stats));
+    let eye = guest.tf.translation;
+    for _ in 0..32 {
+        guest.pawn.input.active = true;
+        guest.pawn.input.orders.push(Order::Select(5));
+        guest.tick(&mut host.frame(), default());
+        assert_eq!(guest.tf.translation, eye);
+    }
+    assert!(sync(&mut host, &mut guest, &mut replica).is_empty());
+    assert_eq!(replica.session.stats.selected, 0);
+    assert!(!replica.session.present());
+    host.world.set(eye.floor().as_ivec3(), Some(Block::Bricks));
+    guest.pawn.input.respawn = true;
+    guest.pawn.input.orders.push(Order::Select(3));
+    guest.tick(&mut host.frame(), default());
+    sync(&mut host, &mut guest, &mut replica);
+    assert!(replica.session.present());
+    assert_eq!(replica.session.stats.selected, 0);
+    assert_eq!(replica.session.stats.hp, max);
+    assert_eq!(replica.session.returning, RETURN_TIME);
+    assert_ne!(replica.tf.translation, eye);
+    assert!(!player::collides(
+        &host.world,
+        replica.tf.translation,
+        replica.player.lowering()
+    ));
+    guest.pawn.input.respawn = true;
+    guest.tick(&mut host.frame(), default());
+    assert!(guest.session.returning < RETURN_TIME);
+    for _ in 0..70 {
+        guest.tick(&mut host.frame(), default());
+    }
+    assert_eq!(guest.session.returning, 0.);
+}
 #[test]
 #[ignore = "uses the LAN interface and broadcast discovery"]
 fn lan_discovery_join_edit_rejoin_and_revoke() {
+    bevy::tasks::ComputeTaskPool::get_or_init(|| {
+        bevy::tasks::TaskPoolBuilder::new().num_threads(2).build()
+    });
     let locale = Locale::read(default());
     let mut server = Server::new(&locale);
     let mut host = Scene::new();
@@ -112,7 +243,7 @@ fn lan_discovery_join_edit_rejoin_and_revoke() {
     browser.poll().unwrap();
     let tick = |server: &mut Server, host: &mut Scene| {
         server.last = Instant::now() - INTERVAL;
-        server.tick(&mut host.frame(), default(), &locale, default());
+        server.tick(&mut host.frame(), default(), &locale, default(), true);
     };
     let deadline = Instant::now() + Duration::from_secs(3);
     let addr = loop {
@@ -134,6 +265,7 @@ fn lan_discovery_join_edit_rejoin_and_revoke() {
     };
     let connect =
         || Link::new(TcpStream::connect_timeout(&addr, Duration::from_secs(2)).unwrap()).unwrap();
+    let initial_time = host.sun.clone();
     let mut stale = connect();
     let mut old = hello(8);
     old.instance = old.instance.wrapping_add(1);
@@ -141,6 +273,8 @@ fn lan_discovery_join_edit_rejoin_and_revoke() {
     tick(&mut server, &mut host);
     assert!(!server.connected());
     assert!(host.session.guests.is_empty());
+    assert!(host.session.paused);
+    assert_eq!(host.sun, initial_time);
     let mut link = connect();
     link.send(&hello(42), network::COMMAND_LIMIT).unwrap();
     link.send(
@@ -169,6 +303,8 @@ fn lan_discovery_join_edit_rejoin_and_revoke() {
     assert_eq!(host.session.stats.selected, 0);
     assert_eq!(guest.sun, host.sun);
     assert!(server.connected());
+    assert!(!host.session.paused);
+    assert_ne!(host.sun, initial_time);
     host.world.set(p, None);
     guest.world.dirty.clear();
     tick(&mut server, &mut host);
@@ -186,6 +322,9 @@ fn lan_discovery_join_edit_rejoin_and_revoke() {
         .avatars;
     assert_eq!(others.len(), 2);
     assert_eq!(replica.session.stats.selected, 0);
+    // Both connections received their own update from the parallel batch.
+    receive(&mut link).apply(&mut guest.frame()).unwrap();
+    assert_eq!(guest.session.stats.selected, 3);
     assert!(!others.iter().any(|a| a.id == 42 || a.id == 53));
     drop(second);
     tick(&mut server, &mut host);
@@ -196,6 +335,7 @@ fn lan_discovery_join_edit_rejoin_and_revoke() {
     drop(link);
     tick(&mut server, &mut host);
     assert!(!server.connected());
+    assert!(host.session.paused);
     let mut again = connect();
     again.send(&hello(42), network::COMMAND_LIMIT).unwrap();
     tick(&mut server, &mut host);
@@ -450,7 +590,9 @@ fn host_and_guest_use_the_same_movement_and_inventory_rules() {
 #[test]
 fn legacy_and_shared_world_settings_do_not_leak_between_sessions() {
     let mut scene = Scene::new();
-    let file = std::env::temp_dir().join(format!("ember-shared-{}.ron", std::process::id()));
+    let root = std::env::temp_dir().join(format!("ember-shared-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let file = root.join("world-1-41.ron");
     let mut save = scene.session.snapshot(
         &scene.world,
         scene.tf.translation,
@@ -468,6 +610,9 @@ fn legacy_and_shared_world_settings_do_not_leak_between_sessions() {
         assert_eq!(scene.session.shared, shared);
         assert!(!server.connected());
         assert!(server.listener.is_none());
+        let entry = crate::library::scan(&root).unwrap().pop().unwrap();
+        assert_eq!(entry.change(None).unwrap_err().to_string(), "save.in_use");
+        assert!(Server::open(&mut scene.frame(), false, default(), &locale).is_none());
     }
-    std::fs::remove_file(file).unwrap();
+    std::fs::remove_dir_all(root).unwrap();
 }

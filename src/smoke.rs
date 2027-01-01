@@ -238,7 +238,10 @@ pub fn smoke_test(
     mut exit: MessageWriter<AppExit>,
     mut commands: Commands,
     visible: Single<&bevy::camera::visibility::VisibleEntities, With<crate::view::Lens>>,
-    diagnostics: Res<bevy::diagnostic::DiagnosticsStore>,
+    (diagnostics, balance): (
+        Res<bevy::diagnostic::DiagnosticsStore>,
+        Res<crate::performance::Balance>,
+    ),
     mut camera: Single<&mut Transform, With<player::Player>>,
     mut player: Single<&mut player::Player>,
     (mut cursor, mut keys): (
@@ -401,7 +404,54 @@ pub fn smoke_test(
     }
     let screenshot = std::env::var("BLOCKCRAFT_SCREENSHOT").ok();
     let streaming = std::env::args().any(|a| a == "--stream-view");
-    if streaming {
+    if std::env::args().any(|a| {
+        matches!(
+            a.as_str(),
+            "--hurt-view" | "--death-view" | "--return-view" | "--revival-view" | "--sprint-view"
+        )
+    }) {
+        let third_person = std::env::args().any(|a| a == "--revival-view");
+        let returning = third_person || std::env::args().any(|a| a == "--return-view");
+        if third_person {
+            menu.perspective = crate::view::Perspective::Front;
+        }
+        let hurt = std::env::args().any(|a| a == "--hurt-view");
+        let run = std::env::args().any(|a| a == "--sprint-view");
+        if *frames == 1 {
+            cursor.visible = false;
+            **camera = Transform::from_xyz(0.5, 5.65, 0.5);
+            session.stats.restore();
+            session.stats.gear.clothes = [true; 4];
+        }
+        if *frames == 120 && !hurt && !run {
+            session.hit(99);
+        }
+        if *frames == 150 && returning {
+            assert!(session.death.is_some());
+            menu.respawn = true;
+        }
+        if *frames == 173 && hurt {
+            session.hit(7);
+        }
+        if run {
+            menu.perspective = crate::view::Perspective::Behind;
+            if *frames > 144 {
+                keys.press(KeyCode::KeyW);
+                keys.press(KeyCode::ControlLeft);
+            }
+        }
+        if *frames == 180 {
+            if returning {
+                assert!(session.returning > 0. && session.death.is_none())
+            } else if hurt {
+                assert_eq!(session.stats.hp, 13)
+            } else if run {
+                assert!(session.stats.sprinting)
+            } else {
+                assert!(session.death.is_some())
+            }
+        }
+    } else if streaming {
         // Diagnostics runs after streaming. Move once for each upcoming interval.
         let step = frames.saturating_sub(59).min(120) as f32;
         **camera = Transform::from_xyz(-18., 48., 28. - step)
@@ -437,6 +487,9 @@ pub fn smoke_test(
                 0.
             }))
         } else if std::env::args().any(|a| a == "--hud-view") {
+            // This fixed pose is above the shore. Do not accumulate fall
+            // velocity while resetting the camera to the same spot.
+            **player = default();
             if cursor.visible {
                 cursor.visible = false;
             }
@@ -697,7 +750,12 @@ pub fn smoke_test(
         }
     }
     if *frames == 180 {
+        info!(
+            "Frame balance: CPU {:.2} ms, GPU {:?} ms, detail step {}, busy CPU {}",
+            balance.cpu_ms, balance.gpu_ms, balance.detail_step, balance.cpu_busy
+        );
         info!("camera chunks {:?}", chunks.in_camera(&visible));
+        info!("Terrain cache hits: {}", chunks.cache_hits);
         for entry in diagnostics.iter() {
             if let Some(value) = entry.average() {
                 info!("{} {:.3}", entry.path(), value);

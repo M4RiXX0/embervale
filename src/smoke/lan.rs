@@ -1,4 +1,4 @@
-//! Two-process window test. Only tools/dev.py lan supplies both a fresh
+//! LAN window test. Only tools/dev.py lan supplies both a fresh
 //! directory and a unique title. No access to existing saves is required.
 use crate::{
     game::{Session, inventory::Order},
@@ -13,14 +13,19 @@ use bevy::{
 struct Trial {
     title: String,
     host: bool,
+    dedicated: bool,
+    paused_at: Option<crate::lighting::SolarTime>,
     step: u8,
     frames: u32,
     press: Option<Action>,
 }
 pub fn install(app: &mut App) {
-    let Some(role) =
-        std::env::args().find(|a| matches!(a.as_str(), "--lan-trial-host" | "--lan-trial-guest"))
-    else {
+    let Some(role) = std::env::args().find(|a| {
+        matches!(
+            a.as_str(),
+            "--lan-trial-host" | "--lan-trial-guest" | "--lan-trial-solo"
+        )
+    }) else {
         return;
     };
     let title = std::env::var("EMBERVALE_LAN_TRIAL").expect("tools/dev.py lan");
@@ -28,6 +33,8 @@ pub fn install(app: &mut App) {
     app.insert_resource(Trial {
         title,
         host: role == "--lan-trial-host",
+        dedicated: role == "--lan-trial-solo",
+        paused_at: None,
         step: 0,
         frames: 0,
         press: None,
@@ -58,7 +65,8 @@ fn press(mut trial: ResMut<Trial>, mut buttons: Query<(&Action, &mut Interaction
 fn drive(
     mut trial: ResMut<Trial>,
     mut menu: ResMut<Menu>,
-    s: Res<Session>,
+    mut s: ResMut<Session>,
+    sun: Res<crate::lighting::SolarTime>,
     mut cursor: Single<&mut bevy::window::CursorOptions>,
     mut commands: Commands,
     server: Option<Res<crate::game::server::Server>>,
@@ -91,6 +99,7 @@ fn drive(
         {
             menu.page = Page::Pause;
             cursor.visible = true;
+            trial.paused_at = Some(sun.clone());
             shot("pause");
         }
         // The guest screenshot confirms a round trip before access is revoked.
@@ -101,20 +110,48 @@ fn drive(
                 .is_file() =>
         {
             assert!(server.as_ref().is_some_and(|v| v.connected()));
+            assert_ne!(trial.paused_at.as_ref(), Some(&*sun));
+            assert!(!s.paused);
             trial.press = Some(Action::Share(false));
         }
         (true, 8) if !s.shared && server.as_ref().is_some_and(|v| !v.connected()) => {
             assert_eq!(menu.players, 1);
+            assert!(s.paused);
             shot("private");
         }
-        (true, 9 | 12) => trial.press = Some(Action::Leave),
+        (true, 9) => trial.press = Some(Action::Leave),
         (true, 10) if s.menu && server.is_none() => trial.press = Some(Action::Slot(0)),
         (true, 11) if !s.menu && menu.page != Page::Loading => {
             assert_eq!(s.title, trial.title);
             assert!(!s.shared && !s.guests.is_empty());
             assert!(server.as_ref().is_some_and(|v| !v.connected()));
             cursor.visible = true;
+            trial.paused_at = Some(sun.clone());
+            menu.page = Page::Inventory;
+            menu.requests.push(Order::Select(2));
+        }
+        (true, 12) if menu.page == Page::Inventory && s.stats.selected == 2 => {
+            assert_ne!(trial.paused_at.as_ref(), Some(&*sun));
+            assert!(!s.paused);
+            shot("inventory");
+        }
+        (true, 13) => s.charge_hit(99),
+        (true, 14) if menu.page == Page::Death => {
+            assert!(s.death.is_some() && cursor.visible);
+            shot("fallen");
+            trial.press = Some(Action::Respawn);
+        }
+        (true, 15) if menu.page == Page::Play && s.death.is_none() => {
+            assert_eq!(s.stats.selected, 2);
+            assert_eq!(s.stats.hp, s.stats.pools().hp);
+            cursor.visible = true;
             menu.page = Page::Pause;
+            trial.paused_at = Some(sun.clone());
+        }
+        (true, 16) => {
+            assert!(s.paused);
+            assert_eq!(trial.paused_at.as_ref(), Some(&*sun));
+            trial.press = Some(Action::Leave);
         }
         (false, 1) => trial.press = Some(Action::Open(Page::Multiplayer)),
         (false, 2) if menu.servers.iter().any(|(_, t)| *t == trial.title) => shot("list"),
@@ -129,16 +166,29 @@ fn drive(
             menu.page = Page::Play;
             menu.requests.push(Order::Select(4));
         }
-        (false, 5) if s.stats.selected == 4 && s.remote && menu.players == 2 => {
+        (false, 5) if s.stats.selected == 4 && s.remote && trial.dedicated && menu.players == 1 => {
+            menu.page = Page::Pause;
+            cursor.visible = true;
+            trial.paused_at = Some(sun.clone());
+        }
+        (false, 6) if trial.dedicated && s.remote && trial.paused_at.as_ref() != Some(&*sun) => {
+            assert!(!s.paused);
+            assert_eq!(menu.players, 1);
+            shot("running");
+            trial.press = Some(Action::Leave);
+        }
+        (false, 5)
+            if s.stats.selected == 4 && s.remote && !trial.dedicated && menu.players == 2 =>
+        {
             // Focus can belong to either window. Capture the unobscured replica.
             menu.page = Page::Play;
             shot("joined");
         }
-        (false, 6) if s.menu => {
+        (false, 6) if s.menu && !trial.dedicated => {
             assert!(matches!(s.message, crate::i18n::Message::Key("lan.lost")));
             shot("disconnected");
         }
-        (true, 13) | (false, 7) if s.menu && server.is_none() => {
+        (true, 17) | (false, 7) if s.menu && server.is_none() => {
             info!("LAN trial completed");
             commands.write_message(AppExit::Success);
         }

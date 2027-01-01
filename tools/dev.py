@@ -11,7 +11,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "target"
-VIEWS = ("fixed", "stream", "grove", "sun", "lantern", "oak", "species", "windfall",
+VIEWS = ("hurt", "death", "return", "revival", "sprint", "fixed", "stream", "grove", "sun", "lantern", "oak", "species", "windfall",
          "body", "crouch", "behind", "front", "clean", "wall", "stance", "level", "block", "item", "tool", "portrait", "outfit", "armor",
          "editor", "features", "reskin", "rear", "training",
          "energy", "bindings", "drink", "spellbook", "hud", "lake", "meadow", "panorama", "cabin", "map", "dive",
@@ -109,7 +109,7 @@ def lan(args):
                 if process.poll() is None:
                     process.kill()
                 process.wait()
-    for role, shots in (("host", ("home", "create", "pause", "private")),
+    for role, shots in (("host", ("home", "create", "pause", "private", "inventory", "fallen")),
                         ("guest", ("home", "list", "joined", "disconnected"))):
         log = (root / role / "run.log").read_text(encoding="utf-8", errors="replace")
         if "LAN trial completed" not in log or any(
@@ -120,7 +120,38 @@ def lan(args):
     if ("guests:" not in saved or "shared:true" in saved
             or (root / "guest" / "saves-v18").exists()):
         sys.exit(f"Błąd zapisu LAN w {root}")
-    print("Test LAN zakończony pomyślnie")
+    # A private save must stay private. Use an earlier, explicitly shared
+    # snapshot of the same disposable world for the headless round trip.
+    server = root / "dedicated"
+    env = game_env(server)
+    dest = server / "saves-v18" / worlds[0].name
+    dest.parent.mkdir()
+    dest.write_bytes(worlds[0].read_bytes())
+    command = [binary, "--dedicated", "1"]
+    rejected = subprocess.run(command, env=env, cwd=ROOT, timeout=10,
+                              capture_output=True, stdin=subprocess.DEVNULL)
+    if not rejected.returncode or b"LAN" not in rejected.stderr:
+        sys.exit(f"Serwer nie odrzucił prywatnego świata w {server}")
+    shared = next(p for p in worlds[0].parent.glob("*.bak") if b"shared:true" in p.read_bytes())
+    dest.write_bytes(shared.read_bytes())
+    solo = root / "solo"
+    client_env = game_env(solo)
+    client_env["EMBERVALE_LAN_TRIAL"] = title
+    with (server / "run.log").open("wb") as log, (solo / "run.log").open("wb") as client_log:
+        with subprocess.Popen(command, cwd=ROOT, env=env, stdin=subprocess.PIPE,
+                              stdout=log, stderr=subprocess.STDOUT) as process:
+            try:
+                subprocess.run([binary, "--lan-trial-solo"], cwd=ROOT, env=client_env,
+                               stdout=client_log, stderr=subprocess.STDOUT, timeout=90, check=True)
+                process.communicate(b"stop\n", timeout=10)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+    if (process.returncode or not (solo / "running.png").is_file()
+            or "LAN trial completed" not in (solo / "run.log").read_text(errors="replace")
+            or b"guests:" not in dest.read_bytes() or (solo / "saves-v18").exists()):
+        sys.exit(f"Błąd serwera dedykowanego w {root}")
+    print("Test LAN i serwera dedykowanego zakończony pomyślnie")
 
 
 def smoke(args):

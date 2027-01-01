@@ -22,16 +22,30 @@ pub struct Avatar {
     pub look: Look,
     pub eye: Vec3,
     pub player: Player,
+    swim: player::Swim,
     pub gear: Gear,
+    pub fallen: bool,
+    pub action: f32,
+    pub returning: f32,
 }
 impl Avatar {
-    pub(super) fn new(id: u64, look: Look, tf: &Transform, player: &Player, gear: Gear) -> Self {
+    pub(super) fn new(id: u64, look: Look, tf: &Transform, player: &Player, s: &Session) -> Self {
         Self {
             id,
             look,
             eye: tf.translation,
             player: player.clone(),
-            gear,
+            swim: player.swim,
+            gear: s.stats.gear,
+            fallen: s.death.is_some(),
+            action: if let Some(strike) = s.encounter.strike {
+                (strike.phase * std::f32::consts::PI).sin().max(0.)
+            } else if let Some((_, progress)) = s.mining {
+                0.38 + 0.42 * (progress * std::f32::consts::TAU * 2.).sin().abs()
+            } else {
+                0.
+            },
+            returning: s.returning,
         }
     }
 }
@@ -45,6 +59,8 @@ pub(crate) struct PlayerView {
 
 #[derive(Resource, Default)]
 pub(crate) struct LocalLink {
+    // Never accepted over the network. Only a local owner can request pause.
+    pub pause: bool,
     pub input: Input,
     pub look: Look,
     pub view: Option<PlayerView>,
@@ -65,6 +81,11 @@ pub struct State {
     stats: Stats,
     eye: Vec3,
     player: Player,
+    // These drive the wake and animation, but do not belong in a v18 save.
+    swim: player::Swim,
+    sprinting: bool,
+    death: Option<Death>,
+    returning: f32,
     navigation: navigation::Navigation,
     explored: Option<exploration::Survey>,
     hearths: Vec<(IVec3, camp::Hearth)>,
@@ -111,6 +132,10 @@ impl State {
             stats: s.stats.clone(),
             eye: g.tf.translation,
             player: g.player.clone(),
+            swim: g.player.swim,
+            sprinting: s.stats.sprinting,
+            death: s.death,
+            returning: s.returning,
             navigation: s.navigation,
             explored: baseline.then(|| s.exploration.snapshot()),
             hearths: s.hearths.iter().map(|(p, h)| (*p, *h)).collect(),
@@ -153,6 +178,7 @@ impl State {
             || self.message.len() > 4096
             || self.feedback.len() > 512
             || self.feedback.iter().any(|effect| match effect {
+                Feedback::Hurt(n) => !(1..=9999).contains(n),
                 Feedback::Broken(pos, _) => !visible(*pos),
                 Feedback::Collected(pos, stack) => {
                     !pos.is_finite() || !visible(pos.floor().as_ivec3()) || !stack.valid()
@@ -162,6 +188,8 @@ impl State {
             || self.mining.is_some_and(|(p, _)| !visible(p))
             || matches!(self.open,Some(Open::Chest(p)) if !visible(p))
             || !self.player.valid()
+            || !self.swim.valid()
+            || !(0.0..=RETURN_TIME).contains(&self.returning)
             || !self.sun.valid()
             || !self.stats.valid_character()
             || !self.eye.is_finite()
@@ -171,9 +199,12 @@ impl State {
             || self.avatars.len() > MAX_GUESTS
             || self.avatars.iter().any(|a| {
                 !a.look.valid()
+                    || !(0.0..=1.).contains(&a.action)
+                    || !(0.0..=RETURN_TIME).contains(&a.returning)
                     || !a.gear.valid()
                     || !a.eye.is_finite()
                     || !a.player.valid()
+                    || !a.swim.valid()
                     || a.eye.abs().max_element() > r.max(MAX_Y as f32 + 4.)
             })
             || self.stats.drops.len() > crate::loot::MAX_DROPS
@@ -263,10 +294,18 @@ impl State {
         }
         *frame.sun = self.sun;
         *frame.player = self.player;
+        frame.player.swim = self.swim;
+        for a in &mut self.avatars {
+            a.player.swim = a.swim;
+        }
         frame.tf.translation = self.eye;
         frame.tf.rotation = frame.player.rotation();
         s.settings = self.settings;
+        s.death = self.death;
+        s.returning = self.returning;
+        s.paused = false;
         s.stats = self.stats;
+        s.stats.sprinting = self.sprinting;
         s.stats.legacy_terrain = w.generator == Generator::Legacy;
         s.hearths = self.hearths.into_iter().collect();
         s.chests = self.chests.into_iter().collect();

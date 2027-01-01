@@ -7,6 +7,9 @@ edition = "2024"
 serde = { version = "1", features = ["derive"] }
 ron = "0.10"
 image = { version = "0.25", default-features = false, features = ["png"] }
+# Bevy's wgpu, for optional non-blocking timestamp queries.
+wgpu = { version = "26", default-features = false }
+bytemuck = { version = "1", features = ["extern_crate_alloc"] }
 bevy = { version = "=0.17.3", default-features = false, features = [
     "std", "async_executor", "multi_threaded", "bevy_asset", "bevy_audio", "mp3", "bevy_color",
     "bevy_core_pipeline", "bevy_render", "bevy_pbr", "bevy_light",

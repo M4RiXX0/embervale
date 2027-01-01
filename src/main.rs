@@ -5,6 +5,7 @@ mod client;
 mod clouds;
 mod controls;
 mod data;
+mod fx;
 mod game;
 mod graphics;
 mod hand;
@@ -25,6 +26,7 @@ mod nameplates;
 mod network;
 mod pack;
 mod paths;
+mod performance;
 mod platform_log;
 mod player;
 mod smoke;
@@ -137,6 +139,13 @@ impl bevy::pbr::MaterialExtension for TerrainLighting {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--dedicated") {
+        if let Err(error) = game::server::dedicated::run(std::env::args().nth(2)) {
+            eprintln!("Embervale: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let smoke = std::env::args().any(|a| a == "--smoke-test");
     let hud_preview = smoke
         && std::env::args().any(|a| {
@@ -264,6 +273,23 @@ fn main() {
     let mut app = App::new();
     #[cfg(debug_assertions)]
     smoke::lan::install(&mut app);
+    if smoke
+        && std::env::args().any(|a| {
+            matches!(
+                a.as_str(),
+                "--hurt-view"
+                    | "--death-view"
+                    | "--return-view"
+                    | "--revival-view"
+                    | "--sprint-view"
+            )
+        })
+    {
+        ui.page = menu::Page::Play;
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_secs_f64(1. / 60.),
+        ));
+    }
     let locale = i18n::Locale::load();
     if smoke {
         app.insert_resource(game::server::Server::new(&locale));
@@ -294,7 +320,12 @@ fn main() {
                         && std::env::args().any(|a| {
                             matches!(
                                 a.as_str(),
-                                "--energy-view"
+                                "--hurt-view"
+                                    | "--death-view"
+                                    | "--return-view"
+                                    | "--revival-view"
+                                    | "--sprint-view"
+                                    | "--energy-view"
                                     | "--drink-view"
                                     | "--map-view"
                                     | "--hud-view"
@@ -317,6 +348,9 @@ fn main() {
             ..default()
         })
         .init_resource::<ChunkEntities>()
+        .insert_resource(streaming::GeometryCache::new(
+            !smoke || std::env::args().any(|arg| arg == "--mesh-cache"),
+        ))
         .add_plugins(
             DefaultPlugins
                 .set(streaming::task_pools())
@@ -360,6 +394,7 @@ fn main() {
         "../assets/shaders/field.wgsl",
         Shader::from_wgsl
     );
+    performance::install(&mut app);
     if test_fullscreen {
         app.add_systems(
             Update,
@@ -372,6 +407,7 @@ fn main() {
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
     }
     app.add_message::<impact::Feedback>()
+        .add_message::<impact::Footfall>()
         .init_resource::<target::Aim>()
         .insert_resource(client::Client::new(hud_preview))
         .add_systems(First, graphics::limit_fps.before(bevy::time::TimeSystems))
@@ -401,6 +437,8 @@ fn main() {
                 hud::setup,
                 minimap::setup,
                 impact::setup,
+                fx::setup,
+                fx::light_setup,
                 life::setup,
                 magic::setup,
             ),
@@ -436,7 +474,12 @@ fn main() {
                 .chain()
                 .in_set(FramePhase::Gameplay),
         )
-        .add_systems(Update, game::manage.in_set(FramePhase::State))
+        .add_systems(
+            Update,
+            (game::manage, menu::life_screen)
+                .chain()
+                .in_set(FramePhase::State),
+        )
         .add_systems(
             Update,
             (
@@ -495,7 +538,19 @@ fn main() {
         .add_systems(Update, target::update.in_set(FramePhase::Presentation))
         .add_systems(
             Update,
-            (impact::update, impact::debris, impact::pickups).in_set(FramePhase::Presentation),
+            (
+                impact::update,
+                player::gait,
+                impact::debris.after(player::gait).after(client::display),
+                impact::pickups,
+            )
+                .in_set(FramePhase::Presentation),
+        )
+        .init_resource::<fx::Pulse>()
+        .init_resource::<player::Gait>()
+        .add_systems(
+            Update,
+            (fx::screen, fx::sparks.after(fx::screen), fx::lights).in_set(FramePhase::Presentation),
         )
         .add_systems(Update, vitals::update.in_set(FramePhase::Presentation))
         .add_systems(

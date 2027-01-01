@@ -116,6 +116,8 @@ impl ShaderStyle {
 pub struct Graphics {
     pub distance: i32,
     pub hud_percent: i32,
+    pub motion_percent: i32,
+    pub adaptive: bool,
     pub shadows: bool,
     pub shadow_distance: i32,
     pub shadow_resolution: u32,
@@ -146,6 +148,8 @@ impl Default for Graphics {
         Self {
             distance: 16,
             hud_percent: 100,
+            motion_percent: 100,
+            adaptive: true,
             shadows: true,
             shadow_distance: 100,
             shadow_resolution: 0,
@@ -250,6 +254,7 @@ impl Graphics {
         }
         self.distance = self.distance.clamp(2, MAX_DISTANCE);
         self.hud_percent = self.hud_percent.clamp(70, 160);
+        self.motion_percent = self.motion_percent.clamp(0, 100);
         if !FPS_LIMITS.contains(&self.fps_limit) {
             self.fps_limit = 0;
         }
@@ -300,7 +305,10 @@ pub fn pacing(
 ) {
     use crate::menu::Page;
     let networking = !session.menu && (session.shared || session.remote);
-    let active = networking || session.slot == 0 || matches!(menu.page, Page::Play | Page::Loading);
+    let active = networking
+        || session.slot == 0
+        || !session.menu && !session.paused
+        || menu.page == Page::Loading;
     let focused = if active {
         UpdateMode::Continuous
     } else {
@@ -308,8 +316,10 @@ pub fn pacing(
     };
     // Slot zero runs bounded smoke scenes. The normal background delay
     // would otherwise dominate their frame timings on unfocused desktops.
-    let unfocused = if session.slot == 0 || networking {
+    let unfocused = if session.slot == 0 || menu.page == Page::Loading {
         UpdateMode::Continuous
+    } else if networking || !session.menu && !session.paused {
+        UpdateMode::reactive_low_power(Duration::from_secs_f64(1. / 30.))
     } else {
         UpdateMode::reactive_low_power(Duration::from_millis(125))
     };
@@ -329,7 +339,9 @@ pub fn limit_fps(
     session: Res<crate::game::Session>,
     mut last: Local<Option<Instant>>,
 ) {
-    if settings.fps_limit == 0 || (session.slot != 0 && menu.page != crate::menu::Page::Play) {
+    if settings.fps_limit == 0
+        || (session.slot != 0 && (session.menu || menu.page == crate::menu::Page::Loading))
+    {
         *last = None;
         return;
     }
@@ -477,6 +489,7 @@ pub struct ShaderSettings(ShaderStyle, Vec4, Vec4, Vec2, Vec4);
 
 #[allow(clippy::too_many_arguments)]
 pub fn update_shader_materials(
+    balance: Res<crate::performance::Balance>,
     solar: Res<crate::lighting::SolarTime>,
     settings: Res<Graphics>,
     dome: Res<crate::lighting::Dome>,
@@ -486,6 +499,7 @@ pub fn update_shader_materials(
     mut water_materials: ResMut<Assets<crate::world::water::Surface>>,
     mut last: Local<Option<ShaderSettings>>,
 ) {
+    let settings = balance.graphics(*settings);
     let state = ShaderSettings(
         settings.shader_style,
         settings.cloud_params(),
@@ -521,6 +535,7 @@ pub fn update_shader_materials(
 
 #[allow(clippy::too_many_arguments)]
 pub fn apply(
+    balance: Res<crate::performance::Balance>,
     dome: Res<crate::lighting::Dome>,
     shells: Query<Entity, With<crate::lighting::SkyShell>>,
     mut commands: Commands,
@@ -536,6 +551,7 @@ pub fn apply(
 
     // Remember the actual applied values. Changing one option must not rebuild
     // unrelated camera effects (for example, toggling VSync must not reset sky LUTs).
+    let settings = &balance.graphics(*settings);
     let previous = last.replace(*settings);
     if previous == Some(*settings)
         && !cameras
@@ -647,6 +663,7 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(Dome(default(), default()))
             .init_resource::<Graphics>()
+            .init_resource::<crate::performance::Balance>()
             .init_resource::<bevy::light::DirectionalLightShadowMap>()
             .add_systems(Update, apply);
         app.world_mut().spawn(Window::default());

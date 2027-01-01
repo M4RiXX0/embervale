@@ -1,5 +1,6 @@
-//! Listen server. Transport connections never own gameplay state. The local
+//! Shared simulation for local and dedicated servers. The local
 //! client lends its view buffers for the frame, avoiding terrain copies.
+pub mod dedicated;
 mod protocol;
 mod simulation;
 mod storage;
@@ -250,6 +251,7 @@ impl Connection {
 }
 #[derive(Resource)]
 pub struct Server {
+    lease: Option<std::fs::File>,
     next: u64,
     pub bind_failed: bool,
     local: Pawn,
@@ -261,6 +263,7 @@ pub struct Server {
 impl Server {
     pub fn new(locale: &Locale) -> Self {
         Self {
+            lease: None,
             next: 0,
             bind_failed: false,
             local: Pawn::new(true, locale.clone()),
@@ -283,7 +286,14 @@ impl Server {
     pub fn connected(&self) -> bool {
         self.peers.iter().any(|c| c.guest.is_some())
     }
-    pub fn tick(&mut self, frame: &mut Frame<'_>, look: Look, locale: &Locale, input: Input) {
+    pub fn tick(
+        &mut self,
+        frame: &mut Frame<'_>,
+        look: Look,
+        locale: &Locale,
+        input: Input,
+        pause: bool,
+    ) {
         if let Err(e) = self.sharing(frame.session) {
             warn!("LAN: {e}");
             frame.session.shared = false;
@@ -316,25 +326,30 @@ impl Server {
                 .iter()
                 .filter_map(|p| Some(p.guest.as_ref()?.id))
                 .collect();
-            let mut occupied = vec![frame.tf.translation];
-            occupied.extend(
-                self.peers
-                    .iter()
-                    .filter_map(|p| Some(p.guest.as_ref()?.tf.translation)),
-            );
+            let mut occupied: Vec<_> = frame
+                .session
+                .present()
+                .then_some(frame.tf.translation)
+                .into_iter()
+                .collect();
+            occupied.extend(self.peers.iter().filter_map(|p| {
+                p.guest
+                    .as_ref()
+                    .filter(|g| g.session.present())
+                    .map(|g| g.tf.translation)
+            }));
             self.peers.retain_mut(|p| {
                 p.poll(frame, &mut ids, &mut occupied, &mut self.next)
                     .is_ok()
             });
         }
         let multiplayer = self.connected();
+        frame.session.paused = pause && !multiplayer && !frame.session.unattended;
         if !multiplayer {
             frame.world.replica_changes = None;
             self.avatars.clear();
-            if self.local.input.active {
+            if !frame.session.paused {
                 self.local.tick(frame, Nearby::default());
-            } else {
-                self.local.orders(frame);
             }
             clear_missing_homes(frame);
             return;
@@ -347,35 +362,45 @@ impl Server {
             .peers
             .iter()
             .filter_map(|p| p.guest.as_ref())
-            .map(|g| Observer::new(g.tf, &g.player))
+            .map(|g| g.session.present().then(|| Observer::new(g.tf, &g.player)))
             .collect();
-        self.local.tick(frame, Nearby(bodies.clone()));
-        let mut avatars = vec![Avatar::new(
-            0,
-            look,
-            frame.tf,
-            frame.player,
-            frame.session.stats.gear,
-        )];
+        self.local
+            .tick(frame, Nearby(bodies.iter().flatten().copied().collect()));
+        let mut avatars = Vec::with_capacity(bodies.len() + 1);
+        if !frame.session.unattended {
+            avatars.push(Avatar::new(0, look, frame.tf, frame.player, frame.session));
+        }
         for (i, g) in self
             .peers
             .iter_mut()
             .filter_map(|p| p.guest.as_mut())
             .enumerate()
         {
-            let mut others = bodies.clone();
-            others[i] = Observer::new(*frame.tf, frame.player);
+            let others = bodies
+                .iter()
+                .enumerate()
+                .filter_map(|(j, body)| {
+                    if i == j {
+                        frame
+                            .session
+                            .present()
+                            .then(|| Observer::new(*frame.tf, frame.player))
+                    } else {
+                        *body
+                    }
+                })
+                .collect();
             g.tick(frame, Nearby(others));
-            bodies[i] = Observer::new(g.tf, &g.player);
+            bodies[i] = g.session.present().then(|| Observer::new(g.tf, &g.player));
             avatars.push(Avatar::new(
                 g.entity_id,
                 g.look,
                 &g.tf,
                 &g.player,
-                g.session.stats.gear,
+                &g.session,
             ));
         }
-        self.avatars = avatars[1..].to_vec();
+        self.avatars = avatars.iter().filter(|a| a.id != 0).cloned().collect();
         clear_missing_homes(frame);
         let repair = |nav: &mut navigation::Navigation| {
             if nav
@@ -394,16 +419,40 @@ impl Server {
             return;
         }
         self.last = Instant::now();
-        self.peers.retain_mut(|p| {
-            let Some(g) = &mut p.guest else { return true };
-
+        // Capture sequentially while borrowing the shared world. RON encoding
+        // and non-blocking writes are independent per guest. Join this batch
+        // before the next tick to preserve order without a second send queue.
+        let pool = bevy::tasks::ComputeTaskPool::try_get()
+            .filter(|pool| self.peers.len() > 1 && pool.thread_num() > 1);
+        let snapshots = self.peers.iter_mut().filter_map(|p| {
+            let g = p.guest.as_mut()?;
             if !p.link.idle() {
                 g.remember_changes(frame.world);
-                return true;
+                return None;
             }
-            let state = State::capture(frame, g, &avatars);
-            p.link.send(&state, network::STATE_LIMIT).is_ok()
+            Some((g.id, &mut p.link, State::capture(frame, g, &avatars)))
         });
+        let send = |(id, link, state): (u64, &mut Link, State)| {
+            link.send(&state, network::STATE_LIMIT)
+                .is_err()
+                .then_some(id)
+        };
+        let results = if let Some(pool) = pool {
+            pool.scope(|scope| {
+                for snapshot in snapshots {
+                    scope.spawn(async move { send(snapshot) });
+                }
+            })
+        } else {
+            snapshots.map(send).collect()
+        };
+        if results.iter().any(Option::is_some) {
+            self.peers.retain(|p| {
+                p.guest
+                    .as_ref()
+                    .is_none_or(|g| !results.contains(&Some(g.id)))
+            });
+        }
         if let Some(changes) = &mut frame.world.replica_changes {
             changes.clear();
         }
@@ -437,6 +486,7 @@ pub(crate) fn drive(
         link.look,
         &locale,
         std::mem::take(&mut link.input),
+        link.pause,
     );
     link.view = Some(PlayerView {
         avatars: std::mem::take(&mut server.avatars),

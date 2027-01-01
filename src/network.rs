@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 pub const COMMAND_LIMIT: usize = 8192;
 pub const STATE_LIMIT: usize = 64 * 1024 * 1024;
 const BUDGET: usize = 512 * 1024;

@@ -2,7 +2,7 @@
 
 Embervale korzysta z własnych rozszerzeń materiałów Bevy i shaderów WGSL. Nie wymaga
 zewnętrznych shader packów. Ustawienia grafiki zapisują wybrany wygląd, a parametry
-materiałów są aktualizowane dopiero po zastosowaniu zmian.
+materiałów uwzględniają zatwierdzone ustawienia oraz bieżący poziom obciążenia.
 
 ## Ekran
 
@@ -11,6 +11,11 @@ tryb od razu, również z poziomu menu. Gra używa systemowego pełnego ekranu
 w rozdzielczości pulpitu na bieżącym monitorze. Rozmiar okna zmienisz
 przyciskami −/+ lub przeciągając jego krawędź. Po powrocie z pełnego ekranu
 gra przywraca poprzedni rozmiar obszaru gry.
+
+**Ruch kamery** (`motion_percent`, 0–100%) reguluje kołysanie w rytmie
+kroków, obniżenie przy lądowaniu i odrzut po trafieniu. Wartość 0 pozwala
+zachować nieruchomą kamerę. Animacje postaci i sygnały otrzymanych obrażeń
+pozostają widoczne. Celowanie i kolizje korzystają z pozycji fizycznej postaci.
 
 **Skala HUD** zmienia rozmiar pasków, celownika, napisów nad zwierzętami
 i elementów mapy. Zakres w menu wynosi 70–160% (`hud_percent`, domyślnie
@@ -34,6 +39,31 @@ Domyślnie `fps_limit` wynosi 0 (bez limitu). Ustawienia obsługują też 30, 40
 graficznych. Synchronizacja pionowa ma osobny przełącznik. W zwykłym menu
 pętla okna reaguje na zdarzenia i zwalnia podczas bezczynności. Ładowanie
 działa w trybie ciągłym.
+
+## Automatyczny balans CPU i GPU
+
+W zakładce **Świat** możesz wyłączyć adaptację (`adaptive`, domyślnie
+włączona). Ustawienia obrazu stanowią górną granicę jakości. Gra sprawdza
+czas klatek co pół sekundy. Celem jest 60 FPS lub wybrany limit FPS.
+Przy włączonej synchronizacji pionowej cel wynosi najwyżej 60 FPS.
+
+- Przy przeciążeniu CPU gra ogranicza liczbę równocześnie budowanych
+  siatek i upraszcza test zasłonięcia terenu. Gdy GPU ma duży zapas czasu,
+  może pominąć dodatkowy test CPU i pozostawić odrzucanie zasłoniętych
+  fragmentów karcie graficznej.
+- Przy przeciążeniu GPU procesor dokładniej sprawdza zasłonięcie.
+  Po dwóch przeciążonych oknach pomiaru gra zmniejsza zasięg roślin i cieni
+  do 80% wyboru, po dwóch kolejnych do 60%, z zachowaniem minimów z menu.
+  Spada także liczba próbek chmur. Na drugim poziomie profil **Jakość** przy
+  wygładzaniu **Auto** wyłącza MSAA, a przy rozmiarze cieni **Auto** używa
+  mapy 1024 px. Wybory ręczne obu parametrów mają pierwszeństwo.
+- Po około sześciu sekundach z zapasem czasu gra przywraca jeden poziom
+  szczegółowości. Adaptacja zachowuje rozmiar okna, pole widzenia, zasięg
+  terenu i opcje zapisane w `graphics.ron`.
+
+**F3** pokazuje czas pracy aplikacji na CPU, pomiar GPU oraz poziom
+redukcji detali 0–2. Kreska przy GPU oznacza brak pomiaru. Gra wykorzystuje
+wtedy czas całej klatki i czas CPU. [Sposób pomiaru](wydajnosc.md).
 
 ## Style obrazu
 
