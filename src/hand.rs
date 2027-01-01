@@ -243,6 +243,7 @@ pub fn portrait(
     let active = matches!(menu.page, Page::Editor | Page::Home)
         || (menu.page == Page::Inventory
             && menu.chest.is_none()
+            && menu.fire.is_none()
             && menu.workshop.is_none()
             && (!menu.training || session.stats.creative));
     if studio.is_active != active {

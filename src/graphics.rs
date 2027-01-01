@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const FPS_LIMITS: [u16; 11] = [0, 30, 40, 45, 60, 75, 90, 120, 144, 165, 240];
+pub(crate) const FPS_LIMITS: [u16; 11] = [0, 30, 40, 45, 60, 75, 90, 120, 144, 165, 240];
 
 const FILE: &str = "graphics.ron";
 pub const MAX_DISTANCE: i32 = 32;
@@ -177,7 +177,7 @@ impl Default for Graphics {
         }
     }
 }
-const SHADOW_SIZES: [u32; 4] = [0, 1024, 2048, 4096];
+pub(crate) const SHADOW_SIZES: [u32; 4] = [0, 1024, 2048, 4096];
 
 impl Graphics {
     /// Reserve enough logical space for the five meters, target and minimap

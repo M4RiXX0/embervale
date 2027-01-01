@@ -6,7 +6,7 @@
 
 W menu głównym wybierz **Edytuj postać**. Dostępne rasy to człowiek, elf,
 mroczny elf, krasnolud, półelf, niziołek (półkrasnolud) i półmroczny elf. Wybierz płeć i kolory.
-Strzałkami dostosujesz fryzurę, kształt oczu, usta i detale twarzy, np. piegi,
+Z rozwijanych list wybierzesz fryzurę, kształt oczu, usta i detale twarzy, np. piegi,
 bliznę lub okulary. Obok modelu 3D zobaczysz podgląd portretu. Obracaj model
 przyciskami `<` i `>`. **Zapisz postać** ustawia wygląd we
 wszystkich światach (`character.ron` w katalogu danych). Esc lub **Anuluj**
@@ -24,25 +24,29 @@ według obrysu ikony, a inne przedmioty pokazują tę samą grafikę co w plecak
 
 Chód ma prędkość 4,5 kratki/s. Po przytrzymaniu **Ctrl** postać rozpędza się
 do 7 kratek/s w 0,18 s. Rytm rąk, nóg i kołysania kamery wynika z przebytej
-drogi. Przy lądowaniu kolana lekko się uginają. **Ustawienia → Ekran → Ruch
+drogi. Przy lądowaniu kolana lekko się uginają. **Ustawienia → Grafika → Ekran → Ruch
 kamery** pozwala zmniejszyć kołysanie i odrzut po trafieniu lub je wyłączyć.
 
 ## Światy i tryby
 
-**Nowy świat** otwiera formularz nazwy i parametrów. Nazwa może mieć do 24 znaków,
+**Graj** otwiera **Moje światy**. Przy zapisie kliknij **Graj**, żeby do niego wrócić.
+Przycisk **Nowy świat** otwiera formularz. Nazwa może mieć do 24 znaków,
 w tym polskie litery, cyfry i spacje. Enter tworzy świat przy aktywnym polu nazwy.
 Puste pole nadaje nazwę „Nowy świat” lub „New World” zgodnie z językiem gry.
 Jeśli nazwa jest zajęta, gra wybiera pierwszy wolny numer, np. „Las (1)”, „Las (2)”.
-**Kontynuuj** wczytuje ostatnio zapisany świat. **Moje światy** pokazuje wszystkie zapisy
-od najnowszego, po pięć na stronę. Nie ma stałego limitu miejsc. **Nazwa** zmienia tytuł.
+
+Przy pierwszym wejściu do gry krótki komunikat pokazuje sterowanie ruchem, skokiem
+i sprintem. Uwzględnia Twoje przypisania. Gra pamięta to lokalnie w pliku
+`welcome-seen`, również kiedy dołączasz do innego świata przez LAN.
+
+Lista pokazuje zapisy od najnowszego, po pięć na stronę. **Zmień nazwę** zmienia tytuł.
 **Usuń** po potwierdzeniu przenosi zapis do kosza. Z kosza można go przywrócić lub
 po kolejnym potwierdzeniu usunąć trwale. Kopie `.bak` pozostają na dysku.
 
 ### Multiplayer w sieci lokalnej
 
-1. Gospodarz wybiera **Nowy świat**. Kliknięcie **LAN · świat prywatny**
-   zmienia ustawienie na **LAN · świat udostępniony**. W istniejącym świecie
-   ten sam przycisk znajdziesz po naciśnięciu Esc.
+1. Gospodarz wybiera **Graj → Nowy świat** i włącza **Udostępniaj w LAN**.
+   W istniejącym świecie ten sam przełącznik znajdziesz po naciśnięciu Esc.
 2. Na innych komputerach uruchom tę samą wersję gry z tymi samymi danymi.
    Wybierz **Multiplayer · LAN**. Lista odświeża się automatycznie.
 3. Kliknij nazwę świata z adresem gospodarza. Do jednej gry może dołączyć
@@ -56,7 +60,7 @@ znika po około czterech sekundach. Wyjście gospodarza kończy sesję.
 Po dołączeniu gościa otwarcie menu przez Esc nie zatrzymuje świata. Na
 [serwerze dedykowanym](lan.md#serwer-dedykowany) czas płynie nawet bez graczy.
 Licznik uwzględnia tylko połączone osoby. Wszyscy grają
-w tym samym trybie i dzielą teren, zwierzęta, uprawy, łupy, skrzynie i paleniska.
+w tym samym trybie i dzielą teren, zwierzęta, uprawy, łupy, skrzynie, ogniska i paleniska.
 Każda postać ma własny ekwipunek, rozwój, zdrowie, odkrytą mapę i pozycję.
 Świat wraz z postępem gości zapisuje gospodarz. Zachowaj plik `lan-id` ze
 swojego katalogu danych, aby przy ponownym dołączeniu wrócić do tej samej postaci.
@@ -140,31 +144,34 @@ układ biomów, drzew i ukształtowanie terenu.
   Na piaszczystym dnie rosną rośliny wodne. Po zebraniu możesz je umieścić
   na stałym podłożu pod wodą. W jeziorach spotkasz wychodnie wapienia,
   a w oceanie odsłonięty bazalt.
-- W przetrwaniu **PPM** na dojrzałym krzewie daje trzy owoce. Kolejny zbiór
+- W przetrwaniu przytrzymaj **PPM** na dojrzałym krzewie przez 0,8 s bez narzędzia
+  w dłoni. Zbierzesz trzy owoce. Kolejny zbiór
   jest możliwy po 75 sekundach gry. Zapis przechowuje pozostały czas.
   Wybierz owoce na pasku i naciśnij **PPM** z dala od krzewu i skrzyni.
   Maliny dają 16 punktów sytości i 6 wody, a jagody 10 sytości i 12 wody.
-  Rośliny można też zebrać w całości **LPM** i postawić **PPM** na suchym podłożu.
+  Cały krzew wytniesz sztyletem, przytrzymując **LPM**. Pozostałe rośliny
+  zbieraj bez narzędzia. Puszczenie przycisku lub zmiana celu przerywa zbiór.
 
 ### Głód i pragnienie
 
-W przetrwaniu pod paskiem energii są dwa mniejsze paski. **Sytość** i **Woda**
-mają po 100 punktów. Gdy stoisz bezczynnie z pełnym zdrowiem i maną,
+W przetrwaniu w lewym dolnym rogu są trzy kręgi. Pierwsze dwa wskazują
+**sytość** i **wodę**, a trzeci wybrane zaklęcie. Długość kolorowego łuku
+i liczba pod ikoną pokazują zapas do 100 punktów. Gdy stoisz bezczynnie z pełnym zdrowiem i maną,
 sytość wystarcza na 30 minut gry, a woda na 20 minut. Sprint, szybkie pływanie
 i regeneracja zdrowia oraz many przyspieszają zużycie obu zapasów.
 
 - **PPM** z owocami lub posiłkiem w dłoni uzupełnia zapasy. Zdrowie i energia odnawiają się
-  stopniowo. Przy pełnych obu paskach owoce zostają w plecaku.
+  stopniowo. Gdy oba zapasy są pełne, owoce zostają w plecaku.
 - Aby się napić, spójrz na wodę z odległości do 4,5 bloku i wciśnij **G**.
   Jeden łyk dodaje 45 punktów wody. Możesz pić też podczas pływania.
   Skrót zmienisz w menu **Sterowanie**.
 - Przy obu zapasach na poziomie co najmniej 40% odzyskujesz 1 HP co 8 sekund.
   Koszt każdego odzyskanego punktu to 1,5 sytości i 1 wody.
-- Gdy którykolwiek zapas spadnie poniżej 20%, pasek zmieni kolor, pojawi się
-  podpowiedź, a energia zacznie wracać o połowę wolniej. Pusty pasek blokuje
+- Gdy którykolwiek zapas spadnie poniżej 20%, krąg zmieni kolor na czerwony,
+  a energia zacznie wracać o połowę wolniej. Pusty krąg blokuje
   sprint i odbiera 1 HP co 10 sekund, aż zostanie 1 HP.
 
-Po odrodzeniu oba paski są pełne. Pauza zatrzymuje zużycie. Tryb kreatywny
+Po odrodzeniu oba zapasy są pełne. Pauza zatrzymuje zużycie. Tryb kreatywny
 oraz dawne światy bez biomów, owoców i wody pomijają głód i pragnienie.
 
 ### Obserwacja zwierząt i polowanie
@@ -214,7 +221,10 @@ działa we wszystkich biomach. Uroczyska pojawiają się w światach z pasmami g
 **F11** przełącza między oknem a pełnym ekranem na bieżącym monitorze.
 Działa też **Alt + Enter**. Po powrocie do okna gra przywraca jego rozmiar.
 
-W **Ustawieniach** w menu głównym i pauzie znajdziesz pięć zakładek.
+W **Ustawieniach** wybierzesz język i przejdziesz do sterowania lub grafiki.
+Na rozwiniętej liście kliknij opcję albo użyj strzałek w górę i w dół oraz Enter.
+Esc i kliknięcie poza listą zamykają ją bez zmiany wyboru. Wartości liczbowe
+zmienisz suwakiem lub przyciskami − i +. **Grafika** ma pięć zakładek.
 
 - **Ekran** pozwala zmienić tryb, rozmiar okna, pionowe pole widzenia
   (40–100°), synchronizację pionową i limit FPS. Domyślnie limit jest wyłączony.
@@ -250,7 +260,7 @@ mapie zamyka ten widok. Naciśnij ponownie Esc w grze, żeby otworzyć pauzę.
 
 ### Rozmiar i granice nowego świata
 
-Wybierz **Nowy świat**, tryb, rodzaj granicy i jednostkę (1 chunk = 16 kratek na osi).
+Wybierz **Graj → Nowy świat**, tryb, rodzaj granicy i jednostkę (1 chunk = 16 kratek na osi).
 Przejście na chunki zaokrągla promień w górę. Kliknij liczbę i wpisz 16–65 536
 kratek lub 1–4096 chunków. Enter zatwierdza, Backspace usuwa cyfrę, Esc anuluje.
 Możesz też użyć przycisków − i +. Kliknij **Stwórz świat**.
@@ -335,8 +345,11 @@ Nagrody XP za zbiory i wytwarzanie maleją wraz z odpowiednią rangą.
 
 Przytrzymaj środkowy przycisk myszy, przesuń wskaźnik na sektor i puść przycisk.
 Środek i zablokowane sektory pozostawiają poprzedni wybór. **R** rzuca czar.
-Medalion pokazuje ikonę, skrót i odliczanie. Czary odnawiają się niezależnie:
-Iskra 0,6 s, Świetlik 1 s, Osłona 4 s, Leczenie 5 s. Nieudana próba nie zużywa many.
+Koło otwiera się nad kręgami sytości i wody. Jasna kropka pokazuje kierunek
+wyboru. W środku sprawdzisz koszt i czas odnowienia lub wymagania czaru.
+Medalion pokazuje koszt w MP, a po użyciu łuk i pozostały czas. Iskra odnawia
+się po 0,6 s, Świetlik po 1 s, Osłona po 4 s i Leczenie po 5 s. Każdy czar
+ma osobne odliczanie. Nieudana próba nie zużywa many.
 
 | Zaklęcie | Intelekt | Magia | Koszt | Działanie |
 |---|---:|---:|---:|---|
@@ -367,7 +380,7 @@ Awans dodaje przyrost do obecnych wartości, nie leczy do pełna. Limit każdej
 puli wynosi 9999. Odrodzenie odnawia obie pule. Zmiana rasy
 przelicza zasoby proporcjonalnie (HP w dół, minimum 1 dla żywej postaci).
 
-W przetrwaniu w lewym górnym rogu widać portret, poziom oraz paski życia (HP), many (MP), energii, sytości i wody.
+W przetrwaniu w lewym górnym rogu widać portret, poziom oraz paski życia (HP), many (MP) i energii.
 Mana odnawia się bazowo w tempie 1 MP co 3 sekundy aktywnej gry.
 **F3** pokazuje podpowiedzi i diagnostykę.
 
@@ -394,31 +407,35 @@ czas ręcznie. Pauza zatrzymuje również upływ czasu świata.
 Żeby przespać noc, rozpal palenisko i odbierz z niego potrawę. Wybierz pusty
 slot, połóż się **Z** i kliknij palenisko **PPM**. Obudzisz się o 07:00
 z pełną energią. Sen kosztuje trochę sytości i wody. Jeśli brakuje zapasów,
-najpierw zjedz i napij się. W trakcie snu we wszystkich paleniskach upływa czas
+najpierw zjedz i napij się. W trakcie snu we wszystkich ogniskach i paleniskach upływa czas
 palenia i pieczenia. Rośliny zachowują swój wiek. Zegar zatrzymany klawiszem
 **T** pozostanie zatrzymany po przebudzeniu.
 
-### Palenisko i zapasy na wyprawę
+### Ognisko, palenisko i zapasy na wyprawę
 
-Otwórz **E → Warsztat → Obozowisko**. Z pierwszej strony warsztatu
-przejdziesz tam jedną strzałką w lewo. Najedź na przedmiot w plecaku,
-na pasku lub w skrzyni, aby sprawdzić, ile sytości i wody daje posiłek,
-jak długo trwa pieczenie lub na ile czasu wystarczy opał.
+Oba przepisy znajdziesz w **E → Warsztat → Obóz**.
 
-1. Z czterech bloków skały i dwóch patyków zrób **palenisko**. Postaw je
-   w suchym miejscu i zostaw wolny blok nad nim.
-2. Trzymając opał, kliknij palenisko **PPM**. Kora pali się przez 20 s,
-   patyk przez 30 s, gałąź przez 50 s, deski przez 60 s. Palenisko mieści
-   do 120 sekund opału. W trybie kreatywnym **PPM** rozpala lub gasi ogień.
-3. Kliknij rozpalone palenisko **PPM** z surowym mięsem lub rybą.
-   Pieczenie mięsa trwa 12 s, a ryby 8 s. Możesz odejść. Po wygaśnięciu
-   ognia dołóż opał, żeby dokończyć pieczenie. Pauza zatrzymuje zegar.
-4. **PPM** odbiera gotową porcję. Gdy zabraknie miejsca w plecaku, jedzenie
-   poczeka. Żeby przenieść palenisko, odbierz danie i rozbij blok kilofem.
-   Niewykorzystany opał przepada. Zapis zachowuje opał i postęp pieczenia.
+| Miejsce | Składniki | Zapas opału | Mięso | Ryby |
+| --- | --- | ---: | ---: | ---: |
+| Ognisko | 2 otoczaki i 3 patyki | 60 s | 12 s | 8 s |
+| Palenisko | 1 ognisko, 6 cegieł i 2 deski | 240 s | 6 s | 4 s |
 
-Aby odradzać się w obozie, wybierz pusty slot, przytrzymaj klawisz kucania
-(domyślnie **Shift**) i kliknij palenisko **PPM**. Ogień nie musi się palić.
+1. Postaw ognisko lub palenisko w suchym miejscu i zostaw wolny blok nad nim.
+   Kliknij **PPM** pustą dłonią, żeby otworzyć panel obok plecaka.
+2. Wybierz opał i surowy składnik. Kora pali się przez 20 s, patyk przez
+   30 s, gałąź przez 50 s, a deski przez 60 s. Możesz też kliknąć **PPM**
+   z opałem lub surowym jedzeniem na pasku. W trybie kreatywnym **PPM**
+   rozpala lub gasi ogień.
+3. Paski pokazują pozostały opał i postęp pieczenia. Możesz odejść. Gdy
+   ogień zgaśnie, dołóż opał, żeby dokończyć posiłek. **Zdejmij z rusztu**
+   zwraca surowy składnik. Gotowe danie odbierz w panelu lub przez **PPM**.
+   Przy pełnym plecaku jedzenie poczeka. Zapis zachowuje opał i postęp.
+4. Żeby przenieść ognisko, opróżnij ruszt i rozbierz je. Do rozebrania
+   paleniska potrzebny jest kilof. Niewykorzystany opał przepada.
+
+Tylko palenisko umożliwia sen i ustawienie punktu odrodzenia. W jego
+panelu wybierz **Ustaw tu odrodzenie** lub kliknij palenisko pustą ręką
+przez **Shift + PPM**. Ogień nie musi się palić.
 Zostaw obok suchą, pełną podłogę i miejsce dla stojącej postaci. Gra sprawdza
 to ponownie przy odrodzeniu. Jeśli zabudujesz całe otoczenie, odrodzisz się
 na polanie startowej. Powtórzenie skrótu lub rozbicie paleniska usuwa punkt.
@@ -436,18 +453,18 @@ i jagody. W obu przepisach zawijasz składniki w liście dowolnego gatunku.
 Na **bukłak** potrzebujesz liny i skóry dzika, jelenia lub kozicy.
 Wybierz pusty bukłak, spójrz na wodę z odległości do 4,5 bloku i użyj **PPM**.
 Pełny bukłak mieści jedną porcję wody (+45). **PPM** z dala od skrzyni
-i paleniska pozwala się napić. Pusty bukłak zostaje do ponownego użycia.
+i obu rodzajów ognia pozwala się napić. Pusty bukłak zostaje do ponownego użycia.
 Gdy trzymasz stos, zostaw miejsce na drugi rodzaj bukłaków.
 
 ### Statystyki narzędzi
 
 Wciśnij **E** i najedź na narzędzie w plecaku, na pasku, w skrzyni lub
-na jego przepis w warsztacie. Karta pokazuje siłę ciosu, odstęp między atakami,
-obrażenia na sekundę przy ciągłym trafianiu i pozostałą trwałość. Uwzględnia
-atrybuty, rangę Walki i talent. Po odsunięciu kursora zobaczysz statystyki
-wybranego przedmiotu lub pięści.
+na jego przepis w warsztacie. Okienko przy kursorze pokazuje obrażenia,
+liczbę ataków na sekundę, odstęp między nimi, obrażenia na sekundę i
+pozostałą trwałość. Uwzględnia atrybuty, rangę Walki i talent. Znika po
+odsunięciu kursora.
 
-| Narzędzie | Obrażenia prostego | Obrażenia kamiennego | Odstęp bez premii |
+| Narzędzie | Obrażenia krzemiennego | Obrażenia kamiennego | Odstęp bez premii |
 |---|---:|---:|---:|
 | Kilof | 2 | 3 | 0,60 s |
 | Siekiera | 3 | 4 | 0,68 s |
@@ -462,8 +479,8 @@ Doświadczenie i mana są zapisywane osobno dla każdego świata.
 Pasek nad zwierzęciem wskazuje jego bieżące zdrowie.
 Portret pokazuje założoną czapkę lub hełm. Pod portretem widać tarczę z procentem ochrony i ikonami założonej zbroi.
 Etykieta biomu znajduje się pod minimapą. Po wycelowaniu w blok u góry ekranu
-pojawia się jego miniatura z nazwą i podpowiedzią o dostępnej akcji.
-Pasek postępu wydobycia pojawia się pod celownikiem.
+pojawia się jego miniatura z nazwą. Przy niektórych blokach widać też stan,
+np. czas pieczenia. Pasek pod celownikiem pokazuje postęp kopania lub zbioru.
 
 Przy celowaniu i poruszaniu się liczy się szerokość pni i gałęzi drzew.
 Przez prześwit obok pnia możesz wskazać blok za nim. Na poziomej kłodzie
@@ -472,28 +489,54 @@ ustawione ręcznie zajmują pełny sześcian.
 
 ## Ekwipunek
 
-**E** otwiera plecak (27 pól) i pasek (9 pól). Po lewej są zakładki **Postać**, **Rozwój** (przetrwanie)
-i **Warsztat**. Strzałki zmieniają strony: materiały, części, narzędzia proste,
-narzędzia kamienne, ubrania, drewno, żelazo i obozowisko. W trybie kreatywnym
-dostępne są strony z ubraniami i pancerzami bez kosztów. E lub Esc zamyka okno.
-W grze widać animowaną rękę z wybranym blokiem, a w przetrwaniu także portret, poziom, ochronę i paski zasobów.
-Materiały łączą się w stosy do 64 sztuk. Sprzęt zajmuje osobne pola. Pustą ręką możesz kopać, ale nie stawiać bloków.
+**E** otwiera plecak (27 pól) i pasek (9 pól). W przetrwaniu po lewej są
+**Postać**, **Rozwój** i **Warsztat**. W trybie kreatywnym dostępne są katalog
+bloków i **Garderoba** bez kosztów. E lub Esc zamyka okno.
 
-- LPM: przeciągnij stos albo kliknij źródło i cel. Zgodne stosy łączą się,
+Najedź na przedmiot w plecaku, skrzyni lub na pasku, by zobaczyć jego
+nazwę i właściwości. Jedzenie podaje wartość sytości i nawodnienia, jeśli je
+uzupełnia. Pancerz pokazuje ochronę. W warsztacie każda ikona składnika ma
+liczbę potrzebnych sztuk. Biała oznacza wystarczający zapas, czerwona brak.
+Najedź na ikonę, aby sprawdzić nazwę i liczbę dostępnych sztuk.
+
+**Warsztat** zawiera cztery kategorie. **Materiały** obejmują m.in. linę,
+deski i skrzynię. **Krzemień** to podstawowe narzędzia. W **Obozie** znajdziesz
+ognisko, palenisko, bukłak i prowiant. **Stacje** pozwalają zbudować dwa stoły.
+
+| Stacja | Koszt | Receptury w menu stacji |
+| --- | --- | --- |
+| Stół narzędziowy | 6 desek, 2 otoczaki i lina | Części oraz kamienne narzędzia |
+| Stół płatnerza | 6 desek, 4 bloki skały i lina | Ubrania, drewniane, skórzane i żelazne pancerze |
+
+Postaw stół i kliknij go **PPM**. Przepisy stacji znajdziesz wyłącznie w jej
+panelu obok plecaka. **Shift + PPM** pozwala stawiać bloki przy stole.
+Jeśli gracz oddali się od stołu albo ktoś go rozbierze, panel się zamknie.
+
+Materiały tworzą stosy do 64 sztuk. Sprzęt zajmuje osobne pola.
+
+- Przytrzymaj LPM i przeciągnij stos albo kliknij źródło i cel. Zgodne stosy łączą się,
   różne zamieniają miejscami. Cyfry 1–9 wskazują cel na pasku.
-- PPM wybiera połowę (w górę); kolejne PPM na innym polu odkładają po jednej sztuce.
+- PPM wybiera połowę (w górę). Kolejne PPM na innym polu odkładają po jednej sztuce.
   Kliknij źródło ponownie, by anulować. Zaznaczenie nie wyjmuje przedmiotów z zapisu.
 - Shift + LPM zakłada odzież lub zbroję, a pozostałe przedmioty przenosi między plecakiem i paskiem. Sortuj scala i układa tylko plecak.
 - Katalog kreatywny pozwala zastąpić zawartość pola pełnym stosem (PPM: 1 sztuka).
   Obejmuje również patyki, otoczaki, kępy trawy, sadzonki i oba kierunki leżących pni.
   Wybierz ikonę, a następnie pole plecaka lub paska. Środkowy przycisk kopiuje wskazany blok.
 - W przetrwaniu kliknij przepis lub użyj C/V. Przy braku miejsca surowce nie znikają.
-- **Pierwszy kilof:** zbierz LPM patyk, 2 otoczaki i 3 kępy trawy. Na nowej mapie po obu
-  stronach punktu startowego leży po komplecie. Poza nimi losowe otoczaki pojawiają się na ok. 2,4% dostępnych pól trawiastych, częściej na skałach. Znaleziska nie blokują ruchu i nie odrastają.
-  W ekwipunku (domyślnie E) w warsztacie zrób linę z trawy, potem wybierz kilof na stronie „Proste narzędzia”.
-- Kamień i jego odmiany, piaskowiec i cegły wymagają kilofa, drewno, deski i rozbijanie skrzyni — siekiery.
-  Łopata przyspiesza kopanie ziemi, darni, piasku i śniegu, miecz ścina liście, sztylet trawę i liście
-  zależnie od wybranego narzędzia. Tryb kreatywny omija wymagania.
+- **Pierwszy kilof** wymaga krzemienia, patyka i liny. W nowym świecie
+  znajdziesz po obu stronach miejsca startu krzemień, patyk i trzy kępy
+  trawy. Przytrzymaj **LPM** przez 0,48 s na każdym znalezisku. Odłóż
+  wcześniej narzędzie lub broń. Z trawy upleć linę w **Materiałach**.
+  Następnie wybierz **Krzemień → Kilof**. W dawnych światach bez biomów
+  część otoczaków daje krzemień.
+- Jeśli miejsce budowy zajmuje kępa trawy, **PPM** z blokiem zastąpi ją
+  bez zbierania plonu. Dotyczy to też zasianej trawy. Gdy stawianie jest
+  niemożliwe, trawa i materiał budowlany pozostają na miejscu.
+- Kamień i jego odmiany, piaskowiec i cegły wymagają kilofa. Do drewna,
+  desek i rozbierania skrzyń służy siekiera. Łopata przyspiesza kopanie
+  ziemi, darni, piasku i śniegu. Miecz i sztylet ścinają liście. Sztylet
+  pozwala wyciąć krzew. Tryb kreatywny omija wymagania.
+
 - **Lasy:** dęby mają szerokie korony, brzozy jasną korę, a świerki piętra igliwia.
   Na płaskich odcinkach można znaleźć poziome pnie. Kłody każdego gatunku nadają się
   na deski, a różne liście można łączyć w przepisach na odzież.
@@ -518,13 +561,13 @@ Materiały łączą się w stosy do 64 sztuk. Sprzęt zajmuje osobne pola. Pust�
   wygenerowane na mapie dają drewno, korę i patyki, ale nie mają korony.
 - Gotowe narzędzie trafia do pierwszego wolnego pola. Przełóż je na pasek
   (Shift + klik lub przeciągnięcie), wybierz klawiszem 1–9 lub rolką myszy.
-  Kolorowy pasek pokazuje zużycie. Po zmianie przedmiotu przez 2,2 sekundy
-  widać jego nazwę oraz, w przypadku narzędzi, liczbę pozostałych użyć.
+  Kolorowy pasek pod ikoną pokazuje pozostałą trwałość.
   Narzędzia nie łączą się w stosy. Możesz je wyrzucić, podnieść i schować w skrzyni.
-- **Ulepszenie:** na stronie „Części narzędzi” wykonaj odpowiednią część (1 blok kamienia), potem
+- **Ulepszenie** wymaga stołu narzędziowego. W „Częściach narzędzi” wykonaj
+  odpowiednią część z bloku skały. Ostrze sztyletu zrobisz też z krzemienia. Następnie
   wybierz narzędzie na stronie „Kamienne narzędzia” (głowica, patyk i lina). Kamienne narzędzie nie zastępuje prostego. Wystarcza
   na 96 użyć zamiast 12. Trwałość spada dopiero po udanym wydobyciu. Narzędzia mają
-  osobne miejsca; składniki i głowice można przenosić do skrzyni i wyrzucać, ale nie stawiać.
+  osobne miejsca. Składniki i głowice można przenosić do skrzyni i wyrzucać, ale nie stawiać.
 - Pęknięcia i odpryski pokazują postęp. Puszczenie LPM lub zmiana celu przerywa kopanie.
 - Q wyrzuca jedną sztukę, Ctrl + Q cały stos. Podejdź do przedmiotu, by go zebrać.
   Leżące obok siebie stosy tego samego materiału łączą się do 64 sztuk.
@@ -533,15 +576,16 @@ Materiały łączą się w stosy do 64 sztuk. Sprzęt zajmuje osobne pola. Pust�
 
 ### Garderoba
 
-Postać zaczyna w białych slipach; kobiecy model ma też biały stanik. Zmiana płci i kolorów nie zmienia statystyk.
-Kliknij recepturę w **Warsztacie**, aby wytworzyć przedmiot. W zakładce **Postać**
+Postać zaczyna w białych slipach. Kobiecy model ma też biały stanik. Zmiana płci i kolorów nie zmienia statystyk.
+Kliknij recepturę przy **stole płatnerza**, aby wytworzyć przedmiot. W zakładce **Postać**
 przeciągnij go na odpowiednie pole: ubrania po lewej, pancerz po prawej. Od góry:
 głowa, tułów, nogi, stopy. Kliknij założoną część, by ją zdjąć, lub przeciągnij do plecaka.
 Przy wymianie dotychczasowa część trafia na miejsce nowej. Sprzęt można chować w skrzyni,
 wyrzucać i podnosić.
 
 - Ubrania: liście i lina, 3% ochrony za część. Kolor tuniki wybierasz w edytorze.
-- Drewno: deski i dwie liny, 10% za część.
+- Drewniany pancerz wymaga desek i dwóch lin. Każda część daje 10% ochrony.
+- Skórzany pancerz wymaga skór lub futer oraz dwóch lin. Każda część daje 12% ochrony.
 - Żelazo: zużywa odpowiednią drewnianą część z plecaka lub paska oraz żelazo, 14% za część.
   Wydobywaj kilofem naturalny kamień na Y ≤ −5. Około co trzeci blok daje żelazo,
   które trafia bezpośrednio do garderoby. Odtworzenie bloku nie odnawia złoża.
@@ -550,9 +594,8 @@ wyrzucać i podnosić.
 
 ## Skrzynie
 
-- Panel u góry pokazuje nazwę bloku, trwałość pasującego narzędzia i postęp kopania.
-  Przy skrzyni pokazuje liczbę zajętych pól bez otwierania magazynu.
-- W przetrwaniu kliknij trzeci przepis w ekwipunku: **8 desek → 1 skrzynia**.
+- Po wycelowaniu w skrzynię u góry ekranu zobaczysz liczbę zajętych pól.
+- W przetrwaniu wybierz **Warsztat → Materiały → Skrzynia**. Potrzebujesz 8 desek.
   W kreatywnym wybierz skrzynię z katalogu. Postaw ją jak zwykły blok.
 - PPM na skrzyni otwiera 27 pól magazynu obok plecaka. Aby zamiast otwierania
   postawić blok przy skrzyni, przytrzymaj klawisz kucania (domyślnie Shift).

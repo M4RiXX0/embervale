@@ -26,9 +26,10 @@ Do testów programistycznych z oddzielnymi zapisami służy `python3 tools/dev.p
 ## Pierwsze kroki
 
 1. W menu wybierz **Edytuj postać**, ustaw rasę i wygląd, a potem zapisz postać.
-2. Wybierz **Nowy świat** i tryb gry. Do pierwszej próby wystarczą domyślne granice.
-3. W przetrwaniu zbierz lewym przyciskiem myszy patyk, dwa otoczaki i trzy kępy
-   trawy. W warsztacie (**E**) zrób linę, a potem prosty kilof.
+2. Wybierz **Graj → Nowy świat** i tryb gry. Do pierwszej próby wystarczą domyślne granice.
+3. W przetrwaniu odłóż narzędzia i przytrzymaj LPM na każdym znalezisku. Zbierz
+   patyk, krzemień i trzy kępy trawy. W **E → Warsztat → Materiały** zrób linę,
+   a potem w zakładce **Krzemień** wybierz kilof.
 4. U gospodarza **F6** zapisuje świat. **Esc**, następnie **M** kończy sesję i wraca do menu.
 
 [Przewodnik gracza](docs/rozgrywka.md) opisuje postać, światy, odzyskiwanie zapisów,
@@ -37,11 +38,11 @@ pomogą dobrać rozdzielczość i jakość obrazu.
 
 ## Język / Language
 
-Wybierz **Polski** lub **English** na dole menu głównego albo w pauzie (Esc).
+Otwórz **Ustawienia → Język** w menu głównym albo w pauzie (Esc) i wybierz **Polski** lub **English**.
 Zmiana działa od razu we wszystkich światach. Domyślny język to polski.
 Ustawienie `language.ron` znajduje się obok ustawień grafiki w katalogu danych.
 
-Select **English** or **Polski** in the main menu or the pause menu (Esc).
+Open **Settings → Language** from the main menu or the pause menu (Esc) and select **English** or **Polski**.
 The language is saved separately from your worlds. Custom world names never change.
 
 ## Sterowanie domyślne
@@ -65,10 +66,11 @@ LPM i PPM oznaczają lewy i prawy przycisk myszy. Klawisze zmienisz w menu **Ste
 | Enter po śmierci | Odrodzenie przy palenisku lub na starcie świata |
 | G | Napij się, patrząc na wodę (przetrwanie) |
 | PPM z bukłakiem | Napełnij przy wodzie lub napij się z pełnego bukłaka |
-| PPM na palenisku | Dołóż opał, zacznij pieczenie lub odbierz posiłek |
+| PPM na ognisku lub palenisku | Otwórz panel, dołóż opał, upiecz lub odbierz posiłek |
+| PPM na stole | Otwórz receptury narzędziowe lub płatnerskie |
 | Shift + PPM pustą dłonią na palenisku | Ustaw lub usuń punkt odrodzenia |
 | Q / Ctrl + Q | Wyrzuć przedmiot / cały stos |
-| LPM / PPM | Kopanie / stawianie bloku lub interakcja, np. zbiór owoców z krzewu |
+| LPM / PPM | Kopanie lub zbieranie / budowa lub interakcja. Przytrzymaj PPM, aby zebrać owoce |
 | 1–9 / rolka | Wybór miejsca na pasku |
 | Środkowy przycisk | Kreatywny — kopiowanie bloku. Przetrwanie — przytrzymaj, wskaż czar i puść |
 | R | Rzuć wybrane zaklęcie |
@@ -127,15 +129,15 @@ Instrukcje dla agentów AI są w pliku `AGENTS.md` w repozytorium.
 | Katalog projektu, gałąź, zmiany i kopie robocze | `python3 tools/dev.py status` |
 | Szybka kontrola kompilacji i formatu | `python3 tools/dev.py check --quick` |
 | Pełna kontrola jak w CI | `python3 tools/dev.py check` |
-| Zrzuty HUD-u i koła zaklęć | `python3 tools/dev.py smoke hud energy drink spellbook bindings --shot` |
+| Zrzuty HUD-u i koła zaklęć | `python3 tools/dev.py smoke hud welcome energy drink spellbook bindings --shot` |
 | Obrażenia, śmierć, odrodzenie i bieg | `python3 tools/dev.py smoke hurt death return revival sprint --shot` |
 | Szczyty, odsłonięte skały i uroczysko | `python3 tools/dev.py smoke ranges cliffs hollow --shot` |
-| Statystyki narzędzi i postęp poziomu | `python3 tools/dev.py smoke weapons training --shot` |
+| Statystyki narzędzi i postęp poziomu | `python3 tools/dev.py smoke tooltip meal chest weapons training --shot` |
 | Fauna, pasek zdrowia i łupy | `python3 tools/dev.py smoke hunt charge wildlife flight shoal herring --shot` |
 | Polana przed budową i po postawieniu domu testowego | `python3 tools/dev.py smoke panorama cabin --shot` |
 | Zejście do jaskini i skała macierzysta | `python3 tools/dev.py smoke cave bedrock --shot` |
 | Ekran, cienie i lot nad chmurami | `python3 tools/dev.py smoke display shadows above valley --shot` |
-| Warsztat obozowy i pieczenie | `python3 tools/dev.py smoke campcraft hearth --shot` |
+| Warsztat obozowy i pieczenie | `python3 tools/dev.py smoke campcraft hearth cooking --shot` |
 | Podgląd biomów, wody i mapy | `python3 tools/dev.py smoke lake dive map --shot` |
 | Podgląd generowanych tekstur bez nadpisywania zasobów | `python3 tools/generate.py all` |
 | Pomiary CPU z medianami | `python3 tools/dev.py bench` |

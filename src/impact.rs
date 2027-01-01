@@ -82,7 +82,12 @@ pub fn update(
     }
     *last = Some((pos, stage));
     vis.set_if_neq(Visibility::Inherited);
-    tf.translation = pos.as_vec3() + Vec3::splat(0.5);
+    tf.scale.y = if block.fire() {
+        crate::world::fire::height(block)
+    } else {
+        1.
+    };
+    tf.translation = pos.as_vec3() + tf.scale * 0.5;
     mat.0 = cracks.0[stage].clone();
     let size = match block {
         b if b.log() || b.fallen() || matches!(b, Block::Planks | Block::Chest) => {

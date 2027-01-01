@@ -81,7 +81,7 @@ fn surface(v: VertexOutput, texel: vec4<f32>, n: vec3<f32>, eye: vec3<f32>,
                 let flicker = 0.95 + 0.07 * sin(11.0 * t) + 0.04 * sin(19.0 * t);
                 let diffuse = max(dot(n,delta) * inverseSqrt(max(d2,0.001)),0.);
                 let falloff = (1.0 - smoothstep(0.,36.,d2)) / (1. + 0.48 * d2);
-                light += vec3(1.25, 0.42, 0.09) * flicker * falloff * (0.15 + 0.85 * diffuse);
+                light += vec3(1.25, 0.42, 0.09) * hearths[i].w * flicker * falloff * (0.15 + 0.85 * diffuse);
             }
         }
     }

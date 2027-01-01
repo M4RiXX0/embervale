@@ -109,6 +109,7 @@ mod tests {
         for (b, n) in [
             (Planks, 16),
             (Pebble, 4),
+            (Flint, 1),
             (Stone, 9),
             (Stick, 2),
             (Rope, 10),

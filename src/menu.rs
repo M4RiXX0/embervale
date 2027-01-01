@@ -4,6 +4,7 @@ mod input;
 pub use death::life_screen;
 mod render;
 mod settings;
+mod widgets;
 use crate::i18n::{Language, Locale};
 use crate::{
     ChunkEntities,
@@ -21,12 +22,13 @@ use bevy::window::{CursorGrabMode, CursorOptions};
 use bevy::{prelude::*, ui::FocusPolicy};
 pub use input::input;
 pub use render::{progress, render};
+pub(crate) use widgets::Select;
 mod editor;
 mod inventory;
 use crate::avatar::{Look, Race};
 use crate::game::inventory::Order;
 mod worlds;
-pub use inventory::{Icons, drag_icon, hotbar, tool_details};
+pub use inventory::{Icons, drag_icon, hotbar, show_tooltip, update_meters, validate_inventory};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Page {
@@ -99,6 +101,9 @@ pub struct Menu {
     pub(crate) join: Option<std::net::SocketAddr>,
     pub(crate) connecting: bool,
     pub(crate) players: usize,
+    pub(crate) select: Option<Select>,
+    help_from: Page,
+    sliding: Option<&'static str>,
     entries: Vec<Entry>,
     index: usize,
     trash: bool,
@@ -107,6 +112,7 @@ pub struct Menu {
     revision: u64,
     selected: usize,
     pub(super) chest: Option<IVec3>,
+    pub(super) fire: Option<(IVec3, Block)>,
     pub(super) page: Page,
     pub(super) look: Look,
     pub(super) preview: Look,
@@ -136,6 +142,8 @@ pub(super) struct Root;
 #[derive(Component, Clone, Copy)]
 #[cfg_attr(debug_assertions, derive(PartialEq))]
 pub(super) enum Action {
+    Expand(Select),
+    Dismiss,
     Open(Page),
     Back(Page),
     SetLanguage(Language),
@@ -196,6 +204,7 @@ pub(super) enum Action {
     Pick(Block),
     Belt(usize),
     Make(Job),
+    Fire(crate::game::camp::Action),
     Sort,
     SortChest,
     Store(bool),
@@ -205,7 +214,7 @@ pub(super) enum Action {
     Talent(u8),
     Vsync(bool),
     ScreenMode(Screen),
-    Resolution(i32),
+    Resolution((u32, u32)),
     Apply,
     Reset,
     Mode(bool),
@@ -238,13 +247,16 @@ fn skin(assets: &AssetServer, path: &'static str, corner: f32) -> ImageNode {
     }
 }
 
-fn frame(assets: &AssetServer) -> impl Bundle {
+fn frame() -> impl Bundle {
     (
-        skin(assets, "ui/menu/filigree.png", 74.),
         BackgroundColor(crate::theme::PANEL),
-        BorderColor::all(crate::theme::LINE),
-        BorderRadius::all(px(8)),
-        BoxShadow::new(Color::BLACK.with_alpha(0.48), px(0), px(7), px(1), px(18)),
+        BackgroundGradient::from(LinearGradient::to_bottom(vec![
+            Color::srgb_u8(27, 42, 60).into(),
+            crate::theme::PANEL.into(),
+        ])),
+        BorderColor::all(Color::srgb_u8(71, 94, 116)),
+        BorderRadius::all(px(16)),
+        BoxShadow::new(Color::BLACK.with_alpha(0.45), px(0), px(10), px(2), px(28)),
     )
 }
 
@@ -254,9 +266,9 @@ pub(crate) fn bevel(assets: &AssetServer) -> ImageNode {
 
 fn paint(accent: bool, hover: bool) -> Color {
     match (accent, hover) {
-        (true, true) => Color::srgb_u8(41, 118, 150),
-        (true, false) => Color::srgb_u8(24, 81, 113),
-        (false, true) => Color::srgb_u8(60, 85, 114),
+        (true, true) => Color::srgb_u8(25, 117, 124),
+        (true, false) => Color::srgb_u8(19, 84, 95),
+        (false, true) => Color::srgb_u8(53, 78, 100),
         (false, false) => crate::theme::STEEL,
     }
 }
@@ -272,6 +284,9 @@ fn edge(accent: bool, hover: bool) -> BorderColor {
 }
 
 impl Menu {
+    pub(crate) fn set_preview_sizes(&mut self) {
+        self.sizes = self.pending.screen.choices(None);
+    }
     pub(crate) fn requests_pause(&self) -> bool {
         // Settings, controls and graphics opened from Pause keep it paused.
         !matches!(
@@ -279,42 +294,54 @@ impl Menu {
             Page::Play | Page::Inventory | Page::Map | Page::Death
         )
     }
-    pub fn open_station(&mut self, station: Station, cursor: &mut CursorOptions) {
+    fn open_inventory(&mut self, cursor: &mut CursorOptions) {
+        self.select = None;
         self.chest = None;
-        self.station = Some(station);
-        self.workshop = Some(WorkPage::first(self.station));
+        self.fire = None;
+        self.station = None;
         self.page = Page::Inventory;
-        self.training = false;
         self.picked = None;
         self.drag = None;
         cursor.visible = true;
         cursor.grab_mode = CursorGrabMode::None;
     }
+    pub fn open_station(&mut self, station: Station, cursor: &mut CursorOptions) {
+        self.open_inventory(cursor);
+        self.station = Some(station);
+        self.workshop = Some(WorkPage::first(self.station));
+        self.training = false;
+    }
+    pub fn open_fire(&mut self, pos: IVec3, kind: Block, cursor: &mut CursorOptions) {
+        self.open_inventory(cursor);
+        self.fire = Some((pos, kind));
+    }
     pub fn open_chest(&mut self, pos: IVec3, cursor: &mut CursorOptions) {
-        self.station = None;
+        self.open_inventory(cursor);
         self.chest = Some(pos);
-        self.page = Page::Inventory;
-        self.drag = None;
-        self.picked = None;
-        cursor.visible = true;
-        cursor.grab_mode = CursorGrabMode::None;
     }
     pub(crate) fn clamp_servers(&mut self) {
         self.index = self.index.min(self.servers.len().saturating_sub(1) / 6);
     }
     pub fn loading(&mut self) {
+        self.select = None;
+        self.chest = None;
+        self.fire = None;
+        self.workshop = None;
+        self.training = false;
         self.station = None;
         self.page = Page::Loading;
     }
     fn resume(&mut self, cursor: &mut CursorOptions, mouse: &ButtonInput<MouseButton>) {
+        self.select = None;
         self.chest = None;
+        self.fire = None;
         if self.station.take().is_some() {
             self.workshop = None;
         }
         self.picked = None;
         self.drag = None;
         self.page = Page::Play;
-        self.wait_release = mouse.pressed(MouseButton::Left);
+        self.wait_release = mouse.get_pressed().next().is_some();
         cursor.visible = false;
         cursor.grab_mode = CursorGrabMode::Locked;
     }
@@ -324,13 +351,13 @@ struct Style<'a> {
     assets: &'a AssetServer,
     font: Handle<Font>,
     portrait_image: Handle<Image>,
+    select: Option<Select>,
 }
 impl Style<'_> {
-    // Align page titles to the 70 px header in the nine-slice frame.
     fn heading(&self, parent: &mut ChildSpawnerCommands, title: impl Into<String>, color: Color) {
         parent
             .spawn(Node {
-                height: px(62),
+                height: px(56),
                 align_items: AlignItems::Center,
                 margin: UiRect::bottom(px(4)),
                 ..default()
@@ -392,7 +419,8 @@ impl Style<'_> {
             Action::Resume if w > 300. => Some("play"),
             Action::Save => Some("save"),
             Action::Leave => Some("left"),
-            Action::Open(Page::Worlds | Page::Multiplayer) => Some("world"),
+            Action::Open(Page::Worlds) => Some("play"),
+            Action::Open(Page::Multiplayer) => Some("world"),
             Action::Join(_) => Some("play"),
             Action::Open(Page::Help) => Some("book"),
             Action::Open(_) | Action::Back(_) | Action::Next(false) => Some("prev"),
@@ -412,11 +440,8 @@ impl Style<'_> {
                 Accent(accent),
                 Node {
                     width: px(w),
-                    height: px(48),
-                    border: UiRect {
-                        bottom: px(if accent { 3 } else { 1 }),
-                        ..UiRect::all(px(1))
-                    },
+                    height: px(44),
+                    border: UiRect::all(px(1)),
                     padding: UiRect::horizontal(px(5)),
                     column_gap: px(9),
                     align_items: AlignItems::Center,
@@ -425,8 +450,7 @@ impl Style<'_> {
                 },
                 edge(accent, false),
                 BackgroundColor(paint(accent, false)),
-                BorderRadius::all(px(5)),
-                bevel(self.assets),
+                BorderRadius::all(px(9)),
             ))
             .with_children(|p| {
                 if let Some(symbol) = symbol {
@@ -447,6 +471,18 @@ impl Style<'_> {
             });
     }
 }
+fn divider(p: &mut ChildSpawnerCommands) {
+    p.spawn((
+        Node {
+            width: percent(100),
+            height: px(1),
+            flex_shrink: 0.,
+            ..default()
+        },
+        BackgroundColor(crate::theme::LINE),
+        FocusPolicy::Pass,
+    ));
+}
 fn row() -> Node {
     Node {
         column_gap: px(10),
@@ -464,20 +500,6 @@ fn column(gap: f32) -> Node {
 }
 
 impl Style<'_> {
-    fn language(&self, p: &mut ChildSpawnerCommands) {
-        p.spawn(row()).with_children(|q| {
-            self.text(q, self.locale.text("language.title"), 18., CREAM);
-            for (key, lang) in [("language.pl", Language::Pl), ("language.en", Language::En)] {
-                self.button(
-                    q,
-                    self.locale.text(key),
-                    Action::SetLanguage(lang),
-                    self.locale.language == lang,
-                    116.,
-                );
-            }
-        });
-    }
     fn page(
         &self,
         p: &mut ChildSpawnerCommands,
@@ -486,7 +508,6 @@ impl Style<'_> {
         images: &mut Assets<Image>,
     ) {
         use Action::*;
-        let back = if s.menu { Page::Home } else { Page::Pause };
         match m.page {
             Page::Play | Page::Map | Page::Inventory | Page::Death => return,
             Page::Loading => {
@@ -530,28 +551,7 @@ impl Style<'_> {
                     TextColor(CREAM),
                 ));
             }
-            Page::Multiplayer => {
-                self.heading(p, self.locale.text("lan.title"), GOLD);
-                if m.connecting {
-                    self.text(p, self.locale.text("lan.connecting"), 18., CREAM);
-                } else if m.servers.is_empty() {
-                    self.text(p, self.locale.text("lan.search"), 18., CREAM);
-                } else {
-                    for (addr, title) in m.servers.iter().skip(m.index * 6).take(6) {
-                        self.button(p, &format!("{title}   ·   {addr}"), Join(*addr), true, 590.);
-                    }
-                    if m.servers.len() > 6 {
-                        self.button(p, self.locale.text("lan.next"), Next(true), false, 340.);
-                    }
-                }
-                self.button(
-                    p,
-                    self.locale.text("world.back"),
-                    Back(Page::Home),
-                    false,
-                    340.,
-                );
-            }
+            Page::Multiplayer => self.multiplayer(p, m),
             Page::Pause => {
                 self.heading(
                     p,
@@ -612,12 +612,9 @@ impl Style<'_> {
             Page::Graphics => self.graphics(p, m, Page::Settings),
             Page::Editor => self.editor(p, m, images),
             Page::Home => self.home(p, m),
-            Page::Help => self.bindings(p, m, back),
+            Page::Help => self.bindings(p, m, m.help_from),
             Page::Worlds | Page::Confirm | Page::Rename => self.worlds(p, m),
             Page::Create => self.create(p, s, m),
-        }
-        if !s.message.is_empty() {
-            self.text(p, s.message.render(self.locale), 16., GOLD);
         }
     }
 }
@@ -625,6 +622,173 @@ impl Style<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn input_app(page: Page) -> App {
+        let mut app = App::new();
+        app.insert_resource(Locale::read(Language::Pl))
+            .init_resource::<Controls>()
+            .init_resource::<Graphics>()
+            .init_resource::<ChunkEntities>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(Menu { page, ..default() })
+            .insert_resource(Session {
+                slot: 1,
+                menu: true,
+                ..default()
+            })
+            .add_message::<bevy::input::keyboard::KeyboardInput>()
+            .add_systems(Update, input);
+        app.world_mut().spawn((
+            Window {
+                focused: true,
+                ..default()
+            },
+            CursorOptions::default(),
+        ));
+        app
+    }
+
+    fn key(app: &mut App, code: KeyCode) {
+        let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        input.reset_all();
+        input.press(code);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .reset_all();
+    }
+
+    fn button(action: Action, state: Interaction) -> impl Bundle {
+        (
+            action,
+            Accent(false),
+            state,
+            BackgroundColor::default(),
+            BorderColor::default(),
+        )
+    }
+
+    #[test]
+    fn dropdown_consumes_escape_and_outside_clicks_then_commits_the_focused_option() {
+        let mut app = input_app(Page::Create);
+        let mode = || {
+            Some(Select {
+                id: "world.mode",
+                focus: 0,
+            })
+        };
+        for (i, active) in [false, true].into_iter().enumerate() {
+            app.world_mut().spawn((
+                button(Action::Mode(active), Interaction::None),
+                widgets::Choice(i),
+            ));
+        }
+        app.world_mut().resource_mut::<Menu>().select = mode();
+        key(&mut app, KeyCode::ArrowDown);
+        assert_eq!(app.world().resource::<Menu>().select.unwrap().focus, 1);
+        assert!(!app.world().resource::<Session>().stats.creative);
+        key(&mut app, KeyCode::Escape);
+        let menu = app.world().resource::<Menu>();
+        assert!(menu.select.is_none() && menu.page == Page::Create);
+        app.world_mut().resource_mut::<Menu>().select = mode();
+        // An underlying button must not receive the dismissal click.
+        app.world_mut()
+            .spawn(button(Action::Share(true), Interaction::Pressed));
+        app.world_mut()
+            .spawn(button(Action::Dismiss, Interaction::Pressed));
+        app.update();
+        assert!(app.world().resource::<Menu>().select.is_none());
+        assert!(!app.world().resource::<Session>().shared);
+        app.world_mut().resource_mut::<Menu>().select = mode();
+        key(&mut app, KeyCode::End);
+        key(&mut app, KeyCode::Enter);
+        assert!(app.world().resource::<Menu>().select.is_none());
+        assert!(app.world().resource::<Session>().stats.creative);
+    }
+
+    #[test]
+    fn slider_drag_survives_recreating_the_track_and_stops_on_release() {
+        use bevy::ui::RelativeCursorPosition;
+        let mut app = input_app(Page::Graphics);
+        let track = |value, x, state| {
+            (
+                widgets::Slider {
+                    id: "graphics.fov",
+                    action: Action::Fov,
+                    range: [40, 100, 5],
+                    value,
+                },
+                RelativeCursorPosition {
+                    cursor_over: true,
+                    normalized: Some(Vec2::new(x, 0.)),
+                },
+                state,
+            )
+        };
+        app.world_mut().resource_mut::<Menu>().pending.fov = 40;
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        let id = app
+            .world_mut()
+            .spawn(track(40, 0., Interaction::Pressed))
+            .id();
+        app.update();
+        assert_eq!(app.world().resource::<Menu>().pending.fov, 70);
+        app.world_mut().despawn(id);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .clear();
+        let id = app
+            .world_mut()
+            .spawn(track(70, 0.8, Interaction::None))
+            .id();
+        app.update();
+        assert_eq!(app.world().resource::<Menu>().pending.fov, 100);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .release(MouseButton::Left);
+        app.world_mut()
+            .entity_mut(id)
+            .insert(track(100, 0., Interaction::None));
+        app.update();
+        assert_eq!(app.world().resource::<Menu>().pending.fov, 100);
+        assert!(app.world().resource::<Menu>().sliding.is_none());
+        assert_ne!(app.world().resource::<Graphics>().fov, 100);
+    }
+
+    #[test]
+    fn lost_station_closes_its_recipes_without_leaking_into_the_backpack() {
+        let mut app = App::new();
+        let pos = IVec3::new(0, 100, -2);
+        let mut world = crate::world::World::generate(42, default());
+        world.set(pos, Some(Block::ToolBench));
+        let mut menu = Menu::default();
+        let mut cursor = CursorOptions::default();
+        menu.open_station(Station::Tools, &mut cursor);
+        app.insert_resource(world)
+            .insert_resource(menu)
+            .insert_resource(Session {
+                slot: 1,
+                ..default()
+            })
+            .init_resource::<ButtonInput<MouseButton>>()
+            .add_systems(Update, validate_inventory);
+        app.world_mut().spawn(cursor);
+        app.world_mut().spawn((
+            crate::player::Player::default(),
+            Transform::from_xyz(0.5, 100.5, 0.5),
+        ));
+        app.update();
+        assert!(app.world().resource::<Menu>().page == Page::Inventory);
+        app.world_mut()
+            .resource_mut::<crate::world::World>()
+            .set(pos, Some(Block::Armorer));
+        app.update();
+        let m = app.world().resource::<Menu>();
+        assert!(m.page == Page::Play && m.workshop.is_none() && m.station.is_none());
+    }
+
     #[test]
     fn radius_in_each_unit() {
         assert_eq!(radius("625", true), Some(10000));

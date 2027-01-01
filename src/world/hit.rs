@@ -60,7 +60,7 @@ impl World {
             if self.shaped(cell, b) {
                 self.wood_boxes(cell, b, emit);
             } else {
-                emit(Hitbox::cube(cell));
+                emit(Hitbox::placed(cell, b));
             }
         }
     }
@@ -124,6 +124,15 @@ impl World {
                         }
                     });
                     if let Some((_, face)) = nearest {
+                        let mut adjacent = previous;
+                        if let Some(axis) = face {
+                            adjacent = cell;
+                            adjacent[axis] -= step[axis];
+                        }
+                        return Some((cell, adjacent, b));
+                    }
+                } else if b.fire() {
+                    if let Some((_, _, face)) = Hitbox::placed(cell, b).clip(eye, dir, reach) {
                         let mut adjacent = previous;
                         if let Some(axis) = face {
                             adjacent = cell;

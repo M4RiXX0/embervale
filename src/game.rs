@@ -64,6 +64,16 @@ pub struct ToolDefinition {
     swing_seconds: f32,
 }
 
+impl ToolDefinition {
+    pub fn ingredients(&self, basic: bool) -> [(Block, u8); 3] {
+        [
+            (if basic { Block::Flint } else { self.head }, 1),
+            (Block::Stick, 1),
+            (Block::Rope, 1),
+        ]
+    }
+}
+
 #[derive(Deserialize)]
 struct ToolCatalog {
     basic_durability: u8,
@@ -189,15 +199,14 @@ impl Stats {
             return Err("error.head");
         };
         let mut next = self.pack;
-        if !next.consume(Block::Stick, 1) || !next.consume(Block::Rope, 1) {
-            return Err("error.stick_rope");
-        }
-        if basic {
-            if !next.consume(Block::Pebble, 2) {
-                return Err("error.pebbles");
+        for (part, amount) in definition.ingredients(basic) {
+            if !next.consume(part, amount) {
+                return Err(match part {
+                    Block::Stick | Block::Rope => "error.stick_rope",
+                    Block::Flint => "error.flint",
+                    _ => "error.head",
+                });
             }
-        } else if !next.consume(definition.head, 1) {
-            return Err("error.head");
         }
         if next.store_item(Stack::tool(i, basic, max_tool_durability(basic))) != 0 {
             return Err("error.result_space");
@@ -233,7 +242,7 @@ impl Stats {
         let i = match b {
             Block::Grass | Block::Dirt | Block::Sand | Block::Snow => 2,
             b if b.leaf() && self.uses(3) > 0 => 3,
-            b if b.leaf() || b == Block::Tuft => 4,
+            b if b.leaf() => 4,
             _ => Self::required(b)?,
         };
         (self.uses(i) > 0).then_some(i)
@@ -241,13 +250,22 @@ impl Stats {
     pub fn mining_drop(&self, world: &World, p: IVec3, block: Block) -> Block {
         if block == Block::Grass && self.tool(block) != Some(2) {
             Block::Dirt
+        } else if block == Block::Pebble && self.legacy_terrain && p.z.rem_euclid(2) == 1 {
+            // The original v18 generator predates flint. Keep its terrain
+            // untouched and expose flint in half the loose stones instead.
+            Block::Flint
         } else {
             world.single_drop(p, block)
         }
     }
     pub fn can_mine(&self, b: Block) -> bool {
-        b != Block::Bedrock
-            && (self.creative || Self::required(b).is_none() || self.tool(b).is_some())
+        if self.creative || b == Block::Bedrock {
+            return b != Block::Bedrock;
+        }
+        if Self::required(b).is_some() {
+            return self.tool(b).is_some();
+        }
+        !b.gather() || self.held().is_none()
     }
     pub fn at(&self, i: usize) -> Option<Block> {
         self.pack.get(i).map(|s| s.block)

@@ -19,6 +19,8 @@ struct Balance {
     drink: f64,
     heal_interval: f64,
     hunger_interval: f64,
+    gather_seconds: f32,
+    berry_seconds: f32,
 }
 
 fn balance() -> &'static Balance {
@@ -37,6 +39,9 @@ fn balance() -> &'static Balance {
             .flat_map(|(a, b)| [a, b])
             .chain([b.drink])
             .all(|n| n > 0. && n <= 100.)
+                && [b.gather_seconds, b.berry_seconds]
+                    .into_iter()
+                    .all(|n| (0.1..=10.).contains(&n))
                 && (0.0..=1.0).contains(&b.sleep_rate)
                 && [b.roast, b.grilled_fish, b.trail_meal]
                     .into_iter()
@@ -77,6 +82,13 @@ impl Default for Needs {
     }
 }
 impl Needs {
+    pub fn gather_seconds(berries: bool) -> f32 {
+        if berries {
+            balance().berry_seconds
+        } else {
+            balance().gather_seconds
+        }
+    }
     pub const LOW: u32 = 20;
     const HEAL_AT: f64 = 40.;
     pub const FULL: f64 = 99.5;

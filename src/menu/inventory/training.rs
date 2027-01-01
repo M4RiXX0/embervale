@@ -187,7 +187,7 @@ impl Style<'_> {
                 label(
                     s.training
                         .talent
-                        .map_or("rpg.choose", |t| hints[t as usize]),
+                        .map_or("rpg.talents", |t| hints[t as usize]),
                 ),
                 15.,
                 GOLD,

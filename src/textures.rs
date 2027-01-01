@@ -594,11 +594,49 @@ pub fn atlas() -> Image {
     image
 }
 
+// Project the actual ring of stones / brick brazier instead of a cube.
+fn fire_icon(atlas: &Image, block: crate::world::Block) -> Image {
+    let mut rgba = vec![0; SPRITE * SPRITE * 4];
+    let mut depth = vec![f32::INFINITY; SPRITE * SPRITE];
+    let center = Vec3::new(0.5, crate::world::fire::height(block) / 2., 0.5);
+    let pixels = atlas.data.as_ref().unwrap();
+    crate::world::fire::pieces(block, |part| {
+        for (i, out) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let x = (i % SPRITE) as f32 + 0.5 - SPRITE as f32 * 0.5;
+            let y = (i / SPRITE) as f32 + 0.5 - SPRITE as f32 * 0.5;
+            let eye = center + Vec3::new(x, -2. * y, -x) / SPRITE as f32 + Vec3::splat(2.);
+            let Some((d, _, Some(axis))) = part.bounds.clip(eye, -Vec3::ONE, depth[i]) else {
+                continue;
+            };
+            depth[i] = d;
+            let p = eye - Vec3::splat(d);
+            let (uv, shade) = match axis {
+                0 => (p.zy(), 0.74),
+                1 => (p.xz(), 1.15),
+                _ => (p.xy(), 0.94),
+            };
+            let tile = part.face(axis);
+            let [x, y] = origin(tile as usize);
+            let [w, h] = tile.extent();
+            let pixel = |v: f32, size: usize| ((v * size as f32) as usize).min(size - 1);
+            let src = 4 * ((y + PAD + pixel(1. - uv.y, h)) * WIDTH + x + PAD + pixel(uv.x, w));
+            for c in 0..3 {
+                out[c] = (pixels[src + c] as f32 * part.tint[c] as f32 / 255. * shade) as u8;
+            }
+            out[3] = 255;
+        }
+    });
+    sprite_image(rgba)
+}
+
 /// Inverse project a cube onto a transparent sprite using the exact terrain atlas.
 pub fn icon(atlas: &Image, block: crate::world::Block) -> Image {
     // Gatherables can have a separate inventory/hand sprite while their world
     // cutout and targeting mask share the same field texture.
     use crate::world::Block;
+    if block.fire() {
+        return fire_icon(atlas, block);
+    }
     let override_name = match block {
         Block::Flint => Some("flint"),
         Block::Branch => Some("branch"),
@@ -646,6 +684,42 @@ pub fn icon(atlas: &Image, block: crate::world::Block) -> Image {
         out.copy_from_slice(&pixels[offset..offset + 4]);
         for c in &mut out[..3] {
             *c = (*c as f32 * shade) as u8;
+        }
+    }
+    sprite_image(rgba)
+}
+
+/// Iron is a character resource, so it has no terrain tile.
+pub fn iron_icon() -> Image {
+    let rows = [
+        "................",
+        "................",
+        "................",
+        ".......#######..",
+        ".....##WWWWWW##.",
+        "...##WWSSSSWB#..",
+        ".##WWSSSSWWBB#..",
+        "#WWSSSSWWBBBB#..",
+        "#WWWWWW#BBBD##..",
+        "#SSSSSS#BD##....",
+        "#BBBBBB###......",
+        ".######.........",
+        "................",
+        "................",
+        "................",
+        "................",
+    ];
+    let mut rgba = Vec::with_capacity(SPRITE * SPRITE * 4);
+    for y in 0..SPRITE {
+        for x in 0..SPRITE {
+            rgba.extend_from_slice(&match rows[y * 16 / SPRITE].as_bytes()[x * 16 / SPRITE] {
+                b'W' => [244, 253, 255, 255],
+                b'S' => [182, 212, 227, 255],
+                b'B' => [104, 144, 177, 255],
+                b'D' => [57, 86, 127, 255],
+                b'#' => [19, 30, 51, 255],
+                _ => [0; 4],
+            });
         }
     }
     sprite_image(rgba)

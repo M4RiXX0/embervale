@@ -90,9 +90,9 @@ O zatrzymaniu symulacji decyduje serwer w `Server::tick` na podstawie
 | Ruch, interakcje, walka i uprawy | `player.rs`, `interaction.rs`, `life.rs` |
 | Dzika fauna, polowanie i animacje | `life/wildlife.rs`, `life/wildlife/hunting.rs`, `avatar/wildlife.rs`, `../assets/data/wildlife.ron` |
 | Magia i zaklęcia | `magic.rs`, `magic/wheel.rs`, `magic/tests.rs` |
-| Plecak, receptury, przedmioty na ziemi | `pack.rs`, `loot.rs`, `menu/inventory.rs`, `menu/inventory/sidebar.rs`, `menu/inventory/combat.rs`, `menu/inventory/training.rs` |
+| Plecak, receptury, przedmioty na ziemi | `pack.rs`, `loot.rs`, `menu/inventory.rs`, `menu/inventory/sidebar.rs`, `menu/inventory/tooltip.rs`, `menu/inventory/workshop.rs`, `menu/inventory/fire.rs`, `menu/inventory/training.rs` |
 | Nawigacja i wspólne widżety | `menu.rs` |
-| Wejście, zdarzenia i odświeżanie menu | `menu/input.rs`, `menu/render.rs` |
+| Wejście, zdarzenia i odświeżanie menu | `menu/input.rs`, `menu/render.rs`, `menu/widgets.rs` |
 | Widoki ustawień i tworzenia świata | `menu/settings.rs` |
 | Grafika, sterowanie, wygląd postaci | `graphics.rs`, `controls.rs`, `avatar.rs`, `avatar/head.rs`, `avatar/surface.rs`, `menu/editor.rs` |
 | HUD, mapa, F3, HP/MP, podpowiedzi | `hud.rs`, `nameplates.rs`, `vitals.rs`, `minimap.rs`, `target.rs` |
@@ -127,7 +127,7 @@ Nie odtwarzaj całego UI co klatkę. Przy zmianie języka uwzględnij `locale.is
 3. W systemie pobierz `Res<Locale>`, w widoku użyj `self.locale`. Przykładowe wywołania znajdziesz poniżej.
 
    ```rust
-   let caption = locale.text("home.continue");
+   let caption = locale.text("home.play");
    let progress = locale.format("world.loading", &[("world", &title)]);
    session.notify("save.saved");
    ```

@@ -18,9 +18,11 @@ pub fn life_screen(
         menu.drag = None;
         menu.capture = None;
         menu.chest = None;
+        menu.fire = None;
         menu.station = None;
         menu.workshop = None;
         menu.training = false;
+        menu.select = None;
         menu.page = Page::Death;
         cursor.visible = true;
         cursor.grab_mode = CursorGrabMode::None;

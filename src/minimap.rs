@@ -284,7 +284,7 @@ fn tint(b: Block, biome: Biome) -> [u8; 3] {
         Block::Chest => [255, 201, 57],
         Block::ToolBench => [210, 140, 71],
         Block::Armorer => [180, 193, 212],
-        Block::Hearth => [228, 107, 55],
+        Block::Hearth | Block::Campfire => [228, 107, 55],
         _ => [113, 77, 46],
     }
 }

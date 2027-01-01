@@ -39,6 +39,36 @@ fn packed_uv(uv: [f32; 2]) -> [u16; 2] {
 }
 
 impl Buffers {
+    fn fire(&mut self, p: IVec3, b: Block) {
+        fire::pieces(b, |piece| {
+            let size = piece.bounds.max - piece.bounds.min;
+            let offset = p.as_vec3() + piece.bounds.min;
+            for &(normal, corner, u, v) in &FACES {
+                let axis = if normal.x != 0 {
+                    0
+                } else if normal.y != 0 {
+                    1
+                } else {
+                    2
+                };
+                let tile = piece.face(axis);
+                let start = self.positions.len() as u32;
+                let uv = tile.beam_uv((v * size).length(), (u * size).length());
+                let [r, g, b] = piece.tint;
+                for (point, texel) in [corner, corner + u, corner + u + v, corner + v]
+                    .into_iter()
+                    .zip(uv)
+                {
+                    self.positions.push((offset + point * size).to_array());
+                    self.normals.push(axis_normal(normal));
+                    self.colors.push([r, g, b, 255]);
+                    self.uvs.push(packed_uv(texel));
+                }
+                self.indices.extend([0, 1, 2, 0, 2, 3].map(|i| start + i));
+            }
+        });
+    }
+
     fn new(vertices: usize) -> Self {
         Self {
             positions: Vec::with_capacity(vertices),
@@ -177,7 +207,7 @@ impl Occlusion {
         }
         let i = (y - MIN_Y) as usize;
         let bit = 1u64 << (i % 64);
-        if block.is_some_and(|b| b.solid() && !b.leaf()) {
+        if block.is_some_and(|b| b.solid() && !b.leaf() && !b.fire()) {
             self.0[i / 64] |= bit;
         } else {
             self.0[i / 64] &= !bit;
@@ -246,7 +276,11 @@ impl Hitbox {
             // Adjacent logs only affect the end caps, not the occupied volume.
             Limb::at(cell, block, |_| None).bounds()
         } else {
-            Self::cube(cell)
+            let mut bounds = Self::cube(cell);
+            if block.fire() {
+                bounds.max.y = bounds.min.y + fire::height(block);
+            }
+            bounds
         }
     }
 }
@@ -790,6 +824,10 @@ impl World {
                     } else {
                         &mut surface
                     };
+                    if block.fire() {
+                        buffers.fire(p, block);
+                        continue;
+                    }
                     if shaped(p, block) {
                         let Buffers {
                             positions,
@@ -946,7 +984,10 @@ impl World {
                             adjacent.block(ny)
                         };
                         if neighbor.is_some_and(|b| {
-                            b.solid() && !shaped(p + normal, b) && (!b.leaf() || block.leaf())
+                            b.solid()
+                                && !b.fire()
+                                && !shaped(p + normal, b)
+                                && (!b.leaf() || block.leaf())
                         }) {
                             continue;
                         }

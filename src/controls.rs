@@ -183,6 +183,10 @@ impl Controls {
             ControlLeft => locale.text("controls.ctrl").into(),
             AltLeft => locale.text("controls.alt").into(),
             Space => locale.text("controls.space").into(),
+            ArrowLeft => "←".into(),
+            ArrowRight => "→".into(),
+            ArrowUp => "↑".into(),
+            ArrowDown => "↓".into(),
             k => format!("{k:?}")
                 .trim_start_matches("Key")
                 .trim_start_matches("Digit")

@@ -136,6 +136,7 @@ impl Nearby {
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub enum Open {
     Chest(IVec3),
+    Fire(IVec3, Block),
     Station(workshop::Station),
 }
 #[derive(Resource, Default)]

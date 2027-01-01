@@ -187,6 +187,7 @@ impl State {
             || self.aim.0.is_some_and(|(p, _)| !visible(p))
             || self.mining.is_some_and(|(p, _)| !visible(p))
             || matches!(self.open,Some(Open::Chest(p)) if !visible(p))
+            || matches!(self.open, Some(Open::Fire(p,kind)) if !visible(p) || !kind.fire())
             || !self.player.valid()
             || !self.swim.valid()
             || !(0.0..=RETURN_TIME).contains(&self.returning)
@@ -278,7 +279,7 @@ impl State {
                 !canonical(*p)
                     || !w.editable(*p)
                     || !h.valid()
-                    || w.block(*p) != Some(Block::Hearth)
+                    || !w.block(*p).is_some_and(Block::fire)
             })
         {
             return Err(bad());

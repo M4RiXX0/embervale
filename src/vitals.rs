@@ -25,9 +25,6 @@ struct Values {
     max_mp: u32,
     stamina: u32,
     max_stamina: u32,
-    legacy_terrain: bool,
-    satiety: u32,
-    hydration: u32,
 }
 
 #[derive(Default)]
@@ -105,7 +102,7 @@ fn equipped_head(look: Look, gear: crate::game::Gear) -> Image {
     image
 }
 
-fn text(
+pub(crate) fn text(
     parent: &mut ChildSpawnerCommands,
     font: &Handle<Font>,
     value: impl Into<String>,
@@ -207,70 +204,112 @@ fn bar(
         });
 }
 
-fn need(
-    parent: &mut ChildSpawnerCommands,
+pub(crate) const ORB_SIZE: f32 = 60.;
+pub(crate) const ORB_STEP: f32 = ORB_SIZE + 8.;
+
+pub(crate) fn orb(
+    p: &mut ChildSpawnerCommands,
     font: &Handle<Font>,
-    icon: Handle<Image>,
-    title: &str,
-    value: u32,
-    tint: Color,
+    icon: ImageNode,
+    value: &str,
+    fraction: f32,
+    color: Color,
 ) {
-    let color = if value < Needs::LOW {
-        Color::srgb_u8(255, 103, 84)
+    use std::f32::consts::TAU;
+    let end = TAU * fraction.clamp(0., 1.);
+    let stops = if end <= 0. {
+        vec![RIM.into(), RIM.into()]
+    } else if end >= TAU {
+        vec![color.into(), color.into()]
     } else {
-        tint
+        vec![
+            (color, 0.).into(),
+            (color, end).into(),
+            (RIM, end).into(),
+            (RIM, TAU).into(),
+        ]
     };
-    parent
+    p.spawn((
+        Node {
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            flex_direction: FlexDirection::Column,
+            border: UiRect::all(px(4)),
+            ..crate::hud::square(ORB_SIZE)
+        },
+        BorderGradient::from(ConicGradient {
+            stops,
+            position: UiPosition::CENTER,
+            ..default()
+        }),
+        BackgroundColor(crate::theme::INSET),
+        BorderRadius::MAX,
+        BoxShadow::new(Color::BLACK.with_alpha(0.52), px(0), px(2), px(2), px(6)),
+    ))
+    .with_children(|orb| {
+        orb.spawn((icon, crate::hud::square(27.)));
+        text(orb, font, value, 14., color);
+    });
+}
+
+#[derive(Component)]
+pub struct NeedsPanel;
+
+pub fn needs(
+    mut commands: Commands,
+    session: Res<Session>,
+    menu: Res<Menu>,
+    cursor: Single<&CursorOptions>,
+    assets: Res<AssetServer>,
+    panels: Query<Entity, With<NeedsPanel>>,
+    mut last: Local<Option<[u32; 2]>>,
+) {
+    let stats = &session.stats;
+    let values = (!menu.hide_hud
+        && !session.menu
+        && !cursor.visible
+        && !stats.creative
+        && !stats.legacy_terrain)
+        .then(|| [stats.needs.satiety, stats.needs.hydration].map(Needs::percent));
+    if *last == values {
+        return;
+    }
+    *last = values;
+    for id in &panels {
+        commands.entity(id).despawn();
+    }
+    let Some([food, water]) = values else { return };
+    let font = assets.load("ui/menu/Lato-Bold.ttf");
+    commands
         .spawn((
+            NeedsPanel,
             Node {
-                width: px(130),
-                height: px(36),
-                padding: UiRect::horizontal(px(6)),
-                border: UiRect::all(px(1)),
-                align_items: AlignItems::Center,
-                column_gap: px(5),
+                position_type: PositionType::Absolute,
+                bottom: px(16),
+                left: px(18),
+                column_gap: px(ORB_STEP - ORB_SIZE),
                 ..default()
             },
-            BackgroundColor(PANEL_BG),
-            BorderColor::all(if value < Needs::LOW { color } else { RIM }),
-            BorderRadius::all(px(7)),
         ))
         .with_children(|row| {
-            row.spawn((ImageNode::new(icon), crate::hud::square(23.)));
-            row.spawn(Node {
-                flex_direction: FlexDirection::Column,
-                flex_grow: 1.,
-                row_gap: px(2),
-                ..default()
-            })
-            .with_children(|col| {
-                col.spawn(Node {
-                    justify_content: JustifyContent::SpaceBetween,
-                    ..default()
-                })
-                .with_children(|line| {
-                    text(line, font, title, 14., Color::WHITE);
-                    text(line, font, format!("{value}%"), 14., color);
-                });
-                col.spawn((
-                    Node {
-                        height: px(6),
-                        overflow: Overflow::clip(),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgb_u8(8, 16, 30)),
-                    BorderRadius::all(px(3)),
-                ))
-                .with_child((
-                    Node {
-                        width: percent(value as f32),
-                        height: percent(100),
-                        ..default()
-                    },
-                    BackgroundColor(color),
-                    BorderRadius::all(px(3)),
-                ));
-            });
+            for (value, texture, tint) in [
+                (food, "ui/hud/satiety.png", Color::srgb_u8(255, 180, 90)),
+                (water, "ui/hud/hydration.png", Color::srgb_u8(94, 218, 253)),
+            ] {
+                let color = if value < Needs::LOW {
+                    crate::theme::DANGER
+                } else {
+                    tint
+                };
+                orb(
+                    row,
+                    &font,
+                    ImageNode::new(assets.load(texture)),
+                    &format!("{value}%"),
+                    bar_fraction(value, 100),
+                    color,
+                );
+            }
         });
 }
 
@@ -289,9 +328,6 @@ pub fn update(
         let pools = stats.pools();
         let max_stamina = stats.max_stamina().round() as u32;
         Values {
-            legacy_terrain: stats.legacy_terrain,
-            satiety: Needs::percent(stats.needs.satiety),
-            hydration: Needs::percent(stats.needs.hydration),
             level: stats.level(),
             hp: stats.hp,
             max_hp: pools.hp,
@@ -343,33 +379,6 @@ pub fn update(
             },
         ))
         .with_children(|hud| {
-            if !values.legacy_terrain {
-                hud.spawn(Node {
-                    position_type: PositionType::Absolute,
-                    top: px(93),
-                    left: px(156),
-                    column_gap: px(4),
-                    ..default()
-                })
-                .with_children(|row| {
-                    need(
-                        row,
-                        &font,
-                        assets.load("ui/hud/satiety.png"),
-                        locale.text("hud.satiety"),
-                        values.satiety,
-                        Color::srgb_u8(255, 169, 81),
-                    );
-                    need(
-                        row,
-                        &font,
-                        assets.load("ui/hud/hydration.png"),
-                        locale.text("hud.water"),
-                        values.hydration,
-                        Color::srgb_u8(72, 226, 239),
-                    );
-                });
-            }
             hud.spawn((
                 Node {
                     width: px(154),

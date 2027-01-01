@@ -14,12 +14,19 @@ pub(crate) enum Order {
     Item(usize, bool, bool, Option<Pick>, Option<IVec3>),
     Sort,
     Chest(IVec3, Option<bool>),
+    Fire(IVec3, super::camp::Action),
     Craft(Job),
     Invest(usize),
     Talent(u8),
     Select(usize),
     Flag(Option<[i32; 2]>),
     Prepare(crate::magic::Spell),
+}
+
+/// Use the same reach and canonical cell on the client and the authority.
+pub(crate) fn focused(world: &crate::world::World, tf: &Transform) -> Option<(IVec3, Block)> {
+    let (pos, _, block) = world.target(tf.translation, *tf.forward(), 6.)?;
+    Some((world.settings.canonical(pos)?, block))
 }
 
 impl Order {
@@ -30,14 +37,8 @@ impl Order {
         tf: &Transform,
         locale: &Locale,
     ) {
-        let target = world.target(tf.translation, *tf.forward(), 6.);
-        let chest = target.and_then(|(p, _, b)| {
-            if b == Block::Chest {
-                world.settings.canonical(p)
-            } else {
-                None
-            }
-        });
+        let target = focused(world, tf);
+        let chest = target.and_then(|(p, b)| (b == Block::Chest).then_some(p));
         match self {
             Self::Item(i, right, quick, picked, pos) => {
                 let valid =
@@ -63,10 +64,16 @@ impl Order {
                     c.sort()
                 }
             }
+            Self::Fire(p, action)
+                if !s.stats.creative && target.is_some_and(|(hit, b)| b.fire() && hit == p) =>
+            {
+                let result = s.manage_fire(world, p, Some(action));
+                s.notify(result);
+            }
             Self::Sort => s.stats.pack.sort(),
             Self::Craft(job) => match job.make(
                 &mut s.stats,
-                target.and_then(|(_, _, b)| Station::from_block(b)),
+                target.and_then(|(_, b)| Station::from_block(b)),
             ) {
                 Ok((b, count)) => {
                     if let Job::Forge(i, basic) = job {
@@ -291,7 +298,7 @@ mod tests {
             assert_eq!(s.stats.at(0), Some(b));
             assert!(s.stats.pack.valid());
         }
-        assert_eq!(count, 50);
+        assert_eq!(count, 51);
     }
     #[test]
     fn survival_cannot_spawn_catalog_items() {

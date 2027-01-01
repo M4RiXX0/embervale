@@ -1,5 +1,18 @@
 //! Input, focus and action dispatch. Rendering is handled separately.
 use super::*;
+
+type Buttons<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Ref<'static, Interaction>,
+        &'static Action,
+        &'static Accent,
+        &'static mut BackgroundColor,
+        &'static mut BorderColor,
+        Option<&'static widgets::Choice>,
+    ),
+>;
 #[allow(clippy::too_many_arguments)]
 pub fn input(
     mut locale: ResMut<Locale>,
@@ -13,12 +26,11 @@ pub fn input(
     mut menu: ResMut<Menu>,
     mut s: ResMut<Session>,
     keys: Res<ButtonInput<KeyCode>>,
-    mut buttons: Query<(
-        Ref<Interaction>,
-        &Action,
-        &Accent,
-        &mut BackgroundColor,
-        &mut BorderColor,
+    mut buttons: Buttons,
+    sliders: Query<(
+        &Interaction,
+        &widgets::Slider,
+        &bevy::ui::RelativeCursorPosition,
     )>,
     mut exit: MessageWriter<AppExit>,
     mut typed: MessageReader<bevy::input::keyboard::KeyboardInput>,
@@ -29,6 +41,7 @@ pub fn input(
             || (keys.just_pressed(KeyCode::Enter)
                 && keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight])))
     {
+        menu.select = None;
         graphics.screen = graphics.screen.toggle();
         menu.pending.screen = graphics.screen;
         menu.sizes = graphics.screen.choices(monitor);
@@ -43,7 +56,7 @@ pub fn input(
     if s.slot == 0 {
         return;
     }
-    if menu.wait_release && !mouse.pressed(MouseButton::Left) {
+    if menu.wait_release && mouse.get_pressed().next().is_none() {
         menu.wait_release = false;
     }
     let esc = keys.just_pressed(KeyCode::Escape);
@@ -107,19 +120,57 @@ pub fn input(
             cursor.grab_mode = CursorGrabMode::None;
             menu.page = Page::Map;
         } else if bag {
-            menu.station = None;
-            cursor.visible = true;
-            cursor.grab_mode = CursorGrabMode::None;
-            menu.picked = None;
-            menu.drag = None;
-            menu.page = Page::Inventory;
+            menu.open_inventory(&mut cursor);
             s.message.clear();
         }
         return;
     }
     let mut action = None;
     let mut drop_slot = None;
-    for (state, a, style, mut bg, mut border) in &mut buttons {
+    if menu.page == Page::Graphics
+        && menu.select.is_none()
+        && mouse.pressed(MouseButton::Left)
+        && window.focused
+    {
+        for (state, slider, cursor) in &sliders {
+            if mouse.just_pressed(MouseButton::Left) && *state == Interaction::Pressed {
+                menu.sliding = Some(slider.id);
+            }
+            if menu.sliding == Some(slider.id) {
+                action = cursor.normalized.and_then(|pos| slider.drag(pos.x));
+                break;
+            }
+        }
+    } else {
+        menu.sliding = None;
+    }
+    if let Some(mut list) = menu.select {
+        if esc || mouse.just_pressed(MouseButton::Right) || !window.focused {
+            menu.select = None;
+            typed.clear();
+            return;
+        }
+        let count = buttons.iter().filter(|b| b.5.is_some()).count();
+        list.navigate(&keys, count);
+        menu.select = Some(list);
+    }
+    for (state, a, style, mut bg, mut border, item) in &mut buttons {
+        if let Some(list) = menu.select {
+            if let Some(item) = item {
+                if item.0 == list.focus
+                    && keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter])
+                {
+                    action = Some(*a);
+                }
+            } else if matches!(a, Action::Dismiss) {
+                if state.is_changed() && *state == Interaction::Pressed {
+                    action = Some(Action::Dismiss);
+                }
+                continue;
+            } else {
+                continue;
+            }
+        }
         let hover = *state != Interaction::None;
         if hover && let Action::Belt(i) = *a {
             drop_slot = Some(i);
@@ -270,6 +321,8 @@ pub fn input(
         } else if esc {
             action = Some(match menu.page {
                 Page::Pause => Action::Resume,
+                Page::Graphics => Action::Back(Page::Settings),
+                Page::Help => Action::Back(menu.help_from),
                 Page::Create | Page::Rename | Page::Confirm => Action::Open(Page::Worlds),
                 _ if !s.menu => Action::Open(Page::Pause),
                 _ => Action::Open(Page::Home),
@@ -281,8 +334,11 @@ pub fn input(
     let Some(action) = action else {
         return;
     };
+    menu.select = None;
     s.message.clear();
     match action {
+        Action::Expand(list) => menu.select = Some(list),
+        Action::Dismiss => {}
         Action::SetLanguage(lang) => {
             if lang != locale.language && locale.select(lang).is_err() {
                 s.notify("error.settings");
@@ -313,7 +369,6 @@ pub fn input(
             Ok(()) => {
                 menu.look = menu.preview;
                 menu.page = Page::Home;
-                menu.refresh(&mut s);
             }
             Err(e) => s.notify(locale.format("error.character", &[("e", &(e))])),
         },
@@ -325,14 +380,14 @@ pub fn input(
                 menu.preview = menu.look;
                 menu.angle = -0.35;
             }
-            if matches!(page, Page::Worlds | Page::Home) {
-                if page == Page::Home {
-                    menu.trash = false;
-                    menu.index = 0;
-                }
+            if page == Page::Home {
+                menu.trash = false;
+                menu.index = 0;
+            } else if page == Page::Worlds {
                 menu.refresh(&mut s);
             }
             if page == Page::Help {
+                menu.help_from = menu.page;
                 menu.keys = *controls;
             }
             if page == Page::Graphics {
@@ -409,7 +464,7 @@ pub fn input(
         Action::SaveKeys => match menu.keys.save() {
             Ok(()) => {
                 *controls = menu.keys;
-                menu.page = if s.menu { Page::Home } else { Page::Pause };
+                menu.page = menu.help_from;
             }
             Err(_) => s.notify("error.controls"),
         },
@@ -437,6 +492,11 @@ pub fn input(
             menu.requests.push(Order::Craft(job));
             menu.picked = None;
         }
+        Action::Fire(op) => {
+            if let Some((pos, _)) = menu.fire {
+                menu.requests.push(Order::Fire(pos, op));
+            }
+        }
         Action::Training => {
             menu.training = true;
             menu.workshop = None;
@@ -454,17 +514,7 @@ pub fn input(
             menu.sizes = mode.choices(monitor);
             menu.pending.screen = mode;
         }
-        Action::Resolution(delta) => {
-            if !menu.sizes.is_empty() {
-                let i = menu
-                    .sizes
-                    .iter()
-                    .position(|v| *v == menu.pending.size)
-                    .unwrap_or(0);
-                menu.pending.size =
-                    menu.sizes[(i as i32 + delta).rem_euclid(menu.sizes.len() as i32) as usize];
-            }
-        }
+        Action::Resolution(size) => menu.pending.size = size,
         Action::Reset => {
             menu.pending = default();
             menu.sizes = Screen::Window.choices(monitor);
@@ -472,7 +522,7 @@ pub fn input(
         Action::Apply => match menu.pending.save() {
             Ok(()) => {
                 *graphics = menu.pending;
-                menu.page = if s.menu { Page::Home } else { Page::Pause };
+                menu.page = Page::Settings;
             }
             Err(e) => {
                 warn!("Grafika: {e}");
@@ -491,8 +541,9 @@ pub fn input(
                 menu.join = Some(addr);
             }
         }
-        Action::Next(_) if menu.page == Page::Multiplayer => {
-            menu.index = (menu.index + 1) % menu.servers.len().div_ceil(6).max(1)
+        Action::Next(forward) if menu.page == Page::Multiplayer => {
+            let pages = menu.servers.len().div_ceil(6).max(1);
+            menu.index = (menu.index + if forward { 1 } else { pages - 1 }) % pages;
         }
         Action::Mode(creative) => s.stats.creative = creative,
         Action::Wrap(wrap) => s.settings.wrap = wrap,

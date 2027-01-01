@@ -13,8 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "target"
 VIEWS = ("hurt", "death", "return", "revival", "sprint", "fixed", "stream", "grove", "sun", "lantern", "oak", "species", "windfall",
          "body", "crouch", "behind", "front", "clean", "wall", "stance", "level", "block", "item", "tool", "portrait", "outfit", "armor",
-         "editor", "features", "reskin", "rear", "training",
-         "energy", "bindings", "drink", "spellbook", "hud", "lake", "meadow", "panorama", "cabin", "map", "dive",
+         "editor", "features", "styles", "settings", "dropdown", "reskin", "rear", "training", "inventory", "tooltip", "meal", "chest", "cooking",
+         "energy", "bindings", "drink", "spellbook", "hud", "welcome", "lake", "meadow", "panorama", "cabin", "map", "dive",
          "swim", "forage", "workshop", "campcraft", "hearth", "weapons", "ranges", "cliffs", "cave", "bedrock", "hollow", "wildlife",
          "display", "world", "shadows", "sky", "nature", "fullscreen", "clouds", "mist", "above", "valley",
          "shade", "sunset", "night", "midnight", "nightcamp", "dawn", "impact", "benches", "workbench", "armorer", "leather", "hunter", "stations", "parts",

@@ -77,7 +77,11 @@ pub fn hour() -> Option<f64> {
     })
 }
 
-const HEARTH: IVec3 = IVec3::new(0, 4, 0);
+pub(crate) const HEARTH: IVec3 = IVec3::new(0, 4, 0);
+
+/// Render a tooltip at the slot's actual layout position without moving the system cursor.
+#[derive(Resource)]
+pub struct PreviewSlot(pub usize);
 
 pub fn camp(world: &crate::World, s: &mut crate::game::Session) {
     use crate::Block::*;
@@ -97,15 +101,28 @@ pub fn camp(world: &crate::World, s: &mut crate::game::Session) {
         (BirchLeaves, 6),
         (Bark, 3),
         (RawHerring, 2),
+        (Campfire, 1),
+        (Pebble, 4),
+        (Bricks, 6),
     ] {
         s.stats.pack.insert(block, n);
     }
-    if std::env::args().any(|a| matches!(a.as_str(), "--hearth-view" | "--nightcamp-view")) {
+    if std::env::args().any(|a| {
+        matches!(
+            a.as_str(),
+            "--hearth-view" | "--nightcamp-view" | "--cooking-view"
+        )
+    }) {
         s.stats.selected = 4;
         assert_eq!(s.use_hearth(world, HEARTH), "camp.lit");
         s.stats.selected = 3;
         assert_eq!(s.use_hearth(world, HEARTH), "camp.started");
+        s.stats.selected = 4;
+        assert_eq!(s.use_hearth(world, HEARTH + IVec3::X), "camp.lit");
         s.stats.selected = 1;
+        if !std::env::args().any(|a| a == "--cooking-view") {
+            s.stats.pack.remove(1, 1);
+        }
     }
     s.stats.needs.hydration = 37.;
     s.stats.needs.satiety = 64.;
@@ -115,7 +132,12 @@ pub fn camp(world: &crate::World, s: &mut crate::game::Session) {
 pub fn scene() -> crate::World {
     use crate::Block;
     let mut w = crate::World::benchmark(0, default());
-    if std::env::args().any(|a| matches!(a.as_str(), "--hearth-view" | "--nightcamp-view")) {
+    if std::env::args().any(|a| {
+        matches!(
+            a.as_str(),
+            "--hearth-view" | "--nightcamp-view" | "--cooking-view"
+        )
+    }) {
         for x in -2..=2 {
             for z in -2..=2 {
                 let p = HEARTH + IVec3::new(x, 0, z);
@@ -125,6 +147,7 @@ pub fn scene() -> crate::World {
             }
         }
         w.set(HEARTH, Some(Block::Hearth));
+        w.set(HEARTH + IVec3::X, Some(Block::Campfire));
         w.set(HEARTH + IVec3::new(-1, 0, -1), Some(Block::Chest));
         w.set(HEARTH + IVec3::new(2, 0, 0), Some(Block::FallenZ));
     }
@@ -161,7 +184,7 @@ pub fn scene() -> crate::World {
     if std::env::args().any(|a| a == "--cabin-view") {
         cabin(&mut w);
     }
-    if std::env::args().any(|s| s == "--hud-view") {
+    if std::env::args().any(|s| matches!(s.as_str(), "--hud-view" | "--welcome-view")) {
         w.set(IVec3::new(0, 3, -14), Some(Block::Grass));
         w.set(IVec3::new(0, 4, -14), Some(Block::RaspberryBush));
     }
@@ -306,7 +329,18 @@ pub fn smoke_test(
             session.stats.pack.insert(b, n);
         }
     }
-    if *frames == 1 && std::env::args().any(|a| a == "--weapons-view") {
+    if *frames == 1
+        && std::env::args().any(|a| {
+            matches!(
+                a.as_str(),
+                "--weapons-view"
+                    | "--tooltip-view"
+                    | "--inventory-view"
+                    | "--chest-view"
+                    | "--meal-view"
+            )
+        })
+    {
         for i in 0..crate::game::tool_count() {
             session
                 .stats
@@ -318,13 +352,48 @@ pub fn smoke_test(
                 .set(i + 9, Some(crate::pack::Stack::tool(i, false, 80)));
         }
         session.stats.selected = 3;
-        for b in [
-            crate::Block::Stick,
-            crate::Block::Pebble,
-            crate::Block::Rope,
-        ] {
+        for b in [crate::Block::Stick, crate::Block::Flint, crate::Block::Rope] {
             session.stats.pack.insert(b, 4);
         }
+        use crate::Block::*;
+        if std::env::args().any(|a| a == "--chest-view") {
+            let chest = session.chests.entry(IVec3::ZERO).or_default();
+            chest.0[1][2] = Some(crate::pack::Stack::tool(1, true, 3));
+            for (i, b) in [Birch, Bricks, Planks, Rope, Raspberry, HarePelt, RawPerch]
+                .into_iter()
+                .enumerate()
+            {
+                chest.0[0][i] = Some(crate::pack::Stack {
+                    block: b,
+                    count: (i + 1) as u8,
+                    condition: None,
+                });
+            }
+        }
+        for b in [
+            TrailMeal,
+            GrilledFish,
+            FullWaterskin,
+            Blueberry,
+            Birch,
+            Tuft,
+            Stick,
+            Planks,
+            Rope,
+            Pebble,
+            Grass,
+            Campfire,
+            Armorer,
+            Leaves,
+            FoxPelt,
+            Mushroom,
+            Bricks,
+            BoarMeat,
+        ] {
+            session.stats.pack.insert(b, 3);
+        }
+        session.stats.gear.clothes = [true; 4];
+        session.stats.gear.outer = [None, Some(crate::game::Layer::Wood), None, None];
     }
     if *frames == 1 && std::env::args().any(|a| a == "--map-view") {
         // A winding explored path with black unvisited territory around it.
@@ -372,6 +441,11 @@ pub fn smoke_test(
                 }),
             );
         }
+    }
+    if std::env::args().any(|a| a == "--spellbook-view") {
+        cursor.visible = false;
+        session.stats.needs.satiety = 80.;
+        session.stats.needs.hydration = 64.;
     }
     if std::env::args().any(|a| a == "--energy-view") {
         cursor.visible = false;
@@ -486,7 +560,7 @@ pub fn smoke_test(
             } else {
                 0.
             }))
-        } else if std::env::args().any(|a| a == "--hud-view") {
+        } else if std::env::args().any(|a| matches!(a.as_str(), "--hud-view" | "--welcome-view")) {
             // This fixed pose is above the shore. Do not accumulate fall
             // velocity while resetting the camera to the same spot.
             **player = default();
@@ -693,7 +767,8 @@ pub fn smoke_test(
             if cursor.visible {
                 cursor.visible = false;
             }
-            Transform::from_xyz(1.97, 5.65, 3.46).looking_at(Vec3::new(0.5, 4.93, 0.5), Vec3::Y)
+            **player = default();
+            Transform::from_xyz(1.97, 5.92, 3.46).looking_at(Vec3::new(1.0, 4.55, 0.5), Vec3::Y)
         } else if std::env::args().any(|a| a == "--forage-view") {
             cursor.visible = false;
             Transform::from_xyz(0.5, 8.6, 2.2).looking_at(Vec3::new(0.5, 7.08, 0.5), Vec3::Y)

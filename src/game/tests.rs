@@ -59,7 +59,13 @@ fn tools_charge_once_and_match_material() {
     for _ in 0..2 {
         assert_eq!(s.pack.craft(3), Ok(Rope));
     }
+    let before = s.pack;
+    assert_eq!(s.forge(0, true), Err("error.flint"));
+    assert_eq!(s.pack, before);
+    s.pack.insert(Flint, 1);
     s.forge(0, true).unwrap();
+    assert_eq!(s.pack.count(Flint), 0);
+    assert_eq!(s.pack.count(Pebble), 2);
     s.selected = (0..WIDTH).find(|&i| s.at(i) == Some(Pickaxe)).unwrap();
     assert!(s.can_mine(Stone) && !s.can_mine(Wood));
     assert_eq!(s.uses(0), max_tool_durability(true));
@@ -82,7 +88,7 @@ fn tools_charge_once_and_match_material() {
 fn all_heads_assemble_and_wear_out() {
     use Block::*;
     let mut s = Stats::default();
-    for (i, b) in [Stone, Wood, Dirt, Leaves, Tuft].into_iter().enumerate() {
+    for (i, b) in [Stone, Wood, Dirt, Leaves, Bush].into_iter().enumerate() {
         s.pack.insert(Stone, 1);
         assert_eq!(s.pack.craft(5 + i), Ok(tool(i).head));
         s.pack.insert(Stick, 1);
@@ -468,7 +474,7 @@ fn autosave_then_manual_save_keeps_latest_and_three_generations() {
 #[test]
 fn axe_only_works_in_selected_slot_and_survives_storage() {
     let mut s = Stats::default();
-    for (b, n) in [(Block::Stick, 1), (Block::Rope, 1), (Block::Pebble, 2)] {
+    for (b, n) in [(Block::Stick, 1), (Block::Rope, 1), (Block::Flint, 1)] {
         s.pack.insert(b, n);
     }
     s.selected = 8;
@@ -491,7 +497,7 @@ fn axe_only_works_in_selected_slot_and_survives_storage() {
 #[test]
 fn full_pack_preserves_materials_on_failed_forge() {
     let mut s = Stats::default();
-    for b in [Block::Stick, Block::Rope, Block::Pebble] {
+    for b in [Block::Stick, Block::Rope, Block::Flint] {
         s.pack.insert(b, 64);
     }
     s.pack.insert(Block::Stone, 64 * 33);
@@ -1318,7 +1324,13 @@ fn hearth_roundtrip_at_map_seam_rejects_duplicate_and_dangling_records() {
     assert_eq!(session.use_hearth(&w, seam), "camp.lit");
     session.stats.pack.insert(Block::Venison, 1);
     assert_eq!(session.use_hearth(&w, p), "camp.started");
-    assert_eq!(session.hearths.len(), 1);
+    let camp = p + IVec3::Z;
+    w.set(camp, Some(Block::Campfire));
+    session.stats.pack.insert(Block::Bark, 1);
+    assert_eq!(session.use_hearth(&w, camp), "camp.lit");
+    session.stats.pack.insert(Block::RawPerch, 1);
+    assert_eq!(session.use_hearth(&w, camp), "camp.started");
+    assert_eq!(session.hearths.len(), 2);
     session.navigation = navigation::Navigation {
         home: Some(p.to_array()),
         flag: Some([15, -16]),
@@ -1328,6 +1340,7 @@ fn hearth_roundtrip_at_map_seam_rejects_duplicate_and_dangling_records() {
     data.write(&path).unwrap();
     let (loaded, map) = Save::read(&path).unwrap();
     assert_eq!(map.block(seam), Some(Block::Hearth));
+    assert_eq!(map.block(camp), Some(Block::Campfire));
     assert_eq!(loaded.hearths, data.hearths);
     assert_eq!(loaded.navigation, session.navigation);
     assert!(loaded.explored.is_empty());
@@ -1353,6 +1366,10 @@ fn hearth_roundtrip_at_map_seam_rejects_duplicate_and_dangling_records() {
             ..default()
         },
         navigation::Navigation {
+            home: Some(camp.to_array()),
+            ..default()
+        },
+        navigation::Navigation {
             home: Some(seam.to_array()),
             ..default()
         },
@@ -1370,7 +1387,14 @@ fn hearth_roundtrip_at_map_seam_rejects_duplicate_and_dangling_records() {
         assert!(Save::read(&path).is_err());
     }
     data.navigation = session.navigation;
-    assert_eq!(loaded.hearths[0].1.item(), Some(Block::Venison));
+    for (pos, item) in [(p, Block::Venison), (camp, Block::RawPerch)] {
+        let (_, fire) = loaded
+            .hearths
+            .iter()
+            .find(|(xyz, _)| *xyz == pos.to_array())
+            .unwrap();
+        assert_eq!(fire.item(), Some(item));
+    }
     for xyz in [p.to_array(), seam.to_array(), [2, 10, 3]] {
         data.hearths.push((xyz, data.hearths[0].1));
         data.write(&path).unwrap();
@@ -1394,7 +1418,7 @@ fn mining_soil_hand_tools_and_shrubs_follow_the_selected_slot() {
         for b in [
             Dirt, Grass, Sand, Snow, Tuft, Stick, Flint, Pebble, Reed, Poppy, Waterweed, OakSapling,
         ] {
-            assert!(s.can_mine(b));
+            assert_eq!(s.can_mine(b), slot == 3 || !b.gather());
         }
         assert_eq!(
             s.mining_drop(&world, p, Grass),

@@ -202,17 +202,22 @@ pub fn display(
     };
     let mut lit = 0;
     for &(d2, p, h) in &cache.fires {
-        let origin = p.as_vec3() + Vec3::new(0.5, 1., 0.5);
+        let Some(block) = world.block(p).filter(|b| b.fire()) else {
+            continue;
+        };
+        let campfire = block == world::Block::Campfire;
+        let origin = p.as_vec3() + Vec3::new(0.5, world::fire::height(block) - 0.08, 0.5);
         let fade = ((range - d2.sqrt()) / 6.).clamp(0., 1.);
         if h.lit() {
             if lit < lights.len() {
-                lights[lit] = (origin + 0.35 * Vec3::Y).extend(1.);
+                lights[lit] = (origin + 0.35 * Vec3::Y).extend(if campfire { 0.85 } else { 1.35 });
                 lit += 1;
             }
             let step =
                 (cache.t * FRAMES as f32) as usize + world::hash(9, p.x, p.z) as usize % FRAMES;
             put(
-                Transform::from_translation(origin).with_scale(Vec3::splat(fade)),
+                Transform::from_translation(origin)
+                    .with_scale(Vec3::splat(fade * if campfire { 0.85 } else { 1.12 })),
                 &fire.frames[step % FRAMES],
             );
         }
@@ -224,9 +229,9 @@ pub fn display(
             let rotation = Quat::from_rotation_x(0.35 * (cache.t * 2.).sin());
             put(
                 Transform {
-                    translation: origin + 0.53 * fade * Vec3::Y,
+                    translation: origin + 0.50 * fade * Vec3::Y,
                     rotation,
-                    scale: Vec3::splat(1.45 * crate::avatar::UNIT * fade),
+                    scale: Vec3::splat(0.83 * crate::avatar::UNIT * fade),
                 },
                 &models.0[item as usize],
             );

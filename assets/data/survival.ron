@@ -13,4 +13,6 @@
     drink: 45.0,
     heal_interval: 8.0,
     hunger_interval: 10.0,
+    gather_seconds: 0.48,
+    berry_seconds: 0.8,
 )

@@ -168,7 +168,7 @@ fn spawn_has_two_complete_kits_and_support_is_required() {
         for side in [-1, 1] {
             for (x, z, b) in [
                 (1, -1, Block::Stick),
-                (2, -1, Block::Pebble),
+                (2, -1, Block::Flint),
                 (2, 0, Block::Pebble),
                 (1, -2, Block::Tuft),
                 (2, -2, Block::Tuft),

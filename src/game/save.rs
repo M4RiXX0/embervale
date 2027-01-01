@@ -203,7 +203,7 @@ impl Save {
             let pos = IVec3::from_array(xyz);
             if settings.canonical(pos) != Some(pos)
                 || !world.editable(pos)
-                || world.block(pos) != Some(Block::Hearth)
+                || !world.block(pos).is_some_and(Block::fire)
                 || !seen.insert(xyz)
                 || !hearth.valid()
             {

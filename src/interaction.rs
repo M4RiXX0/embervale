@@ -218,7 +218,7 @@ pub fn edit_blocks(
     time: Res<Time>,
     wheel: Res<bevy::input::mouse::AccumulatedMouseScroll>,
     mut release: Local<bool>,
-    mut gather_until: Local<f32>,
+    mut picking: Local<bool>,
     mut solar: ResMut<crate::lighting::SolarTime>,
     mut effects: MessageWriter<crate::impact::Feedback>,
 ) {
@@ -256,17 +256,14 @@ pub fn edit_blocks(
         }
     }
     let last = s.mining.take();
+    let was_picking = std::mem::take(&mut *picking);
     let (camera, player) = *camera;
     let previous = aim.1.take();
     let pressed = mouse.pressed(MouseButton::Left);
     if !pressed || mouse.just_pressed(MouseButton::Left) {
         *release = false;
     }
-    if *release
-        || (pressed
-            && !mouse.just_pressed(MouseButton::Left)
-            && time.elapsed_secs() < *gather_until)
-    {
+    if *release {
         aim.0 = None;
         return;
     }
@@ -349,59 +346,91 @@ pub fn edit_blocks(
         return;
     }
     if mouse.just_pressed(MouseButton::Right)
-        && let Some((hit, _, Block::Hearth)) = ray
+        && let Some((hit, _, fire)) = ray
+        && fire.fire()
         && (!controls.down(&keys, Key::Crouch) || s.stats.at(s.stats.selected).is_none())
     {
-        let msg = if controls.down(&keys, Key::Crouch) {
+        let msg = if fire == Block::Hearth && controls.down(&keys, Key::Crouch) {
             s.navigation.toggle_home(&world, hit)
         } else if player.lying()
             && let Some(message) = s.rest_by_fire(&world, hit, &mut solar)
         {
             message
+        } else if !s.stats.creative
+            && let Some(p) = world.settings.canonical(hit)
+            && !s
+                .stats
+                .at(s.stats.selected)
+                .is_some_and(|b| game::camp::fuel(b).is_some() || game::camp::cookable(b).is_some())
+            && !s
+                .hearths
+                .get(&p)
+                .is_some_and(|h| matches!(h.state(fire), game::camp::State::Ready(_)))
+        {
+            response.0 = Some(game::server::Open::Fire(p, fire));
+            s.message.clear();
+            return;
         } else {
             s.use_hearth(&world, hit)
         };
         s.notify(msg);
         return;
     }
-    if !s.stats.creative && mouse.just_pressed(MouseButton::Right) {
-        if let Some((hit, _, block)) = ray
-            && block.fruit().is_some()
-        {
-            match world.pick_berries(hit, &mut s.stats.pack) {
-                Ok(()) => {
-                    effects.write(crate::impact::Feedback::picked(
-                        hit,
-                        block.fruit().unwrap(),
-                        3,
-                    ));
-                    let xp = s.stats.practice(game::Discipline::Farm, 4);
-                    s.reward(xp, "biome.harvest");
-                }
-                Err(msg) => s.notify(msg),
+    if !s.stats.creative
+        && mouse.pressed(MouseButton::Right)
+        && let Some((hit, _, block)) = ray
+        && let Some(fruit) = block.fruit()
+    {
+        let same = was_picking && aim.0 == Some((hit, block));
+        aim.0 = Some((hit, block));
+        if s.stats.held().is_some() {
+            if mouse.just_pressed(MouseButton::Right) {
+                s.notify("error.free_hand");
             }
             return;
         }
-        if !matches!(ray, Some((_, _, Block::Chest | Block::Hearth)))
-            && let Some(held) = s.stats.at(s.stats.selected)
-        {
-            if held.waterskin() {
-                let at_water = held == Block::Waterskin && world.can_drink(camera);
-                let msg = s.stats.use_skin(at_water);
-                s.notify(msg);
-                return;
+        let progress = last
+            .filter(|(p, _)| same && *p == hit)
+            .map_or(0., |(_, v)| v)
+            + time.delta_secs().min(0.1) / game::Needs::gather_seconds(true);
+        if progress < 1. {
+            *picking = true;
+            s.mining = Some((hit, progress));
+            return;
+        }
+        match world.pick_berries(hit, &mut s.stats.pack) {
+            Ok(()) => {
+                effects.write(crate::impact::Feedback::picked(hit, fruit, 3));
+                aim.0 = Some((hit, Block::Bush));
+                let xp = s.stats.practice(game::Discipline::Farm, 4);
+                s.reward(xp, "biome.harvest");
             }
-            if held.food() {
-                let msg = s.stats.eat();
-                s.notify(msg);
-                return;
-            }
+            Err(msg) => s.notify(msg),
+        }
+        return;
+    }
+    if !s.stats.creative
+        && mouse.just_pressed(MouseButton::Right)
+        && !ray.is_some_and(|(_, _, block)| block == Block::Chest || block.fire())
+        && let Some(held) = s.stats.at(s.stats.selected)
+    {
+        if held.waterskin() {
+            let at_water = held == Block::Waterskin && world.can_drink(camera);
+            let msg = s.stats.use_skin(at_water);
+            s.notify(msg);
+            return;
+        }
+        if held.food() {
+            let msg = s.stats.eat();
+            s.notify(msg);
+            return;
         }
     }
     let Some((hit, empty, block)) = ray else {
         aim.0 = None;
         return;
     };
+    let continuing = !was_picking && aim.0 == Some((hit, block));
     aim.0 = Some((hit, block));
     if s.stats.creative && mouse.just_pressed(MouseButton::Middle) {
         s.stats.pick(block);
@@ -421,12 +450,20 @@ pub fn edit_blocks(
             }
             return;
         }
-        if world.editable(empty) && world.block(empty).is_none() {
-            let Some(item) = s.stats.at(s.stats.selected).filter(|b| {
-                b.placeable() || b.sapling() || b.flora() || (s.stats.creative && b.gather())
-            }) else {
-                return;
-            };
+        let Some(item) = s.stats.at(s.stats.selected).filter(|b| {
+            b.placeable() || b.sapling() || b.flora() || (s.stats.creative && b.gather())
+        }) else {
+            return;
+        };
+        // A tuft can be hit directly or be in the adjacent cell when the
+        // ray misses its blades. Commit the replacement only after validation.
+        let empty = if item.placeable() && block == Block::Tuft {
+            hit
+        } else {
+            empty
+        };
+        let replace_grass = item.placeable() && world.block(empty) == Some(Block::Tuft);
+        if world.editable(empty) && (replace_grass || world.block(empty).is_none()) {
             if world
                 .settings
                 .canonical(empty - IVec3::Y)
@@ -450,6 +487,9 @@ pub fn edit_blocks(
                 if item.gather() && !world.supports_gatherable(empty, item) {
                     return;
                 }
+                if replace_grass {
+                    s.stats.uproot(world.settings.canonical(empty).unwrap());
+                }
                 world.set(empty, Some(item));
             }
             let selected = s.stats.selected;
@@ -463,17 +503,18 @@ pub fn edit_blocks(
             if let Some(i) = game::Stats::required(block) {
                 s.notify(locale.format(
                     "hint.requires",
-                    &[
-                        ("tool", &locale.text(&game::tool(i).key)),
-                        ("key", &controls.label(Key::Bag, &locale)),
-                    ],
+                    &[("tool", &locale.text(&game::tool(i).key))],
                 ));
+            } else if block.gather() {
+                if mouse.just_pressed(MouseButton::Left) {
+                    s.notify("error.free_hand");
+                }
             } else {
                 s.notify("hint.bedrock");
             }
             return;
         }
-        if block == Block::Hearth
+        if block.fire()
             && world
                 .settings
                 .canonical(hit)
@@ -528,7 +569,7 @@ pub fn edit_blocks(
                 }
                 Block::Planks | Block::Chest | Block::ToolBench => 1.05,
                 b if b.leaf() => 0.6,
-                b if b.gather() => 0.1,
+                b if b.gather() => game::Needs::gather_seconds(false),
                 _ => 0.52,
             };
             let tool = s.stats.tool(block);
@@ -544,9 +585,11 @@ pub fn edit_blocks(
             } else {
                 speed
             };
-            let progress = last.filter(|(p, _)| *p == hit).map_or(0., |(_, v)| v)
+            let progress = last
+                .filter(|(p, _)| continuing && *p == hit)
+                .map_or(0., |(_, v)| v)
                 + time.delta_secs().min(0.1) * speed / duration;
-            if progress < 1. && !block.gather() {
+            if progress < 1. {
                 s.mining = Some((hit, progress));
                 return;
             }
@@ -622,7 +665,7 @@ pub fn edit_blocks(
         }
         s.stats
             .uproot(world.settings.canonical(hit).unwrap() + IVec3::Y);
-        if block == Block::Hearth {
+        if block.fire() {
             let p = world.settings.canonical(hit).unwrap();
             s.hearths.remove(&p);
             if s.navigation.home == Some(p.to_array()) {
@@ -633,7 +676,7 @@ pub fn edit_blocks(
         world.set(hit, None);
         effects.write(crate::impact::Feedback::Broken(hit, block));
         if block.gather() {
-            *gather_until = time.elapsed_secs() + 0.35;
+            *release = true;
         }
         aim.0 = None;
     }

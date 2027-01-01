@@ -151,7 +151,12 @@ fn main() {
         && std::env::args().any(|a| {
             matches!(
                 a.as_str(),
-                "--hud-view" | "--drink-view" | "--hearth-view" | "--nightcamp-view"
+                "--hud-view"
+                    | "--welcome-view"
+                    | "--spellbook-view"
+                    | "--drink-view"
+                    | "--hearth-view"
+                    | "--nightcamp-view"
             )
         });
     let preview = smoke && std::env::args().any(|a| a == "--training-view");
@@ -173,9 +178,22 @@ fn main() {
             if std::env::args().any(|a| a == flag) {
                 ui.page = menu::Page::Graphics;
                 ui.pending = graphics;
+                ui.set_preview_sizes();
                 ui.graphics_tab = tab;
             }
         }
+    }
+    if smoke && std::env::args().any(|a| a == "--dropdown-view") {
+        ui.page = menu::Page::Graphics;
+        ui.pending = graphics;
+        ui.set_preview_sizes();
+        ui.select = Some(menu::Select {
+            id: "graphics.fps_limit",
+            focus: 4,
+        });
+    }
+    if smoke && std::env::args().any(|a| a == "--settings-view") {
+        ui.page = menu::Page::Settings;
     }
     if smoke && std::env::args().any(|a| a == "--female-view") {
         ui.look.sex = avatar::Sex::Female;
@@ -204,6 +222,14 @@ fn main() {
             colors: [2, 3, 2, 3],
         };
         ui.angle = 0.35;
+    }
+    if smoke && std::env::args().any(|a| a == "--styles-view") {
+        ui.page = menu::Page::Editor;
+        ui.preview = ui.look;
+        ui.select = Some(menu::Select {
+            id: "style.hair",
+            focus: 2,
+        });
     }
     if smoke && std::env::args().any(|a| a == "--bindings-view") {
         ui.page = menu::Page::Help;
@@ -257,7 +283,11 @@ fn main() {
                 menu::WorkPage::LeatherArmor,
                 Some(Station::Armor),
             ),
-            ("--parts-view", menu::WorkPage::Components, None),
+            (
+                "--parts-view",
+                menu::WorkPage::Components,
+                Some(Station::Tools),
+            ),
         ] {
             if std::env::args().any(|a| a == flag) {
                 ui.station = station;
@@ -271,6 +301,28 @@ fn main() {
         ui.training = true;
     }
     let mut app = App::new();
+    if smoke {
+        for (flag, slot) in [
+            ("--inventory-view", None),
+            ("--tooltip-view", Some(12)),
+            ("--meal-view", Some(8)),
+            ("--chest-view", Some(pack::SLOTS + 11)),
+            ("--cooking-view", None),
+        ] {
+            if std::env::args().any(|a| a == flag) {
+                ui.page = menu::Page::Inventory;
+                if flag == "--chest-view" {
+                    ui.chest = Some(IVec3::ZERO);
+                }
+                if flag == "--cooking-view" {
+                    ui.fire = Some((smoke::HEARTH, Block::Hearth));
+                }
+                if let Some(slot) = slot {
+                    app.insert_resource(smoke::PreviewSlot(slot));
+                }
+            }
+        }
+    }
     #[cfg(debug_assertions)]
     smoke::lan::install(&mut app);
     if smoke
@@ -329,6 +381,7 @@ fn main() {
                                     | "--drink-view"
                                     | "--map-view"
                                     | "--hud-view"
+                                    | "--welcome-view"
                                     | "--benches-view"
                                     | "--workbench-view"
                                     | "--armorer-view"
@@ -336,6 +389,11 @@ fn main() {
                                     | "--parts-view"
                                     | "--workshop-view"
                                     | "--weapons-view"
+                                    | "--inventory-view"
+                                    | "--chest-view"
+                                    | "--tooltip-view"
+                                    | "--meal-view"
+                                    | "--cooking-view"
                                     | "--campcraft-view"
                                     | "--hearth-view"
                                     | "--nightcamp-view"
@@ -476,7 +534,7 @@ fn main() {
         )
         .add_systems(
             Update,
-            (game::manage, menu::life_screen)
+            (game::manage, menu::life_screen, menu::validate_inventory)
                 .chain()
                 .in_set(FramePhase::State),
         )
@@ -492,7 +550,7 @@ fn main() {
                 minimap::update,
                 minimap::route::display,
                 minimap::clock,
-                hud::held_item,
+                vitals::needs,
                 hud::armor,
                 player::contact_shadow,
                 magic::move_pointer,
@@ -519,7 +577,13 @@ fn main() {
         .add_systems(Update, menu::render.in_set(FramePhase::Presentation))
         .add_systems(
             Update,
-            (menu::drag_icon, menu::tool_details)
+            menu::update_meters
+                .after(menu::render)
+                .in_set(FramePhase::Presentation),
+        )
+        .add_systems(
+            Update,
+            (menu::drag_icon, menu::show_tooltip)
                 .after(menu::render)
                 .in_set(FramePhase::Presentation),
         )
@@ -616,7 +680,7 @@ fn setup(
         if std::env::args().any(|a| {
             matches!(
                 a.as_str(),
-                "--campcraft-view" | "--hearth-view" | "--nightcamp-view"
+                "--campcraft-view" | "--hearth-view" | "--nightcamp-view" | "--cooking-view"
             )
         }) {
             smoke::camp(&world, &mut session);
@@ -635,6 +699,7 @@ fn setup(
             }
         }),
         std::array::from_fn(|i| images.add(textures::sprite(&format!("textures/items/basic{i}")))),
+        images.add(textures::iron_icon()),
     ));
     let base = StandardMaterial {
         base_color: Color::WHITE,

@@ -14,7 +14,7 @@ use std::{
 
 // Bump when changing generators, mesh layouts, tile UVs or water geometry.
 // One file per (x mod 32, z mod 32) bounds usage across all worlds to 192 MiB.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const LIMIT: usize = 192 * 1024;
 type Layers = (world::TerrainLayers, Option<Mesh>);
 
@@ -204,7 +204,9 @@ mod tests {
             let key = IVec2::new(i, i);
             let (fresh, hit) = disk.layers(&world, key, true);
             assert!(!hit && fresh.0.slabs.is_empty());
-            let Some(bytes) = encode(&fresh, 1) else { continue };
+            let Some(bytes) = encode(&fresh, 1) else {
+                continue;
+            };
             let (warm, hit) = disk.layers(&world, key, true);
             assert!(hit);
             assert_eq!(encode(&warm, 1).unwrap(), bytes);
@@ -228,13 +230,19 @@ mod tests {
             }
         }
         fs::remove_dir_all(root).unwrap();
-        assert!(count >= 4 && meadow && lake, "{count}, meadow={meadow}, lake={lake}");
+        assert!(
+            count >= 4 && meadow && lake,
+            "{count}, meadow={meadow}, lake={lake}"
+        );
     }
 
     #[test]
     fn key_depends_on_world_and_skips_edited_halo_including_wrap() {
         let disk = GeometryCache(Some(Arc::new(PathBuf::new())));
-        let settings = world::Settings { radius: 32, wrap: true };
+        let settings = world::Settings {
+            radius: 32,
+            wrap: true,
+        };
         let mut world = world::World::generate(123, settings);
         let k = IVec2::new(1, 0);
         let key = |w: &world::World| disk.entry(&w.mesh_snapshot(k), k, true);

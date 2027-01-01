@@ -3,8 +3,8 @@
 use super::*;
 use std::net::{Ipv4Addr, TcpListener, UdpSocket};
 const PORTS: std::ops::Range<u16> = 42740..42744;
-const QUERY: &[u8] = b"Embervale LAN 2?";
-const PREFIX: &str = "Embervale LAN 2!";
+const QUERY: &[u8] = b"Embervale LAN 3?";
+const PREFIX: &str = "Embervale LAN 3!";
 
 pub fn local(addr: SocketAddr) -> bool {
     matches!(addr.ip(),std::net::IpAddr::V4(ip) if ip.is_private()||ip.is_link_local()||ip.is_loopback())

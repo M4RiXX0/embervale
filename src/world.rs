@@ -1,6 +1,7 @@
 use crate::textures::Tile;
 mod biomes;
 mod caves;
+pub(crate) mod fire;
 mod hit;
 mod mesh;
 pub(crate) use hit::Hitbox;
@@ -157,6 +158,7 @@ pub enum Block {
     BearHide,
     BearMeat,
     Armorer,
+    Campfire,
     Bedrock,
     Pickaxe,
     Axe,
@@ -281,6 +283,7 @@ impl Block {
         Self::BearHide,
         Self::BearMeat,
         Self::Armorer,
+        Self::Campfire,
         Self::Bedrock,
         Self::Pickaxe,
         Self::Axe,
@@ -323,12 +326,16 @@ impl Block {
                     | Self::Snow
                     | Self::Sandstone
                     | Self::Hearth
+                    | Self::Campfire
                     | Self::ToolBench
                     | Self::Armorer
             )
             || self.log()
             || self.leaf()
             || self.fallen()
+    }
+    pub fn fire(self) -> bool {
+        matches!(self, Self::Campfire | Self::Hearth)
     }
     pub fn log(self) -> bool {
         matches!(self, Self::Wood | Self::Birch | Self::Spruce)
@@ -486,6 +493,7 @@ impl Block {
             Self::WolfMeat => "item.wolf_meat",
             Self::BearHide => "item.bear_hide",
             Self::BearMeat => "item.bear_meat",
+            Self::Campfire => "item.campfire",
             Self::Hearth => "item.hearth",
             Self::Roast => "item.roast",
             Self::GrilledFish => "item.grilled_fish",
@@ -598,6 +606,7 @@ impl Block {
             Self::WolfMeat => Tile::WolfMeat,
             Self::BearHide => Tile::BearHide,
             Self::BearMeat => Tile::BearMeat,
+            Self::Campfire => Tile::HearthTop,
             Self::Hearth if normal == IVec3::Y => Tile::HearthTop,
             Self::Hearth if normal == IVec3::NEG_Y => Tile::Stone,
             Self::Hearth => Tile::Hearth,
@@ -1159,6 +1168,7 @@ impl World {
             let find = match (p.x.abs(), p.y) {
                 (0, 0) => None,
                 (1, -1) => Some(Block::Stick),
+                (2, -1) if self.generator == Generator::Wild => Some(Block::Flint),
                 (2, -1..=0) => Some(Block::Pebble),
                 (1..=3, -2) => Some(Block::Tuft),
                 _ => {

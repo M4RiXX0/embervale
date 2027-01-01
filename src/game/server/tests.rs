@@ -468,6 +468,183 @@ fn guest_edits_are_authoritative_and_replicate_to_other_players() {
     assert_eq!(host.session.stats.selected, 0);
 }
 
+fn gather_scene(item: Block) -> (Scene, Pawn, IVec3) {
+    let mut scene = Scene::new();
+    scene.session.stats.creative = false;
+    scene.session.stats.pack = default();
+    let pos = IVec3::new(0, 200, -3);
+    scene.world.set(IVec3::new(0, 199, 0), Some(Block::Grass));
+    scene.world.set(pos - IVec3::Y, Some(Block::Grass));
+    scene.world.set(pos, Some(item));
+    scene.tf.translation = Vec3::new(0.5, 201.62, 0.5);
+    scene.player.turn(Vec2::Y * 170.);
+    let pawn = Pawn::new(false, Locale::read(Language::En));
+    (scene, pawn, pos)
+}
+
+fn hold_mouse(pawn: &mut Pawn, scene: &mut Scene, button: u8, frames: usize) {
+    pawn.input = Input {
+        active: true,
+        free: true,
+        clicks: button,
+        mouse: button,
+        ..default()
+    };
+    for _ in 0..frames {
+        pawn.tick(&mut scene.frame(), default());
+    }
+}
+
+#[test]
+fn gathering_requires_sustained_input_and_cannot_use_a_weapon() {
+    use Block::*;
+    for (target, item, button, quantity) in [(Tuft, Tuft, 1, 1), (BlueberryBush, Blueberry, 2, 3)] {
+        let (mut scene, mut pawn, pos) = gather_scene(target);
+        scene
+            .session
+            .stats
+            .pack
+            .set(0, Some(crate::pack::Stack::tool(3, false, 12)));
+        hold_mouse(&mut pawn, &mut scene, button, 42);
+        assert_eq!(scene.world.block(pos), Some(target));
+        assert!(scene.session.mining.is_none());
+        assert_eq!(scene.session.stats.pack.count(item), 0);
+        scene.session.stats.selected = 1;
+        hold_mouse(&mut pawn, &mut scene, button, 10);
+        assert!(
+            scene
+                .session
+                .mining
+                .is_some_and(|(p, v)| p == pos && (0.1..0.8).contains(&v))
+        );
+        hold_mouse(&mut pawn, &mut scene, 0, 1);
+        assert!(scene.session.mining.is_none());
+        hold_mouse(&mut pawn, &mut scene, button, 10);
+        assert_eq!(scene.session.stats.pack.count(item), 0);
+        hold_mouse(&mut pawn, &mut scene, button, 34);
+        assert_eq!(scene.session.stats.pack.count(item), quantity);
+        assert_eq!(scene.world.block(pos), (button == 2).then_some(Bush));
+        assert_eq!(
+            scene
+                .session
+                .stats
+                .pack
+                .get(0)
+                .unwrap()
+                .condition
+                .unwrap()
+                .left,
+            12
+        );
+    }
+}
+
+#[test]
+fn building_replaces_tufts_atomically_and_removes_crop_tracking() {
+    let (mut scene, mut pawn, pos) = gather_scene(Block::Tuft);
+    scene.world.set(pos, None);
+    let stats = &mut scene.session.stats;
+    stats.pack.insert(Block::Tuft, 1);
+    stats.plant(&mut scene.world, pos).unwrap();
+    stats.pack.insert(Block::Bricks, 2);
+    pawn.input = Input {
+        active: true,
+        free: true,
+        clicks: 2,
+        ..default()
+    };
+    let body = Observer::new(Transform::from_translation(pos.as_vec3() + 0.5), &default());
+    pawn.tick(&mut scene.frame(), Nearby(vec![body]));
+    assert_eq!(scene.world.block(pos), Some(Block::Tuft));
+    assert!(scene.session.stats.remaining(pos).is_some());
+    assert_eq!(scene.session.stats.pack.count(Block::Bricks), 2);
+    hold_mouse(&mut pawn, &mut scene, 2, 1);
+    assert_eq!(scene.world.block(pos), Some(Block::Bricks));
+    assert_eq!(scene.world.block(pos + IVec3::Z), None);
+    assert_eq!(scene.session.stats.pack.count(Block::Bricks), 1);
+    assert!(scene.session.stats.remaining(pos).is_none());
+    assert!(scene.session.stats.valid_crops(&scene.world));
+}
+
+#[test]
+fn right_click_opens_only_the_aimed_station_or_fire() {
+    use crate::game::workshop::Station;
+    for block in [
+        Block::ToolBench,
+        Block::Armorer,
+        Block::Hearth,
+        Block::Campfire,
+    ] {
+        let (mut scene, mut pawn, pos) = gather_scene(block);
+        hold_mouse(&mut pawn, &mut scene, 2, 1);
+        match pawn.open {
+            Some(Open::Station(station)) => assert_eq!(Station::from_block(block), Some(station)),
+            Some(Open::Fire(p, kind)) => {
+                assert!(block.fire());
+                assert_eq!((p, kind), (pos, block));
+            }
+            _ => panic!("missing panel for {block:?}"),
+        }
+    }
+}
+
+#[test]
+fn cooking_orders_check_reach_and_preserve_the_meal_when_the_pack_is_full() {
+    use crate::game::camp::{Action::*, State};
+    for kind in [Block::Hearth, Block::Campfire] {
+        let (mut scene, _, pos) = gather_scene(kind);
+        let mut pawn = Pawn::new(true, Locale::read(Language::Pl));
+        scene
+            .tf
+            .look_at(pos.as_vec3() + Vec3::new(0.5, 0.25, 0.5), Vec3::Y);
+        scene.session.stats.selected = 8;
+        scene.session.stats.pack.insert(Block::Stick, 1);
+        scene.session.stats.pack.insert(Block::Venison, 1);
+        let order = |scene: &mut Scene, pawn: &mut Pawn, p, a| {
+            pawn.input.orders.push(Order::Fire(p, a));
+            pawn.orders(&mut scene.frame());
+        };
+        order(&mut scene, &mut pawn, pos + IVec3::X, Add(Block::Stick));
+        order(&mut scene, &mut pawn, pos, Add(Block::Venison));
+        assert!(scene.session.hearths.is_empty());
+        assert_eq!(scene.session.stats.pack.count(Block::Stick), 1);
+        assert_eq!(scene.session.stats.pack.count(Block::Venison), 1);
+        order(&mut scene, &mut pawn, pos, Add(Block::Stick));
+        order(&mut scene, &mut pawn, pos, Add(Block::Venison));
+        assert_eq!(scene.session.stats.pack.count(Block::Venison), 0);
+        assert_eq!(scene.session.stats.pack.count(Block::Stick), 0);
+        assert!(matches!(
+            scene.session.hearths[&pos].state(kind),
+            State::Cooking(..)
+        ));
+        scene.session.stats.pack.insert(
+            Block::Dirt,
+            u32::from(crate::pack::LIMIT) * crate::pack::SLOTS as u32,
+        );
+        order(&mut scene, &mut pawn, pos, Take);
+        assert_eq!(scene.session.hearths[&pos].item(), Some(Block::Venison));
+        scene.session.stats.pack.set(9, None);
+        let eye = scene.tf.translation;
+        scene.tf.translation += Vec3::Z * 10.;
+        order(&mut scene, &mut pawn, pos, Take);
+        assert_eq!(scene.session.hearths[&pos].item(), Some(Block::Venison));
+        scene.tf.translation = eye;
+        order(&mut scene, &mut pawn, pos, Take);
+        order(&mut scene, &mut pawn, pos, Take);
+        assert_eq!(scene.session.stats.pack.count(Block::Venison), 1);
+        assert!(!scene.session.hearths[&pos].occupied());
+        order(&mut scene, &mut pawn, pos, Add(Block::Venison));
+        for _ in 0..490 {
+            pawn.tick(&mut scene.frame(), default());
+        }
+        assert_eq!(scene.session.hearths[&pos].item(), Some(Block::Roast));
+        order(&mut scene, &mut pawn, pos, Take);
+        order(&mut scene, &mut pawn, pos, Take);
+        assert_eq!(scene.session.stats.pack.count(Block::Roast), 1);
+        assert_eq!(scene.session.stats.pack.count(Block::Venison), 0);
+    }
+}
+
 #[test]
 fn slow_reader_catches_up_without_repeating_the_world() {
     let mut host = Scene::new();

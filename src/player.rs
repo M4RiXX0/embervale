@@ -294,7 +294,7 @@ pub(crate) fn near_hearth(world: &World, hearth: IVec3) -> Option<Vec3> {
                         b.solid()
                             && !b.leaf()
                             && !b.fallen()
-                            && b != crate::Block::Hearth
+                            && !b.fire()
                             && !world.shaped(floor, b)
                     });
                     let eye = cell.as_vec3() + Vec3::new(0.5, EYE + 0.03, 0.5);

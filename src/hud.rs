@@ -1,7 +1,7 @@
 //! Crosshair, temporary notices and F3 diagnostics. Survival bars live in vitals.
 use crate::{
     ChunkEntities, Controls, Key, game, i18n, player,
-    world::{self, Block, World},
+    world::{self, World},
 };
 use bevy::prelude::*;
 #[derive(Component)]
@@ -30,7 +30,6 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
             ..default()
         },
     ));
-    setup_item(&mut commands, &assets);
     commands
         .spawn((
             Hud,
@@ -58,6 +57,28 @@ pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
         ));
 }
 
+// Local to the player. Joining another host must not repeat the welcome.
+fn first_entry(root: &std::path::Path) -> bool {
+    use std::{fs, io};
+    match fs::create_dir_all(root).and_then(|_| fs::File::create_new(root.join("welcome-seen"))) {
+        Ok(_) => true,
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => false,
+        Err(e) => {
+            warn!("Could not remember the welcome notice: {e}");
+            true
+        }
+    }
+}
+
+#[test]
+fn welcome_once_per_data_directory() {
+    let dir = std::env::temp_dir().join(format!("ember-welcome-{}", std::process::id()));
+    assert!(first_entry(&dir));
+    assert!(!first_entry(&dir));
+    std::fs::remove_file(dir.join("welcome-seen")).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}
+
 type CrossFilter = (With<Crosshair>, Without<Hud>);
 #[derive(Default)]
 pub struct Performance {
@@ -70,9 +91,9 @@ pub struct Performance {
     refresh: f32,
     message: i18n::Message,
     barrier: bool,
-    swimming: bool,
-    drinking: bool,
-    shortage: Option<&'static str>,
+    welcome_checked: bool,
+    welcome: f32,
+    welcoming: bool,
     visible: bool,
 }
 #[allow(clippy::too_many_arguments)]
@@ -128,20 +149,19 @@ pub fn update_hud(
         perf.frames = 0;
         perf.elapsed = 0.;
     }
-    let swimming = player.swimming(&world, tf.translation);
-    let drinking =
-        !stats.creative && stats.needs.hydration < game::Needs::FULL && world.can_drink(tf);
-    let shortage = if stats.creative {
-        None
-    } else if stats.needs.hydration < f64::from(game::Needs::LOW)
-        && stats.needs.hydration <= stats.needs.satiety
-    {
-        Some("water.low")
-    } else if stats.needs.satiety < f64::from(game::Needs::LOW) {
-        Some("food.low")
-    } else {
-        None
-    };
+    if !perf.welcome_checked && !menu.wait_release && s.message.is_empty() {
+        perf.welcome_checked = true;
+        let first = if s.slot == 0 {
+            std::env::args().any(|a| a == "--welcome-view")
+        } else {
+            first_entry(crate::paths::data())
+        };
+        if first {
+            perf.welcome = 6.;
+        }
+    }
+    let welcoming = perf.welcome > 0. && s.message.is_empty() && !perf.enabled;
+    perf.welcome = (perf.welcome - time.delta_secs()).max(0.);
     let barrier = !world.settings.wrap
         && world.settings.radius as f32 - tf.translation.xz().abs().max_element() < 4.;
     perf.refresh -= time.delta_secs();
@@ -150,42 +170,30 @@ pub fn update_hud(
         && !locale.is_changed()
         && !controls.is_changed()
         && perf.message == s.message
-        && drinking == perf.drinking
-        && shortage == perf.shortage
-        && swimming == perf.swimming
+        && welcoming == perf.welcoming
         && barrier == perf.barrier
         && (!perf.enabled || perf.refresh > 0.)
     {
         return;
     }
     perf.visible = true;
-    perf.drinking = drinking;
-    perf.shortage = shortage;
-    perf.swimming = swimming;
+    perf.welcoming = welcoming;
     perf.barrier = barrier;
     perf.message.clone_from(&s.message);
     perf.refresh = 0.1;
     let mut label = s.message.render(&locale);
-    if swimming && label.is_empty() {
+    if welcoming {
+        let movement = [Key::Forward, Key::Left, Key::Back, Key::Right]
+            .map(|key| controls.label(key, &locale))
+            .join(" ");
         label = locale.format(
-            "biome.swim",
+            "hud.welcome",
             &[
-                ("up", &controls.label(Key::Jump, &locale)),
-                ("down", &controls.label(Key::Crouch, &locale)),
-                ("sprint", &controls.label(Key::Sprint, &locale)),
+                ("move", &movement),
+                ("jump", &controls.label(Key::Jump, &locale)),
+                ("run", &controls.label(Key::Sprint, &locale)),
             ],
         );
-    }
-    if drinking || shortage.is_some() {
-        if !label.is_empty() {
-            label.push('\n');
-        }
-        let key = if drinking {
-            "water.hint"
-        } else {
-            shortage.unwrap()
-        };
-        label.push_str(&locale.format(key, &[("drink", &controls.label(Key::Drink, &locale))]));
     }
     if barrier {
         if !label.is_empty() {
@@ -372,167 +380,4 @@ pub fn armor(
                 }
             }
         });
-}
-
-#[derive(Component)]
-pub struct ItemNotice;
-#[derive(Component)]
-pub struct ItemPlate;
-#[derive(Default)]
-pub struct NoticeTime {
-    item: Option<(usize, world::Block, bool)>,
-    remaining: f32,
-    durability: Option<u8>,
-}
-impl NoticeTime {
-    fn tick(&mut self, next: Option<(usize, world::Block, bool)>, dt: f32) -> f32 {
-        if self.item != next {
-            self.item = next;
-            self.remaining = if next.is_some() { 2.2 } else { 0. };
-        } else {
-            self.remaining = (self.remaining - dt).max(0.);
-        }
-        (self.remaining / 0.4).min(1.)
-    }
-}
-fn setup_item(commands: &mut Commands, assets: &AssetServer) {
-    commands
-        .spawn(Node {
-            position_type: PositionType::Absolute,
-            bottom: px(96),
-            width: percent(100),
-            justify_content: JustifyContent::Center,
-            ..default()
-        })
-        .with_children(|parent| {
-            parent
-                .spawn((
-                    ItemPlate,
-                    Visibility::Hidden,
-                    Node {
-                        border: UiRect::all(px(1)),
-                        padding: UiRect::axes(px(13), px(6)),
-                        align_items: AlignItems::Center,
-                        column_gap: px(9),
-                        ..default()
-                    },
-                    BorderRadius::all(px(8)),
-                    BorderColor::all(EDGE),
-                    BackgroundColor(NAVY),
-                ))
-                .with_children(|p| {
-                    p.spawn((ItemNotice, ImageNode::default(), square(26.)));
-                    p.spawn((
-                        ItemNotice,
-                        Text::default(),
-                        TextFont {
-                            font: assets.load("ui/menu/Lato-Bold.ttf"),
-                            font_size: 17.,
-                            ..default()
-                        },
-                        TextColor(GOLD),
-                    ));
-                });
-        });
-}
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
-pub fn held_item(
-    session: Res<game::Session>,
-    menu: Res<crate::menu::Menu>,
-    time: Res<Time<Real>>,
-    cursor: Single<&bevy::window::CursorOptions>,
-    locale: Res<i18n::Locale>,
-    icons: Res<crate::menu::Icons>,
-    mut timer: Local<NoticeTime>,
-    mut panel: Single<(&mut Visibility, &mut BackgroundColor, &mut BorderColor), With<ItemPlate>>,
-    mut icon: Single<&mut ImageNode, With<ItemNotice>>,
-    mut label: Single<(&mut Text, &mut TextColor), With<ItemNotice>>,
-) {
-    let s = &session.stats;
-    // Hide the notice with the HUD without treating F1 or a menu as a new selection.
-    if !session.menu && (menu.hide_hud || (cursor.visible && (session.slot != 0 || !s.creative))) {
-        panel.0.set_if_neq(Visibility::Hidden);
-        timer.remaining = (timer.remaining - time.delta_secs()).max(0.);
-        return;
-    }
-    let next = (!session.menu)
-        .then(|| s.pack.get(s.selected))
-        .flatten()
-        .map(|stack| {
-            (
-                s.selected,
-                stack.block,
-                stack.condition.is_some_and(|c| c.basic),
-            )
-        });
-    let changed = timer.item != next;
-    if !changed && timer.remaining == 0. {
-        return;
-    }
-    let alpha = timer.tick(next, time.delta_secs());
-    let (vis, bg, border) = &mut *panel;
-    if alpha == 0. {
-        vis.set_if_neq(Visibility::Hidden);
-        return;
-    }
-    let Some((_, b, basic)) = next else {
-        return;
-    };
-    let (text, color) = &mut *label;
-    let durability = s.held().map(|(_, c)| c.left);
-    if changed
-        || **vis == Visibility::Hidden
-        || locale.is_changed()
-        || timer.durability != durability
-    {
-        timer.durability = durability;
-        icon.image = icons.item(b, basic);
-        text.0 = if let Some((i, c)) = s.held() {
-            let attack = s.attack(Some((i, c.basic)));
-            let summary = locale.attack_summary(attack);
-            format!(
-                "{}   ·   {summary}   ·   {} / {}",
-                locale.text(&game::tool(i).key),
-                c.left,
-                c.max()
-            )
-        } else {
-            let hint = if s.creative {
-                None
-            } else if b.food() {
-                Some("biome.eat")
-            } else if b == Block::Waterskin {
-                Some("camp.fill")
-            } else if b == Block::FullWaterskin {
-                Some("camp.sip")
-            } else if game::camp::cookable(b).is_some() {
-                Some("camp.cook")
-            } else {
-                None
-            };
-            let name = locale.text(b.name_key());
-            hint.map_or_else(
-                || name.to_owned(),
-                |key| format!("{name}  ·  {}", locale.text(key)),
-            )
-        };
-    }
-    vis.set_if_neq(Visibility::Inherited);
-    bg.set_if_neq(BackgroundColor(NAVY.with_alpha(0.94 * alpha)));
-    border.set_if_neq(BorderColor::all(EDGE.with_alpha(0.82 * alpha)));
-    color.set_if_neq(TextColor(GOLD.with_alpha(alpha)));
-    if icon.color.alpha() != alpha {
-        icon.color.set_alpha(alpha);
-    }
-}
-#[test]
-fn item_notice_fades_and_ignores_stack_updates() {
-    let mut timer = NoticeTime::default();
-    let item = Some((0, world::Block::Stone, false));
-    assert_eq!(timer.tick(item, 0.), 1.);
-    assert!((timer.tick(item, 2.) - 0.5).abs() < 0.001);
-    assert_eq!(timer.tick(item, 0.3), 0.);
-    assert_eq!(timer.tick(item, 1.), 0.);
-    assert_eq!(timer.tick(Some((1, world::Block::Stone, false)), 0.), 1.);
-    assert_eq!(timer.tick(None, 0.), 0.);
 }

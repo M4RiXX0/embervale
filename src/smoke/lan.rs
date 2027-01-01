@@ -83,11 +83,27 @@ fn drive(
     };
     match (trial.host, trial.step) {
         (_, 0) => shot("home"),
-        (true, 1) => trial.press = Some(Action::New),
+        (true, 1 | 10) if menu.page == Page::Home => {
+            trial.press = Some(Action::Open(Page::Worlds));
+            trial.frames = 0;
+            return;
+        }
+        (true, 1) if menu.page == Page::Worlds => {
+            shot("empty");
+            trial.press = Some(Action::New);
+        }
         (true, 2) if menu.page == Page::Create => {
             assert!(!s.shared);
             menu.name.clone_from(&trial.title);
             trial.press = Some(Action::Share(true));
+        }
+        (true, 3) if s.shared && menu.select.is_none() => {
+            trial.press = Some(Action::Expand(crate::menu::Select {
+                id: "world.mode",
+                focus: usize::from(s.stats.creative),
+            }));
+            trial.frames = 0;
+            return;
         }
         (true, 3) if s.shared => trial.press = Some(Action::Mode(false)),
         (true, 4) if !s.stats.creative => shot("create"),
@@ -120,7 +136,10 @@ fn drive(
             shot("private");
         }
         (true, 9) => trial.press = Some(Action::Leave),
-        (true, 10) if s.menu && server.is_none() => trial.press = Some(Action::Slot(0)),
+        (true, 10) if menu.page == Page::Worlds && s.menu && server.is_none() => {
+            shot("worlds");
+            trial.press = Some(Action::Slot(0));
+        }
         (true, 11) if !s.menu && menu.page != Page::Loading => {
             assert_eq!(s.title, trial.title);
             assert!(!s.shared && !s.guests.is_empty());

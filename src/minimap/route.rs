@@ -13,7 +13,7 @@ pub struct Pin {
 #[derive(Component)]
 pub struct Legend(usize);
 #[derive(Component)]
-pub struct Instructions;
+pub struct Coordinates;
 
 pub fn icons(images: &mut Assets<Image>) -> [Handle<Image>; 2] {
     // Two-tone silhouettes with a dark outline: flag and skull.
@@ -128,7 +128,7 @@ pub fn legend(parent: &mut ChildSpawnerCommands, icons: &[Handle<Image>; 2], fon
             }
         });
     parent.spawn((
-        Instructions,
+        Coordinates,
         Text::default(),
         font.clone(),
         TextColor(crate::theme::GOLD),
@@ -245,8 +245,8 @@ pub fn display(
     camera: Single<&Transform, With<Player>>,
     board: Single<&RelativeCursorPosition, With<Board>>,
     mut pins: Query<(&Pin, &mut Node)>,
-    mut labels: Query<(&Legend, &mut Text), Without<Instructions>>,
-    mut guide: Single<&mut Text, With<Instructions>>,
+    mut labels: Query<(&Legend, &mut Text), Without<Coordinates>>,
+    mut guide: Single<&mut Text, With<Coordinates>>,
     locale: Res<crate::i18n::Locale>,
     mut previous: Local<Option<RouteView>>,
 ) {
@@ -312,12 +312,8 @@ pub fn display(
             text.0 = value;
         }
     }
-    let title = locale.text("map.pin_help");
-    guide.0 = if let Some(p) = hover {
-        format!("{title}    ·    X {}  Z {}", p.x, p.y)
-    } else {
-        title.into()
-    };
+    let pos = hover.unwrap_or(center);
+    guide.0 = format!("X {}     Z {}", pos.x, pos.y);
 }
 
 #[cfg(test)]

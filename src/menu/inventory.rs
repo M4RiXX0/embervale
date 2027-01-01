@@ -1,17 +1,50 @@
-mod combat;
-pub use combat::tool_details;
+mod fire;
+pub use fire::update_meters;
+mod tooltip;
+pub use tooltip::show_tooltip;
 mod sidebar;
 mod training;
+mod workshop;
 use super::*;
 use crate::{
     game::Stats,
     pack::{Row, SLOTS, Stack, WIDTH, recipes},
 };
 
+/// A player can fall out of reach, or another player can remove a block
+/// while the inventory is open. The server independently checks every order.
+pub fn validate_inventory(
+    mut menu: ResMut<Menu>,
+    session: Res<Session>,
+    world: Res<crate::world::World>,
+    eye: Single<&Transform, With<crate::player::Player>>,
+    mut cursor: Single<&mut CursorOptions>,
+    mouse: Res<ButtonInput<MouseButton>>,
+) {
+    if session.slot == 0
+        || session.menu
+        || menu.page != Page::Inventory
+        || (menu.chest.is_none() && menu.fire.is_none() && menu.station.is_none())
+    {
+        return;
+    }
+    let valid = crate::game::inventory::focused(&world, *eye).is_some_and(|(p, b)| {
+        (menu.chest == Some(p) && b == Block::Chest)
+            || menu.fire == Some((p, b))
+            || menu
+                .station
+                .is_some_and(|kind| Station::from_block(b) == Some(kind))
+    });
+    if !valid {
+        menu.resume(&mut cursor, &mouse);
+    }
+}
+
 #[derive(Resource)]
 pub struct Icons(
     pub [Handle<Image>; Block::ALL.len()],
     pub [Handle<Image>; 5],
+    pub Handle<Image>,
 );
 impl Icons {
     pub(crate) fn item(&self, b: Block, basic: bool) -> Handle<Image> {
@@ -105,11 +138,11 @@ pub fn drag_icon(
 #[derive(Component)]
 pub struct Bar;
 
-fn panel(assets: &AssetServer, width: f32) -> impl Bundle {
+fn panel(width: f32) -> impl Bundle {
     (
         Node {
             width: px(width),
-            height: px(532),
+            height: px(510),
             padding: UiRect {
                 top: px(14),
                 ..UiRect::all(px(20))
@@ -118,7 +151,7 @@ fn panel(assets: &AssetServer, width: f32) -> impl Bundle {
             justify_content: JustifyContent::SpaceBetween,
             ..column(10.)
         },
-        frame(assets),
+        frame(),
     )
 }
 fn cell(active: bool, width: f32, height: f32) -> impl Bundle {
@@ -147,7 +180,7 @@ fn cell(active: bool, width: f32, height: f32) -> impl Bundle {
             px(1),
             px(if active { 5 } else { 2 }),
         ),
-        BorderRadius::all(px(4)),
+        BorderRadius::all(px(8)),
     )
 }
 impl Style<'_> {
@@ -206,7 +239,7 @@ impl Style<'_> {
             for i in first..first + WIDTH {
                 let marked = matches!(menu.and_then(|m|m.picked),Some(Pick::Source(j,_)) if j==i);
                 let active = i == s.selected || marked;
-                let size = if menu.is_some() { 50. } else { 55. };
+                let size = if menu.is_some() { 58. } else { 55. };
                 let mut slot = q.spawn(cell(active, size, size));
                 if menu.is_some() {
                     slot.insert((Button, Action::Belt(i), Accent(active)));
@@ -241,7 +274,13 @@ impl Style<'_> {
                                         height: percent(100),
                                         ..default()
                                     },
-                                    BackgroundColor(Color::srgb(1. - ratio, ratio, 0.2)),
+                                    BackgroundColor(if ratio < 0.25 {
+                                        crate::theme::DANGER
+                                    } else if ratio < 0.5 {
+                                        GOLD
+                                    } else {
+                                        crate::theme::FOCUS
+                                    }),
                                     FocusPolicy::Pass,
                                 ));
                             });
@@ -256,166 +295,178 @@ impl Style<'_> {
             }
         });
     }
+    fn pack_heading(&self, parent: &mut ChildSpawnerCommands, title: String, action: Action) {
+        parent
+            .spawn(Node {
+                width: percent(100),
+                justify_content: JustifyContent::SpaceBetween,
+                ..row()
+            })
+            .with_children(|h| {
+                self.text(h, title, 23., CREAM);
+                self.button(h, self.locale.text("inventory.sort"), action, false, 122.);
+            });
+    }
+
+    fn catalog(&self, parent: &mut ChildSpawnerCommands, m: &Menu, icons: &Icons) {
+        parent
+            .spawn(Node {
+                column_gap: px(4),
+                row_gap: px(4),
+                width: px(558),
+                flex_wrap: FlexWrap::Wrap,
+                ..row()
+            })
+            .with_children(|q| {
+                for b in Block::ALL.into_iter().filter(|b| b.catalog()) {
+                    let active = m.picked == Some(Pick::Catalog(b));
+                    q.spawn((
+                        cell(active, 29., 29.),
+                        Button,
+                        Action::Pick(b),
+                        Accent(active),
+                    ))
+                    .with_children(|t| self.sprite(t, icons, b, 25.));
+                }
+            });
+    }
+
     pub(super) fn inventory(
         &self,
         p: &mut ChildSpawnerCommands,
         s: &Session,
         m: &Menu,
         icons: &Icons,
-        controls: &Controls,
     ) {
         let stats = &s.stats;
         p.spawn(Node {
-            column_gap: px(18),
+            column_gap: px(16),
             ..row()
         })
         .with_children(|q| {
             if let Some(pos) = m.chest {
                 let chest = s.chests.get(&pos).copied().unwrap_or_default();
-                q.spawn(panel(self.assets, 544.)).with_children(|r| {
-                    r.spawn(row()).with_children(|h| {
-                        self.sprite(h, icons, Block::Chest, 52.);
-                        self.text(
-                            h,
-                            self.locale
-                                .format("inventory.chest", &[("count", &(chest.used()))]),
-                            23.,
-                            CREAM,
-                        );
-                        self.button(
-                            h,
-                            self.locale.text("inventory.sort"),
-                            Action::SortChest,
-                            false,
-                            132.,
-                        );
-                    });
-                    self.text(r, self.locale.text("inventory.transfer"), 16., CREAM);
+                q.spawn(panel(606.)).with_children(|r| {
+                    self.pack_heading(
+                        r,
+                        self.locale
+                            .format("inventory.chest", &[("count", &chest.used())]),
+                        Action::SortChest,
+                    );
                     r.spawn(column(5.)).with_children(|grid| {
                         for (row, items) in chest.0.iter().enumerate() {
                             self.slots(grid, stats, icons, SLOTS + row * WIDTH, Some(m), items);
                         }
                     });
-                    self.text(r, self.locale.text("inventory.stash_hint"), 16., GOLD);
-                    r.spawn(row()).with_children(|h| {
-                        self.button(
-                            h,
-                            self.locale.text("inventory.stash"),
-                            Action::Store(true),
-                            false,
-                            230.,
-                        );
-                        self.button(
-                            h,
-                            self.locale.text("inventory.take"),
-                            Action::Store(false),
-                            true,
-                            245.,
-                        );
+                    r.spawn(Node {
+                        height: px(86),
+                        justify_content: JustifyContent::End,
+                        ..column(10.)
+                    })
+                    .with_children(|h| {
+                        divider(h);
+                        h.spawn(row()).with_children(|a| {
+                            self.button(
+                                a,
+                                self.locale.text("inventory.stash"),
+                                Action::Store(true),
+                                false,
+                                276.,
+                            );
+                            self.button(
+                                a,
+                                self.locale.text("inventory.take"),
+                                Action::Store(false),
+                                true,
+                                276.,
+                            );
+                        });
                     });
                 });
+            } else if let Some((pos, kind)) = m.fire {
+                q.spawn(panel(478.))
+                    .with_children(|r| self.cooking(r, s, pos, kind, icons));
             } else {
-                q.spawn(panel(self.assets, 438.))
+                q.spawn(panel(478.))
                     .with_children(|r| self.sidebar(r, stats, m, icons));
             }
-            q.spawn(panel(self.assets, 544.)).with_children(|r| {
-                r.spawn(Node {
-                    width: px(490),
-                    justify_content: JustifyContent::SpaceBetween,
-                    ..row()
-                })
-                .with_children(|h| {
-                    let used = stats.pack.0[1..].iter().flatten().flatten().count();
-                    self.text(
-                        h,
-                        self.locale
-                            .format("inventory.backpack", &[("used", &(used))]),
-                        23.,
-                        CREAM,
-                    );
-                    self.button(
-                        h,
-                        self.locale.text("inventory.sort"),
-                        Action::Sort,
-                        false,
-                        132.,
-                    );
-                });
-                if m.chest.is_some() {
-                    self.text(r, self.locale.text("inventory.title"), 19., CREAM);
-                    self.text(r, self.locale.text("inventory.click"), 16., GOLD);
-                } else if stats.creative {
-                    self.text(r, self.locale.text("inventory.catalog"), 15., CREAM);
-                    r.spawn(Node {
-                        column_gap: px(4),
-                        row_gap: px(4),
-                        width: px(496),
-                        flex_wrap: FlexWrap::Wrap,
-                        ..row()
-                    })
-                    .with_children(|q| {
-                        for b in Block::ALL.into_iter().filter(|b| b.catalog()) {
-                            let active = m.picked == Some(Pick::Catalog(b));
-                            q.spawn((
-                                cell(active, 27., 27.),
-                                Button,
-                                Action::Pick(b),
-                                Accent(active),
-                            ))
-                            .with_children(|t| {
-                                self.sprite(t, icons, b, 24.);
-                            });
-                        }
-                    });
-                } else {
-                    self.text(r, self.locale.text("inventory.click"), 16., CREAM);
-                }
-                if !stats.creative {
-                    combat::card(r);
+            q.spawn(panel(606.)).with_children(|r| {
+                let used = stats.pack.0[1..].iter().flatten().flatten().count();
+                self.pack_heading(
+                    r,
+                    self.locale.format("inventory.backpack", &[("used", &used)]),
+                    Action::Sort,
+                );
+                if m.chest.is_none() && stats.creative {
+                    self.catalog(r, m, icons);
                 }
                 r.spawn(column(5.)).with_children(|grid| {
                     for row in 1..4 {
                         self.slots(grid, stats, icons, row * WIDTH, Some(m), &stats.pack.0[row]);
                     }
                 });
-                let hint = if !s.message.is_empty() {
-                    s.message.render(self.locale)
-                } else {
-                    match m.picked {
-                        Some(Pick::Catalog(b)) => self.locale.format(
-                            "inventory.select",
-                            &[("item", &(self.locale.text(b.name_key())))],
-                        ),
-                        Some(Pick::Source(i, n)) => self.locale.format(
-                            "inventory.move",
-                            &[
-                                (
-                                    "item",
-                                    &(m.stack(s, i).map_or("", |stack| {
-                                        self.locale.text(stack.block.name_key())
-                                    })),
-                                ),
-                                ("n", &(n)),
-                            ],
-                        ),
-                        None if !stats.creative => self.locale.text("inventory.inspect").into(),
-                        None => self.locale.text("inventory.pick").into(),
-                    }
-                };
-                self.text(r, hint, 16., GOLD);
-                self.slots(r, stats, icons, 0, Some(m), &stats.pack.0[0]);
+                r.spawn(Node {
+                    width: percent(100),
+                    align_items: AlignItems::Start,
+                    ..column(8.)
+                })
+                .with_children(|bottom| {
+                    bottom
+                        .spawn(Node {
+                            width: percent(100),
+                            ..row()
+                        })
+                        .with_children(|heading| {
+                            self.text(
+                                heading,
+                                self.locale.text("inventory.quickbar"),
+                                15.,
+                                crate::theme::MUTED,
+                            );
+                            heading.spawn((
+                                Node {
+                                    flex_grow: 1.,
+                                    height: px(1),
+                                    ..default()
+                                },
+                                BackgroundColor(crate::theme::LINE),
+                            ));
+                        });
+                    self.slots(bottom, stats, icons, 0, Some(m), &stats.pack.0[0]);
+                });
             });
         });
-        self.button(
-            p,
-            &self.locale.format(
-                "inventory.close",
-                &[("key", &(controls.label(CommandKey::Bag, self.locale)))],
-            ),
-            Action::Resume,
-            true,
-            260.,
-        );
+        p.spawn(Node {
+            width: px(if m.chest.is_some() { 1228 } else { 1100 }),
+            justify_content: JustifyContent::End,
+            ..row()
+        })
+        .with_children(|footer| {
+            if !s.message.is_empty() {
+                footer
+                    .spawn((
+                        Node {
+                            height: px(44),
+                            padding: UiRect::horizontal(px(16)),
+                            align_items: AlignItems::Center,
+                            ..default()
+                        },
+                        BackgroundColor(crate::theme::GLASS),
+                        BorderRadius::all(px(9)),
+                    ))
+                    .with_children(|note| {
+                        self.text(note, s.message.render(self.locale), 16., GOLD)
+                    });
+            }
+            self.button(
+                footer,
+                self.locale.text("inventory.close"),
+                Action::Resume,
+                false,
+                160.,
+            );
+        });
+        tooltip::overlay(p);
     }
 }
 
@@ -450,6 +501,7 @@ pub fn hotbar(
     let ui = Style {
         locale: &locale,
         portrait_image: default(),
+        select: None,
         assets: &assets,
         font: assets.load("ui/menu/Lato-Bold.ttf"),
     };

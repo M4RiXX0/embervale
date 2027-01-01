@@ -14,6 +14,7 @@ pub struct View {
     editing: bool,
     revision: u64,
     page: Page,
+    select: Option<Select>,
     pending: Graphics,
     graphics_tab: GraphicsTab,
     draft: Option<String>,
@@ -26,6 +27,7 @@ pub struct View {
     capture: Option<CommandKey>,
     workshop: Option<WorkPage>,
     station: Option<Station>,
+    fire: Option<(IVec3, Block, Option<Block>, bool)>,
     magic: crate::magic::Spell,
     training: (bool, crate::game::Training, u64),
     picked: Option<inventory::Pick>,
@@ -42,7 +44,6 @@ pub fn render(
     stage: Res<crate::hand::Stage>,
     art: Res<crate::fx::Art>,
     icons: Res<Icons>,
-    controls: Res<Controls>,
     mut commands: Commands,
     assets: Res<AssetServer>,
     mut images: ResMut<Assets<Image>>,
@@ -52,12 +53,18 @@ pub fn render(
     window: Single<&Window>,
     mut scale: ResMut<UiScale>,
     mut previous: Local<Option<View>>,
+    mut cover: Local<Option<[Handle<Image>; 2]>>,
 ) {
     if matches!(m.page, Page::Play | Page::Map)
         || (s.slot == 0
             && !matches!(
                 m.page,
-                Page::Inventory | Page::Editor | Page::Help | Page::Graphics | Page::Death
+                Page::Inventory
+                    | Page::Editor
+                    | Page::Help
+                    | Page::Graphics
+                    | Page::Death
+                    | Page::Settings
             ))
     {
         if previous.take().is_some() {
@@ -73,14 +80,15 @@ pub fn render(
     }
     let (w, h) = match m.page {
         Page::Death => (940., 670.),
-        Page::Inventory if m.chest.is_some() => (1150., 640.),
-        Page::Inventory => (1060., 640.),
-        Page::Worlds => (850., 700.),
-        Page::Create => (740., 848.),
-        Page::Editor => (1210., 690.),
-        Page::Home => (1050., 710.),
-        Page::Help => (720., 940.),
-        Page::Graphics => (756., 772.),
+        Page::Inventory if m.chest.is_some() => (1280., 624.),
+        Page::Inventory => (1160., 624.),
+        Page::Worlds => (876., 714.),
+        Page::Multiplayer => (748., 742.),
+        Page::Create => (750., 680.),
+        Page::Editor => (1040., 674.),
+        Page::Home => (920., 664.),
+        Page::Help => (1080., 700.),
+        Page::Graphics => (786., 710.),
         Page::Settings => (720., 520.),
         _ => (720., 700.),
     };
@@ -101,6 +109,7 @@ pub fn render(
         editing: m.editing,
         revision: m.revision,
         page: m.page,
+        select: m.select,
         pending: m.pending,
         graphics_tab: m.graphics_tab,
         draft: m.draft.clone(),
@@ -113,6 +122,14 @@ pub fn render(
         capture: m.capture,
         workshop: m.workshop,
         station: m.station,
+        fire: m.fire.map(|(pos, kind)| {
+            (
+                pos,
+                kind,
+                s.hearths.get(&pos).and_then(|h| h.item()),
+                s.navigation.home == Some(pos.to_array()),
+            )
+        }),
         magic: s.stats.spell,
         training: (
             m.training,
@@ -142,6 +159,7 @@ pub fn render(
     let ui = Style {
         locale: &locale,
         portrait_image: stage.image.clone(),
+        select: m.select,
         assets: &assets,
         font: assets.load("ui/menu/Lato-Bold.ttf"),
     };
@@ -157,7 +175,18 @@ pub fn render(
         },
     ));
     if s.menu || m.page == Page::Loading {
-        root.insert(ImageNode::new(assets.load("ui/menu/dusk.png")));
+        // Keep the two large images live across a world change. Otherwise
+        // returning to the menu flashes an empty sky while the PNGs reload.
+        let images = cover.get_or_insert_with(|| {
+            [
+                assets.load("ui/menu/dusk.png"),
+                assets.load("ui/menu/logo.png"),
+            ]
+        });
+        root.insert((
+            BackgroundColor(crate::theme::INSET),
+            ImageNode::new(images[0].clone()),
+        ));
     } else if m.page != Page::Death {
         root.insert(BackgroundColor(crate::theme::SCRIM));
     }
@@ -167,18 +196,39 @@ pub fn render(
             return;
         }
         if m.page == Page::Inventory {
-            ui.inventory(p, &s, &m, &icons, &controls);
+            ui.inventory(p, &s, &m, &icons);
             return;
         }
+        if !s.message.is_empty() {
+            p.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    bottom: px(8),
+                    max_width: percent(90),
+                    padding: UiRect::axes(px(14), px(6)),
+                    ..default()
+                },
+                BackgroundColor(crate::theme::INSET),
+                BorderRadius::all(px(8)),
+            ))
+            .with_children(|toast| ui.text(toast, s.message.render(&locale), 16., GOLD));
+        }
         if home {
-            ui.image(p, "logo", 570., 114.);
-            ui.home(p, &m);
-            if !s.message.is_empty() {
-                ui.text(p, s.message.render(&locale), 16., GOLD);
+            if let Some([_, logo]) = cover.as_ref() {
+                p.spawn((
+                    ImageNode::new(logo.clone()),
+                    Node {
+                        width: px(510),
+                        height: px(102),
+                        ..default()
+                    },
+                ));
             }
+            ui.home(p, &m);
             return;
-        } else {
-            ui.image(p, "logo", 250., 50.);
+        }
+        if m.select.is_some() {
+            widgets::backdrop(p);
         }
         p.spawn((
             Node {
@@ -189,7 +239,7 @@ pub fn render(
                 border: UiRect::all(px(1)),
                 ..column(10.)
             },
-            frame(&assets),
+            frame(),
         ))
         .with_children(|q| ui.page(q, &s, &m, &mut images));
     });

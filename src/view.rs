@@ -154,7 +154,9 @@ pub fn reticle(
     {
         let distance = aim
             .0
-            .and_then(|(p, _)| Hitbox::cube(p).clip(eye.translation, *eye.forward(), 6.))
+            .and_then(|(p, block)| {
+                Hitbox::placed(p, block).clip(eye.translation, *eye.forward(), 6.)
+            })
             .map_or(3.8, |(near, _, _)| near);
         if let Some(ndc) = camera.world_to_ndc(&GlobalTransform::from(*tf), Vec3::NEG_Z * distance)
             && ndc.is_finite()

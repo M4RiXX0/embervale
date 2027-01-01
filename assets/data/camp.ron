@@ -1,10 +1,11 @@
 (
     // Each recipe makes one item. Stone, Hide and Leaves accept their variants.
     recipes: [
-        (output: Hearth, ingredients: [(Stone, 4), (Stick, 2)]),
+        (output: Campfire, ingredients: [(Pebble, 2), (Stick, 3)]),
         (output: Waterskin, ingredients: [(Hide, 1), (Rope, 1)]),
         (output: TrailMeal, ingredients: [(Roast, 1), (Raspberry, 1), (Leaves, 1)]),
         (output: TrailMeal, ingredients: [(GrilledFish, 1), (Blueberry, 1), (Leaves, 1)]),
+        (output: Hearth, ingredients: [(Campfire, 1), (Bricks, 6), (Planks, 2)]),
     ],
     stations: (
         (output: ToolBench, ingredients: [(Planks, 6), (Pebble, 2), (Rope, 1)]),
@@ -12,7 +13,9 @@
     ),
     // Seconds of active play. A single stick cooks at least two portions.
     fuel: [(Bark, 20.0), (Stick, 30.0), (Branch, 50.0), (Planks, 60.0)],
-    capacity: 120.0,
+    campfire_capacity: 60.0,
+    capacity: 240.0,
+    hearth_speed: 2.0,
     roast_seconds: 12.0,
     fish_seconds: 8.0,
 )

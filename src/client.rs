@@ -241,6 +241,7 @@ impl Output<'_, '_> {
         {
             match open {
                 Open::Chest(p) => self.menu.open_chest(p, &mut self.cursor),
+                Open::Fire(p, kind) => self.menu.open_fire(p, kind, &mut self.cursor),
                 Open::Station(k) => self.menu.open_station(k, &mut self.cursor),
             }
         }

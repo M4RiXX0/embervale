@@ -149,15 +149,27 @@ pub fn select(
 #[derive(Component)]
 pub struct Dial;
 
-// Kept as a system hook; spell highlighting is now driven directly by motion sectors.
-pub fn move_pointer() {}
 #[derive(Component)]
-pub struct Frames([Handle<Image>; 5]);
-#[derive(Component, Clone, Copy)]
-pub enum Detail {
-    Name,
-    Info,
-    Hint,
+pub struct Pointer;
+
+const CENTER: f32 = 160.;
+
+fn pointer_pos(offset: Vec2) -> Vec2 {
+    // The dot follows the direction of the mouse on the rim of the central disk.
+    Vec2::splat(CENTER - 5.) + offset.normalize_or_zero() * 58.
+}
+
+pub fn move_pointer(w: Res<Wheel>, mut pointer: Query<&mut Node, With<Pointer>>) {
+    if !w.open || !w.is_changed() {
+        return;
+    }
+    let pos = pointer_pos(w.offset);
+    for mut node in &mut pointer {
+        if node.left != px(pos.x) || node.top != px(pos.y) {
+            node.left = px(pos.x);
+            node.top = px(pos.y);
+        }
+    }
 }
 
 #[derive(Default, PartialEq, Clone, Copy)]
@@ -170,68 +182,182 @@ pub struct Status {
     remaining: u32,
     light: u32,
     ward: u32,
+    legacy: bool,
 }
-const GOLD: Color = crate::theme::GOLD;
-const SILVER: Color = Color::srgb_u8(174, 226, 255);
-fn rect(x: f32, y: f32, w: f32, h: f32) -> Node {
-    Node {
-        position_type: PositionType::Absolute,
-        left: px(x),
-        top: px(y),
-        width: px(w),
-        height: px(h),
-        align_items: AlignItems::Center,
-        justify_content: JustifyContent::Center,
-        ..default()
-    }
-}
-fn label(
-    p: &mut ChildSpawnerCommands,
-    assets: &AssetServer,
-    node: Node,
-    text: impl Into<String>,
-    size: f32,
-    color: Color,
-) {
-    labelled(p, assets, node, text, size, color, ());
-}
-fn labelled(
-    p: &mut ChildSpawnerCommands,
-    assets: &AssetServer,
-    node: Node,
-    text: impl Into<String>,
-    size: f32,
-    color: Color,
-    tag: impl Bundle,
-) {
-    p.spawn(node).with_child((
-        tag,
-        Text::new(text),
-        TextFont {
-            font: assets.load("ui/menu/Lato-Bold.ttf"),
-            font_size: size,
-            ..default()
-        },
-        TextColor(color),
-        TextShadow {
-            offset: Vec2::ONE,
-            color: Color::BLACK,
-        },
-    ));
-}
-fn icon(
-    p: &mut ChildSpawnerCommands,
-    assets: &AssetServer,
-    spell: Spell,
-    node: Node,
-    bright: bool,
-) {
+
+fn sigil(assets: &AssetServer, spell: Spell, bright: bool) -> ImageNode {
     let mut image = ImageNode::new(assets.load(format!("ui/hud/sigil{}.png", spell as usize)));
     if !bright {
-        image.color = Color::srgba(0.6, 0.65, 0.72, 0.45);
+        image.color = Color::srgba(0.65, 0.7, 0.78, 0.55);
     }
-    p.spawn((image, node));
+    image
 }
+
+fn disk(center: Vec2, diameter: f32) -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        left: px(center.x - diameter / 2.),
+        top: px(center.y - diameter / 2.),
+        flex_direction: FlexDirection::Column,
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::Center,
+        border: UiRect::all(px(2)),
+        ..crate::hud::square(diameter)
+    }
+}
+
+fn wheel(
+    commands: &mut Commands,
+    assets: &AssetServer,
+    locale: &crate::i18n::Locale,
+    v: Status,
+    offset: Vec2,
+) {
+    use crate::{theme, vitals::text};
+    let font = assets.load("ui/menu/Lato-Bold.ttf");
+    let spell = v.hover.unwrap_or(v.spell);
+    let known = v.known[spell as usize];
+    let color = if known { spell.color() } else { theme::MUTED };
+    let center = Vec2::splat(CENTER);
+    commands
+        .spawn((
+            Dial,
+            GlobalZIndex(90),
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(18),
+                bottom: px(92),
+                ..crate::hud::square(CENTER * 2.)
+            },
+            BorderRadius::MAX,
+            BackgroundColor(theme::GLASS),
+            BoxShadow::new(Color::BLACK.with_alpha(0.42), px(0), px(4), px(3), px(16)),
+        ))
+        .with_children(|p| {
+            p.spawn((
+                disk(center, 218.),
+                BorderRadius::MAX,
+                BorderColor::all(theme::LINE),
+            ));
+            p.spawn((
+                disk(center, 120.),
+                BorderRadius::MAX,
+                BorderColor::all(color.with_alpha(0.65)),
+                BackgroundColor(theme::INSET),
+                BoxShadow::new(color.with_alpha(0.2), px(0), px(0), px(0), px(16)),
+            ))
+            .with_children(|core| {
+                text(core, &font, locale.text(spell.key()), 20., color);
+                if known {
+                    text(
+                        core,
+                        &font,
+                        format!("{} MP", spell.cost()),
+                        16.,
+                        if v.ready { theme::CREAM } else { theme::DANGER },
+                    );
+                    let seconds = if v.remaining == 0 {
+                        spell.cooldown()
+                    } else {
+                        v.remaining as f32 * 0.1
+                    };
+                    text(
+                        core,
+                        &font,
+                        format!("{} s", locale.decimal(seconds, 1)),
+                        14.,
+                        theme::MUTED,
+                    );
+                } else {
+                    text(
+                        core,
+                        &font,
+                        format!("{} {}", locale.text("hud.level"), spell.level()),
+                        14.,
+                        theme::CREAM,
+                    );
+                    text(core, &font, spell.requirements(), 13., theme::MUTED);
+                }
+            });
+            for (a, dir) in Spell::ALL
+                .into_iter()
+                .zip([Vec2::NEG_Y, Vec2::X, Vec2::Y, Vec2::NEG_X])
+            {
+                let bright = v.known[a as usize];
+                let selected = spell == a;
+                let tint = if bright { a.color() } else { theme::MUTED };
+                p.spawn((
+                    disk(center + dir * 110., 92.),
+                    BorderRadius::MAX,
+                    BackgroundColor(if selected { theme::STEEL } else { theme::PANEL }),
+                    BorderColor::all(if selected { tint } else { theme::LINE }),
+                    BoxShadow::new(
+                        if selected {
+                            tint.with_alpha(0.44)
+                        } else {
+                            Color::NONE
+                        },
+                        px(0),
+                        px(0),
+                        px(1),
+                        px(12),
+                    ),
+                ))
+                .with_children(|slot| {
+                    slot.spawn((sigil(assets, a, bright), crate::hud::square(38.)));
+                    text(
+                        slot,
+                        &font,
+                        locale.text(a.key()),
+                        15.,
+                        if selected || !bright {
+                            tint
+                        } else {
+                            theme::CREAM
+                        },
+                    );
+                });
+            }
+            if v.hover.is_some() {
+                let pos = pointer_pos(offset);
+                p.spawn((
+                    Pointer,
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: px(pos.x),
+                        top: px(pos.y),
+                        ..crate::hud::square(10.)
+                    },
+                    BackgroundColor(color),
+                    BorderRadius::MAX,
+                    BoxShadow::new(color.with_alpha(0.65), px(0), px(0), px(1), px(6)),
+                ));
+            }
+            p.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    bottom: px(2. * CENTER + 6.),
+                    width: percent(100),
+                    padding: UiRect::axes(px(10), px(8)),
+                    justify_content: JustifyContent::Center,
+                    border: UiRect::all(px(1)),
+                    ..default()
+                },
+                crate::hud::plate(),
+            ))
+            .with_child((
+                Text::new(locale.text(&format!("{}_hint", spell.key()))),
+                TextFont {
+                    font,
+                    font_size: 15.,
+                    ..default()
+                },
+                TextLayout::new_with_justify(Justify::Center),
+                TextColor(theme::CREAM),
+            ));
+        });
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn hud(
     menu: Res<crate::menu::Menu>,
@@ -239,28 +365,18 @@ pub fn hud(
     s: Res<Session>,
     cursor: Single<&CursorOptions>,
     w: Res<Wheel>,
-    ui: (
-        Res<AssetServer>,
-        Res<crate::Controls>,
-        Res<crate::i18n::Locale>,
-    ),
+    assets: Res<AssetServer>,
+    locale: Res<crate::i18n::Locale>,
     mut cache: Local<Option<Status>>,
     roots: Query<Entity, With<Dial>>,
-    mut frames: Query<(&Frames, &mut ImageNode)>,
-    mut details: Query<(&Detail, &mut Text)>,
 ) {
-    let (assets, controls, locale) = ui;
+    use crate::{theme, vitals};
     let m = &s.encounter.magic;
-    let spell = s.stats.spell;
     let hover = w.open.then(|| w.hovered()).flatten();
-    let shown = hover.unwrap_or(spell);
-    let state = (!menu.hide_hud
-        && !s.menu
-        && !s.stats.creative
-        && (w.open || spell.unlocked(&s.stats))
-        && (!cursor.visible || w.preview))
-        .then_some(Status {
-            spell,
+    let shown = hover.unwrap_or(s.stats.spell);
+    let state = (!menu.hide_hud && !s.menu && !s.stats.creative && (!cursor.visible || w.preview))
+        .then(|| Status {
+            spell: s.stats.spell,
             hover,
             open: w.open,
             known: Spell::ALL.map(|a| a.unlocked(&s.stats)),
@@ -268,43 +384,9 @@ pub fn hud(
             remaining: (m.cooldowns[shown as usize] * 10.).ceil() as u32,
             light: m.light.ceil() as u32,
             ward: m.ward.ceil() as u32,
+            legacy: s.stats.legacy_terrain,
         });
-    if *cache == state && !locale.is_changed() && !controls.is_changed() {
-        return;
-    }
-    let frame = hover.map_or(0, |spell| spell as usize + 1);
-    let info = |v: Status| {
-        if !v.known[shown as usize] {
-            shown.requirements()
-        } else if v.remaining > 0 {
-            format!("{:.1} s", v.remaining as f32 / 10.)
-        } else {
-            format!("{} MP  ·  {} s", shown.cost(), shown.cooldown())
-        }
-    };
-    if let (Some(old), Some(v)) = (*cache, state)
-        && old.open
-        && v.open
-        && old.known == v.known
-        && old.spell == v.spell
-        && !locale.is_changed()
-        && !controls.is_changed()
-        && let Ok((frames, mut image)) = frames.single_mut()
-    {
-        if old.hover != v.hover {
-            image.image = frames.0[frame].clone();
-        }
-        for (detail, mut text) in &mut details {
-            let value = match detail {
-                Detail::Name => locale.text(shown.key()).to_string(),
-                Detail::Info => info(v),
-                Detail::Hint => locale.text(&format!("{}_hint", shown.key())).to_string(),
-            };
-            if text.0 != value {
-                text.0 = value;
-            }
-        }
-        *cache = state;
+    if *cache == state && !locale.is_changed() {
         return;
     }
     *cache = state;
@@ -312,155 +394,56 @@ pub fn hud(
         commands.entity(id).despawn();
     }
     let Some(v) = state else { return };
-    let timer = format!("{:.1} s", v.remaining as f32 / 10.);
-    let font = &*assets;
+    let font = assets.load("ui/menu/Lato-Bold.ttf");
     if v.open {
-        commands
-            .spawn((
-                Dial,
-                GlobalZIndex(90),
-                Node {
-                    width: percent(100),
-                    height: percent(100),
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::Center,
-                    ..default()
-                },
-                BackgroundColor(crate::theme::SCRIM),
-            ))
-            .with_children(|p| {
-                let frames = Frames(std::array::from_fn(|i| {
-                    assets.load(format!("ui/hud/wheel{i}.png"))
-                }));
-                p.spawn((
-                    ImageNode::new(frames.0[frame].clone()),
-                    frames,
-                    Node {
-                        width: px(380),
-                        height: px(380),
-                        ..default()
-                    },
-                ))
-                .with_children(|p| {
-                    for (i, (x, y)) in [(190., 65.), (315., 190.), (190., 315.), (65., 190.)]
-                        .into_iter()
-                        .enumerate()
-                    {
-                        let a = Spell::ALL[i];
-                        let known = v.known[i];
-                        icon(p, font, a, rect(x - 21., y - 38., 42., 42.), known);
-                        label(
-                            p,
-                            font,
-                            rect(x - 57., y + 4., 114., 20.),
-                            locale.text(a.key()),
-                            16.,
-                            if known && a == v.spell {
-                                GOLD
-                            } else {
-                                Color::WHITE
-                            },
-                        );
-                        let cost = if known {
-                            format!("{} MP", a.cost())
-                        } else {
-                            a.requirements()
-                        };
-                        label(
-                            p,
-                            font,
-                            rect(x - 54., y + 24., 108., 18.),
-                            cost,
-                            13.,
-                            SILVER,
-                        );
-                    }
-                    let info = info(v);
-                    labelled(
-                        p,
-                        font,
-                        rect(124., 159., 132., 32.),
-                        locale.text(shown.key()),
-                        20.,
-                        GOLD,
-                        Detail::Name,
-                    );
-                    labelled(
-                        p,
-                        font,
-                        rect(126., 192., 128., 26.),
-                        info,
-                        14.,
-                        SILVER,
-                        Detail::Info,
-                    );
-                    for mut panel in [rect(46., -43., 288., 39.), rect(-90., 384., 560., 60.)] {
-                        panel.border = UiRect::all(px(1));
-                        p.spawn((panel, crate::hud::plate()));
-                    }
-                    label(
-                        p,
-                        font,
-                        rect(-75., -38., 530., 32.),
-                        locale.text("magic.title"),
-                        23.,
-                        GOLD,
-                    );
-                    labelled(
-                        p,
-                        font,
-                        rect(-90., 386., 560., 25.),
-                        locale.text(&format!("{}_hint", shown.key())),
-                        17.,
-                        Color::WHITE,
-                        Detail::Hint,
-                    );
-                    label(
-                        p,
-                        font,
-                        rect(-90., 414., 560., 24.),
-                        locale.text("magic.choose"),
-                        15.,
-                        GOLD,
-                    );
-                });
-            });
-        return;
+        wheel(&mut commands, &assets, &locale, v, w.offset);
     }
-    // Keep the selected-spell badge in the lower-left HUD area, clear of the minimap.
-    let mut badge = rect(18., 0., 76., 76.);
-    badge.top = Val::Auto;
-    badge.bottom = px(76.);
+    let known = v.known[shown as usize];
+    let (label, amount, color) = if !known {
+        ("—".to_owned(), 0., theme::MUTED)
+    } else if v.remaining > 0 {
+        let seconds = v.remaining as f32 * 0.1;
+        (
+            format!("{} s", locale.decimal(seconds, 1)),
+            1. - seconds / shown.cooldown(),
+            shown.color(),
+        )
+    } else {
+        (
+            format!("{} MP", shown.cost()),
+            1.,
+            if v.ready {
+                shown.color()
+            } else {
+                theme::DANGER
+            },
+        )
+    };
     commands
         .spawn((
             Dial,
-            badge,
-            ImageNode::new(assets.load("ui/hud/medallion.png")),
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(if v.legacy {
+                    18.
+                } else {
+                    18. + vitals::ORB_STEP * 2.
+                }),
+                bottom: px(16),
+                ..default()
+            },
         ))
-        .with_children(|p| {
-            icon(
-                p,
-                font,
-                spell,
-                rect(16., 10., 44., 44.),
-                v.ready && v.remaining == 0,
+        .with_children(|slot| {
+            vitals::orb(
+                slot,
+                &font,
+                sigil(&assets, shown, known && v.ready && v.remaining == 0),
+                &label,
+                amount,
+                color,
             );
-            if v.remaining > 0 {
-                label(p, font, rect(0., 18., 76., 24.), timer, 19., Color::WHITE);
-            }
-            let key = controls.label(crate::Key::Heal, &locale);
-            let width = (key.len() as f32 * 9. + 16.).max(32.);
-            let mut tab = rect(38. - width / 2., 55., width, 22.);
-            tab.border = UiRect::all(px(1));
-            p.spawn((
-                tab,
-                BorderRadius::all(px(8)),
-                BackgroundColor(crate::theme::PANEL),
-                BorderColor::all(GOLD),
-            ))
-            .with_children(|q| label(q, font, rect(0., 0., width - 2., 20.), key, 15., GOLD));
         });
-    let mut bottom = 106.;
+    let mut bottom = 16.;
     for (spell, seconds) in [(Spell::Lantern, v.light), (Spell::Ward, v.ward)] {
         if seconds == 0 {
             continue;
@@ -472,33 +455,21 @@ pub fn hud(
                     position_type: PositionType::Absolute,
                     right: px(18),
                     bottom: px(bottom),
-                    width: px(158),
-                    height: px(44),
+                    height: px(40),
+                    column_gap: px(8),
+                    align_items: AlignItems::Center,
+                    padding: UiRect::horizontal(px(10)),
                     border: UiRect::all(px(1)),
                     ..default()
                 },
                 crate::hud::plate(),
             ))
-            .with_children(|p| {
-                icon(p, font, spell, rect(7., 5., 32., 32.), true);
-                label(
-                    p,
-                    font,
-                    rect(40., 2., 108., 19.),
-                    locale.text(spell.key()),
-                    15.,
-                    crate::theme::CREAM,
-                );
-                label(
-                    p,
-                    font,
-                    rect(40., 21., 108., 18.),
-                    format!("{seconds} s"),
-                    14.,
-                    GOLD,
-                );
+            .with_children(|row| {
+                row.spawn((sigil(&assets, spell, true), crate::hud::square(27.)));
+                vitals::text(row, &font, locale.text(spell.key()), 15., theme::CREAM);
+                vitals::text(row, &font, format!("{seconds} s"), 15., spell.color());
             });
-        bottom += 48.;
+        bottom += 45.;
     }
 }
 
