@@ -11,6 +11,10 @@ pub(super) const SAVE_VERSION: u8 = 18;
 #[serde(deny_unknown_fields)]
 pub(super) struct Save {
     pub(super) version: u8,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) shared: bool,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(super) guests: std::collections::BTreeMap<u64, server::Profile>,
     #[serde(default)]
     pub(super) scaling_xp: bool,
     #[serde(default)]
@@ -19,9 +23,21 @@ pub(super) struct Save {
     pub(super) ranges: bool,
     #[serde(default)]
     pub(super) highlands: bool,
+    #[serde(default)]
+    pub(super) wide_biomes: bool,
+    #[serde(default)]
+    pub(super) lush_meadows: bool,
+    #[serde(default)]
+    pub(super) wild_spawn: bool,
     pub(super) forest: crate::world::Forest,
     pub(super) depleted: Vec<[i32; 3]>,
     pub(super) chests: Vec<([i32; 3], Chest)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) hearths: Vec<([i32; 3], camp::Hearth)>,
+    #[serde(default)]
+    pub(super) navigation: navigation::Navigation,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) explored: exploration::Survey,
     pub(super) stats: Stats,
     pub(super) pos: [f32; 3],
     pub(super) player: Player,
@@ -68,19 +84,10 @@ impl Save {
             save.stats.xp = Stats::migrate_flat_xp(old);
             save.scaling_xp = true;
         }
-        let pools = save.stats.pools();
         let eye = Vec3::from_array(save.pos);
         let bad = || io::Error::other("Nieprawidlowy zapis");
         if save.version != SAVE_VERSION
-            || save.stats.spell.level() > save.stats.level()
-            || !save.stats.valid_training()
-            || !save.stats.needs.valid()
-            || !save.stats.pack.valid()
-            || save.stats.guard >= 100
-            || !save.stats.gear.valid()
-            || save.stats.selected >= DIGITS.len()
-            || !(1..=pools.hp).contains(&save.stats.hp)
-            || !(0.0..=pools.mp as f32).contains(&save.stats.mana.0)
+            || !save.stats.valid_character()
             || !eye.is_finite()
             || !(MIN_Y as f32..=MAX_Y as f32 + 4.).contains(&eye.y)
             || !save.player.valid()
@@ -100,13 +107,27 @@ impl Save {
         }
         let mut world = World::generate(save.stats.seed, settings);
         use crate::world::Generator;
-        world.generator = match (save.biomes, save.ranges, save.highlands) {
-            (false, false, false) => Generator::Legacy,
-            (true, false, false) => Generator::Biomes,
-            (true, true, false) => Generator::Ranges,
-            (true, true, true) => Generator::Highlands,
+        world.generator = match (
+            save.biomes,
+            save.ranges,
+            save.highlands,
+            save.wide_biomes,
+            save.lush_meadows,
+        ) {
+            (false, false, false, false, false) => Generator::Legacy,
+            (true, false, false, false, false) => Generator::Biomes,
+            (true, true, false, false, false) => Generator::Ranges,
+            (true, true, true, false, false) => Generator::Highlands,
+            (true, true, true, true, false) => Generator::BroadOriginal,
+            (true, true, true, true, true) => Generator::Broad,
             _ => return Err(bad()),
         };
+        if save.wild_spawn {
+            if world.generator != Generator::Broad {
+                return Err(bad());
+            }
+            world.generator = Generator::Wild;
+        }
         save.stats.legacy_terrain = world.generator == Generator::Legacy;
         if save.stats.legacy_terrain {
             save.stats.needs = default();
@@ -172,11 +193,35 @@ impl Save {
                 return Err(bad());
             }
         }
+        if !save.navigation.valid(&world)
+            || save.hearths.len() > camp::MAX_ACTIVE
+            || !exploration::Exploration::valid(settings, &save.explored)
+        {
+            return Err(bad());
+        }
+        for &(xyz, hearth) in &save.hearths {
+            let pos = IVec3::from_array(xyz);
+            if settings.canonical(pos) != Some(pos)
+                || !world.editable(pos)
+                || world.block(pos) != Some(Block::Hearth)
+                || !seen.insert(xyz)
+                || !hearth.valid()
+            {
+                return Err(bad());
+            }
+        }
         world.forest = std::mem::take(&mut save.forest);
         for tree in &mut world.forest.down {
             tree.settle();
         }
-        if !world.valid_forest() || !save.stats.valid_crops(&world) {
+        if save.guests.len() > server::MAX_PROFILES
+            || save
+                .guests
+                .iter()
+                .any(|(id, profile)| *id == 0 || !profile.valid(&world, &save.stats))
+            || !world.valid_forest()
+            || !save.stats.valid_crops(&world)
+        {
             return Err(bad());
         }
         Ok((save, world))
@@ -224,18 +269,30 @@ impl Session {
     ) -> Save {
         Save {
             version: SAVE_VERSION,
+            shared: self.shared,
+            guests: self.guests.clone(),
             scaling_xp: true,
             biomes: world.generator != crate::world::Generator::Legacy,
             ranges: world.generator.ranges(),
-            highlands: world.generator == crate::world::Generator::Highlands,
+            highlands: world.generator.highlands(),
+            wide_biomes: world.generator.wide_biomes(),
+            lush_meadows: world.generator.lush_meadows(),
+            wild_spawn: world.generator == crate::world::Generator::Wild,
             forest: world.forest.clone(),
             depleted: world.depleted.iter().map(|p| p.to_array()).collect(),
+            hearths: self
+                .hearths
+                .iter()
+                .map(|(p, h)| (p.to_array(), *h))
+                .collect(),
             chests: self
                 .chests
                 .iter()
                 .filter(|(_, c)| c.used() > 0)
                 .map(|(pos, c)| (pos.to_array(), *c))
                 .collect(),
+            navigation: self.navigation,
+            explored: self.exploration.snapshot(),
             settings: world.settings,
             stats: self.stats.clone(),
             pos: eye.to_array(),

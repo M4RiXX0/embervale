@@ -7,11 +7,15 @@ use std::sync::OnceLock;
 #[serde(deny_unknown_fields)]
 struct Balance {
     idle_minutes: (f64, f64),
+    sleep_rate: f64,
     per_stamina: (f64, f64),
     per_mana: (f64, f64),
     per_hp: (f64, f64),
     raspberry: (f64, f64),
     blueberry: (f64, f64),
+    roast: (f64, f64),
+    grilled_fish: (f64, f64),
+    trail_meal: (f64, f64),
     drink: f64,
     heal_interval: f64,
     hunger_interval: f64,
@@ -33,6 +37,12 @@ fn balance() -> &'static Balance {
             .flat_map(|(a, b)| [a, b])
             .chain([b.drink])
             .all(|n| n > 0. && n <= 100.)
+                && (0.0..=1.0).contains(&b.sleep_rate)
+                && [b.roast, b.grilled_fish, b.trail_meal]
+                    .into_iter()
+                    .all(|(food, water)| {
+                        (1.0..=100.0).contains(&food) && (0.0..=100.0).contains(&water)
+                    })
                 && [
                     b.idle_minutes.0,
                     b.idle_minutes.1,
@@ -93,6 +103,16 @@ impl Needs {
         self.satiety = (self.satiety - food * amount).max(0.);
         self.hydration = (self.hydration - water * amount).max(0.);
     }
+    pub(super) fn rest(&mut self, seconds: f32) -> bool {
+        let idle = balance().idle_minutes;
+        let minutes = f64::from(seconds) / 60. * balance().sleep_rate;
+        let (food, water) = (100. / idle.0 * minutes, 100. / idle.1 * minutes);
+        if self.satiety <= food || self.hydration <= water {
+            return false;
+        }
+        self.spend((food, water), 1.);
+        true
+    }
     pub(super) fn exert(&mut self, spent: f32) {
         self.spend(balance().per_stamina, spent.into());
     }
@@ -135,20 +155,42 @@ impl Stats {
         }
     }
 
-    pub fn eat_berries(&mut self) -> &'static str {
+    pub fn nutrition(block: Block) -> Option<(f64, f64)> {
         let b = balance();
-        let (food, water) = match self.at(self.selected) {
-            Some(Block::Raspberry) => b.raspberry,
-            Some(Block::Blueberry) => b.blueberry,
-            _ => return "crop.select",
+        Some(match block {
+            Block::Raspberry => b.raspberry,
+            Block::Blueberry => b.blueberry,
+            Block::Roast => b.roast,
+            Block::GrilledFish => b.grilled_fish,
+            Block::TrailMeal => b.trail_meal,
+            Block::FullWaterskin => (0., b.drink),
+            _ => return None,
+        })
+    }
+
+    pub fn eat(&mut self) -> &'static str {
+        let Some(item) = self.at(self.selected).filter(|b| b.food()) else {
+            return "crop.select";
         };
-        if self.creative || self.needs.lowest() >= Needs::FULL {
-            return "biome.full";
+        let (food, water) = Self::nutrition(item).expect("food has nutrition");
+        if self.creative
+            || (self.needs.satiety >= Needs::FULL
+                && (water == 0. || self.needs.hydration >= Needs::FULL))
+        {
+            return if water == 0. {
+                "camp.full"
+            } else {
+                "biome.full"
+            };
         }
         self.pack.remove(self.selected, 1);
         self.needs.satiety = (self.needs.satiety + food).min(100.);
         self.needs.hydration = (self.needs.hydration + water).min(100.);
-        "biome.snack"
+        if matches!(item, Block::Blueberry | Block::Raspberry) {
+            "biome.snack"
+        } else {
+            "camp.ate"
+        }
     }
 
     pub fn drink(&mut self) -> &'static str {

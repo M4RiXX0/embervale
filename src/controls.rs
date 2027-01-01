@@ -26,10 +26,11 @@ pub enum CommandKey {
     Map,
     Hud,
     Drink,
+    View,
 }
 use CommandKey::*;
 use KeyCode::*;
-pub const ACTIONS: [(CommandKey, &str, KeyCode); 23] = [
+pub const ACTIONS: [(CommandKey, &str, KeyCode); 24] = [
     (Forward, "controls.forward", KeyW),
     (Back, "controls.back", KeyS),
     (Left, "controls.left", KeyA),
@@ -44,7 +45,7 @@ pub const ACTIONS: [(CommandKey, &str, KeyCode); 23] = [
     (Sun, "controls.sun", KeyT),
     (Earlier, "controls.earlier", ArrowLeft),
     (Later, "controls.later", ArrowRight),
-    (Save, "controls.save", F5),
+    (Save, "controls.save", F6),
     (Debug, "controls.debug", F3),
     (Throw, "controls.throw", KeyQ),
     (Heal, "controls.heal", KeyR),
@@ -53,6 +54,7 @@ pub const ACTIONS: [(CommandKey, &str, KeyCode); 23] = [
     (Map, "controls.map", KeyM),
     (Hud, "controls.hud", F1),
     (Drink, "controls.drink", KeyG),
+    (View, "controls.view", F5),
 ];
 
 // Store stable physical key names, not platform-specific scan codes.
@@ -104,7 +106,6 @@ const KEYS: &[KeyCode] = &[
     F8,
     F9,
     F10,
-    F11,
     F12,
     Home,
     End,
@@ -208,7 +209,9 @@ impl Controls {
         ron::to_string(&self.0.map(|k| format!("{k:?}"))).map_err(io::Error::other)
     }
     fn decode(text: &str) -> Option<Self> {
-        let names = if let Ok(names) = ron::from_str::<[String; ACTIONS.len()]>(text) {
+        let mut names = if let Ok(names) = ron::from_str::<[String; ACTIONS.len()]>(text) {
+            names.to_vec()
+        } else if let Ok(names) = ron::from_str::<[String; 23]>(text) {
             names.to_vec()
         } else if let Ok(names) = ron::from_str::<[String; 22]>(text) {
             names.to_vec()
@@ -221,9 +224,31 @@ impl Controls {
         } else {
             ron::from_str::<[String; 16]>(text).ok()?.to_vec()
         };
+        // Move only the previous default save binding. A custom F5 or F6
+        // belongs to its owner. The new action then gets an unused key.
+        if names.len() < ACTIONS.len()
+            && names[Save as usize] == "F5"
+            && !names.iter().any(|k| k == "F6")
+        {
+            names[Save as usize] = "F6".into();
+        }
         let mut result = Self::default();
         for (i, name) in names.iter().enumerate() {
-            let key = *KEYS.iter().find(|k| format!("{k:?}") == *name)?;
+            // F11 is reserved. Migrate just this binding, leaving all other user keys intact.
+            let key = if name == "F11" {
+                let available = |k: &KeyCode| {
+                    !result.0.contains(k)
+                        && !crate::game::DIGITS.contains(k)
+                        && !names.contains(&format!("{k:?}"))
+                };
+                if !names.contains(&format!("{:?}", result.0[i])) {
+                    result.0[i]
+                } else {
+                    *KEYS.iter().find(|k| available(k))?
+                }
+            } else {
+                *KEYS.iter().find(|k| format!("{k:?}") == *name)?
+            };
             if result.0[..i].contains(&key) {
                 return None;
             }
@@ -252,6 +277,38 @@ impl Controls {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn camera_takes_over_only_the_old_default_f5() {
+        let migrate = |keys: Controls| {
+            let old: [String; 23] = std::array::from_fn(|i| format!("{:?}", keys.0[i]));
+            Controls::decode(&ron::to_string(&old).unwrap()).unwrap()
+        };
+        let mut old = Controls::default();
+        old.0[Save as usize] = F5;
+        assert_eq!(migrate(old), Controls::default());
+        old.0[Bag as usize] = F6;
+        let kept = migrate(old);
+        assert_eq!(kept.0[Bag as usize], F6);
+        assert_eq!(kept.0[Save as usize], F5);
+        assert_ne!(kept.0[View as usize], F5);
+        old.0[Save as usize] = F8;
+        old.0[Bag as usize] = F5;
+        let custom = migrate(old);
+        assert_eq!(custom.0[Bag as usize], F5);
+        assert_eq!(custom.0[Save as usize], F8);
+        assert_eq!(Controls::decode(&custom.encode().unwrap()), Some(custom));
+    }
+    #[test]
+    fn fullscreen_key_is_reserved_without_losing_custom_bindings() {
+        let mut keys = Controls::default();
+        assert!(!keys.assign(Bag, F11));
+        keys.0[Bag as usize] = F11;
+        keys.0[Drink as usize] = KeyE;
+        let migrated = Controls::decode(&keys.encode().unwrap()).unwrap();
+        assert!(!migrated.0.contains(&F11));
+        assert_eq!(migrated.0[Drink as usize], KeyE);
+        assert_ne!(migrated.0[Bag as usize], KeyE);
+    }
     #[test]
     fn existing_shortcuts_survive_new_throw_key() {
         let mut keys = Controls::default();

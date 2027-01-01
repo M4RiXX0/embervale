@@ -4,16 +4,28 @@ Embervale korzysta z własnych rozszerzeń materiałów Bevy i shaderów WGSL. N
 zewnętrznych shader packów. Ustawienia grafiki zapisują wybrany wygląd, a parametry
 materiałów są aktualizowane dopiero po zastosowaniu zmian.
 
-## Wyświetlanie
+## Ekran
 
-W sekcji **Grafika → Obraz i wydajność** wybierz okno, pełny ekran bez ramek (rozdzielczość
-pulpitu) lub pełny ekran wyłączny (tryby monitora głównego lub wykrytego zastępczo).
-Wybierz rozdzielczość przyciskami −/+ i kliknij **Zastosuj**. **Alt+Enter** przełącza
-okno i pełny ekran bez ramek. Gdy zapisany tryb wyłączny jest niedostępny, gra
-używa trybu bez ramek. W sekcji **Styl shaderów** wybierz Naturalny, Vibrant lub Filmowy.
-Osobno ustawisz chmury i bloom. Opcje są częścią wbudowanego renderera, nie zewnętrznym
-pakietem shaderów. Dla słabszych komputerów wybierz Wydajność, wyłącz bloom i cienie
-oraz ogranicz zasięg widoku.
+Wybierz **Okno** lub **Pełny ekran**. **F11** i **Alt + Enter** przełączają
+tryb od razu, również z poziomu menu. Gra używa systemowego pełnego ekranu
+w rozdzielczości pulpitu na bieżącym monitorze. Rozmiar okna zmienisz
+przyciskami −/+ lub przeciągając jego krawędź. Po powrocie z pełnego ekranu
+gra przywraca poprzedni rozmiar obszaru gry.
+
+**Skala HUD** zmienia rozmiar pasków, celownika, napisów nad zwierzętami
+i elementów mapy. Zakres w menu wynosi 70–160% (`hud_percent`, domyślnie
+100%). Jeśli okno jest zbyt małe na wybraną skalę, gra zmniejsza interfejs
+na czas gry w tym oknie. Menu i ekwipunek dopasowują się oddzielnie.
+
+Stare wartości `Borderless` i `Exclusive` w `graphics.ron` wczytują się jako
+`Fullscreen`. Gra zachowuje pozostałe ustawienia, w tym zasięg. F11 jest
+zarezerwowany. Jeśli w starszym pliku przypisano go do innej czynności,
+gra przenosi tę czynność na wolny klawisz. Przy uruchomieniu w pełnym ekranie
+gra prosi system o główny ekran, bo okno nie ma jeszcze bieżącego monitora.
+
+W Linuksie domyślny dziennik pomija powtarzające się komunikaty
+`calloop::loop_logic` o zdarzeniu dla usuniętego źródła. Ustawienie
+`RUST_LOG` wyłącza ten filtr. Pozostałe ostrzeżenia są widoczne normalnie.
 
 ### Limit FPS
 
@@ -29,29 +41,66 @@ działa w trybie ciągłym.
 - **Vibrant** (domyślny) — mocniejsza saturacja, lekko podniesiony kontrast i cieplejsze światło.
 - **Filmowy** — bardziej stonowane kolory, wyższy kontrast i cieplejsze światło.
 
-Styl jest przekazywany do shaderów terenu i nieba przez uniformy `visuals`. Nie tworzy
-nowych materiałów dla każdego chunka i nie wymaga przebudowy geometrii.
+Styl zmienia parametry materiałów terenu, wody i nieba. Zmiana kolorów
+zachowuje istniejące siatki.
 
-## Niezależne efekty
+## Świat i cienie
 
-- **Chmury** są częścią własnego shadera nieba i pozostają widoczne niezależnie
-  od wybranego filtrowania cieni. Ich pokrycie można regulować w zakresie 0–100%.
-- **Filtrowanie cieni** wybiera sprzętowe filtrowanie 2×2 albo filtrowanie Gaussian.
-  Obie opcje używają tego samego nieba.
-- **Mgła dystansowa** ma osobny przełącznik. Narasta od 78% do 96% zasięgu widoku.
-- **Bloom** jest niezależny od nieba, mgły i jakości obrazu.
-- **Jakość obrazu** steruje MSAA i rozdzielczością map cieni. **Cienie** można wyłączyć
-  niezależnie.
+Domyślny zasięg widoku to 16 chunków. Zasięg cieni można ustawić między 20%
+a 100% promienia widoku. Domyślnie to 100%, czyli 256 bloków przy 16 chunkach
+i 320 przy 20. Zmiana pola widzenia pozostawia wybrany zasięg. Kaskady
+zachodzą na siebie, a cień na terenie stopniowo zanika w ostatnich 24% promienia.
 
-| Profil | MSAA | Kaskady cieni | Mapa cieni | Maks. zasięg cieni |
-| --- | --- | --- | --- | --- |
-| Wydajność (domyślny) | wyłączone | 2 | 1024 px | 72 bloki |
-| Jakość | 4× | 4 | 2048 px | 100 bloków |
+| Profil | Wygładzanie Auto | Kaskady | Mapa cieni Auto |
+| --- | --- | --- | --- |
+| Wydajność (domyślny) | wyłączone | 3 | 1024 px |
+| Jakość | MSAA 4× | 4 | 2048 px |
 
-Zasięg cieni ogranicza też zasięg terenu. W profilu Wydajność szerokie pole
-widzenia zmniejsza zasięg cieni do około 40 bloków przy 100°. Obliczenia
-znajdują się w `src/lighting.rs::cascades`. W `graphics.ron` pole `light_fx`
-oznacza filtr sprzętowy (`true`) albo Gaussian (`false`).
+- Wygładzanie i rozdzielczość mapy można ustawić ręcznie niezależnie od profilu.
+  Dostępne rozmiary to 1024, 2048 i 4096 px na kaskadę.
+- **Filtrowanie cieni** wybiera filtr sprzętowy 2×2 (`light_fx: true`) lub Gaussian.
+  Ruchome cienie chmur mają osobny przełącznik. Przy każdej kaskadzie gra
+  sprawdza, czy cień obiektu może sięgnąć kadru. Test obejmuje również
+  obiekty stojące za graczem i zapas na filtrowanie cieni.
+- **Mgła dystansowa** narasta od 78% do 96% zasięgu. Na terenie i wodzie liczy
+  się dystans w poziomie, więc ze szczytu widać dolinę pod graczem.
+- Poświata **Bloom** ma osobny przełącznik.
+
+Do ustalenia orientacji cieni służy stała oś prostopadła do płaszczyzny
+orbity. Przy przejściu przez zenit oś się nie odwraca. Gra kompensuje ruch
+siatki cieni wywołany obrotem słońca wokół środka świata. W mapie cieni
+prześwity między liśćmi korzystają z filtrowania liniowego.
+
+## Natura
+
+- `plant_distance` wyznacza 25–100% zasięgu widoku. Domyślnie jest to
+  100%. Blisko gracza widać skrzyżowane źdźbła i liście. W oddali jeden
+  wielokąt na roślinę obraca się w kierunku kamery. Przy końcu zasięgu
+  rośliny stopniowo znikają. Patyki i kamienie widać z bliska.
+- `wind_strength` reguluje amplitudę kołysania od 0 do 200% niezależnie od
+  prędkości chmur. Wiatr porusza wierzchołkami. Korzenie pozostają w miejscu.
+- `ground_cover` włącza dodatkowe krótkie źdźbła. Gra omija polanę pod
+  fundament, zajęte pola i kolumny zmienione przez gracza.
+- `plant_shadows` włącza cienie bliskich roślin. Oba przełączniki są domyślnie
+  włączone. Cienie koron drzew zależą od ustawień ogólnych.
+
+## Niebo
+
+Chmury tworzą ruchomą warstwę o grubości 58 bloków. Wybierz dolną granicę
+od Y = 60 do Y = 320 (domyślnie 120), pokrycie 0–100% i prędkość wiatru
+0–300%. Przy zerowej prędkości chmury zatrzymują się. Można je całkiem
+wyłączyć. Słońce rozjaśnia brzegi chmur i zmienia ich kolor w ciągu dnia.
+
+`src/clouds.rs` przygotowuje gęstość i oświetlenie w teksturze 3D.
+`assets/shaders/clouds.wgsl` całkuje gęstość od wejścia w warstwę do
+przecięcia ze zboczem, taflą wody albo końca warstwy. Jakość niska, średnia
+i wysoka wyznacza limit odpowiednio 10, 18 i 36 kroków. Promień kończy się
+wcześniej w gęstych partiach. Tafla wody odbija uproszczony obraz tego
+samego pola gęstości. Chmury są zjawiskiem optycznym bez kolizji.
+
+Paleniska korzystają ze wspólnych 24 klatek animacji płomieni i iskier.
+Cztery najbliższe ogniska rozświetlają teren w promieniu sześciu bloków.
+To lokalne światło jest uproszczone i nie tworzy osobnych map cieni.
 
 ## Renderowanie terenu
 
@@ -59,10 +108,13 @@ oznacza filtr sprzętowy (`true`) albo Gaussian (`false`).
   Na stokach porównuje ją z sąsiednimi kolumnami, żeby na stromych krawędziach
   odsłonić skały i ograniczyć grubość śniegu. Układ warstw geologicznych
   jest wspólny dla obu poziomów szczegółowości, kolizji i mapy.
-- Chunki mają rozmiar 16 × 16, a promień widoku wynosi 2–24 chunki (domyślnie 8 przy braku ustawień).
+- Chunki mają rozmiar 16 × 16, a promień widoku wynosi 2–32 chunki (domyślnie 16 przy braku ustawień).
   Renderer pomija odległe narożniki
-  kwadratu, zachowując zapas na ruch w obrębie chunka. Kolory są pakowane
-  do RGBA8, a indeksy do 16 bitów, jeśli pozwala na to liczba wierzchołków.
+  kwadratu, zachowując zapas na ruch w obrębie chunka. Wierzchołek terenu
+  zajmuje 24 bajty. Pozycja ma trzy składowe f32, normalna i kolor po 4 bajty,
+  a UV dwie znormalizowane składowe 16-bitowe. Indeksy mają 16 bitów, jeśli
+  pozwala na to liczba wierzchołków. Ściany poniżej Y = −68 trafiają
+  do osobnej siatki poza przebiegiem cieni słonecznych.
   Siatki powstają w tle (`AsyncComputeTaskPool`), zaczynając od najbliższych,
   i są współdzielone między kopiami tego samego fragmentu w pętli. Zadanie
   otrzymuje ziarno, parametry i zmiany w obszarze 18 × 18 (z marginesem na AO).

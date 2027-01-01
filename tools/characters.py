@@ -23,6 +23,8 @@ def surface(name, material, slot):
             elif material == "wood":
                 grain = (x + (y//8 + x//16) % 3) % 16
                 v = 158 if grain == 0 else 255 if grain == 1 else 216 + grain*2
+            elif material == "leather":
+                v = 229 + ((x//3 + y//5) * 7) % 17 - rng.randrange(22)
             elif material == "iron":
                 v = 212 + (x+y//2) % 28 + (18 if (x+y//2)%28 < 5 else 0)
             else:
@@ -43,7 +45,18 @@ def surface(name, material, slot):
         for y in ([9, 47, 55] if slot == 0 else [5, 54, 60]):
             d.line((0, y, 63, y), 139, 2)
             d.line((0, y-1, 63, y-1), 255)
-        if material in ("wood", "iron"):
+        if material == "leather":
+            for x in (11, 51):
+                d.line((x, 0, x, 63), 163)
+                for y in range(2, 63, 5):
+                    d.line((x-2, y, x+2, y+2), 255)
+            for x in range(1,63,4):
+                d.line((x,8,x+1,rng.randint(10,14)), 249)
+            if slot == 1:
+                for y in range(18,49,7):
+                    d.line((27,y,36,y+5), 138, 3)
+                    d.line((27,y+5,36,y), 255, 2)
+        elif material in ("wood", "iron"):
             for x in (9, 54):
                 for y in (11, 48):
                     d.rectangle((x-2, y-2, x+2, y+2), 123)
@@ -68,6 +81,6 @@ surface("skin", "skin", None)
 surface("linen", "cloth", None)
 surface("hair", "hair", None)
 surface("sleeve", "cloth", 0)
-for layer in ("cloth", "wood", "iron"):
+for layer in ("cloth", "wood", "iron", "leather"):
     for slot, section in enumerate(("head", "chest", "legs", "feet")):
         surface(f"{layer}_{section}", layer, slot)

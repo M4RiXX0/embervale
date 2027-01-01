@@ -1,12 +1,18 @@
 //! Player state and session lifecycle. File format concerns belong to save.
+pub mod camp;
 mod gear;
+pub mod workshop;
 pub use gear::{Gear, Layer};
+pub mod exploration;
+pub mod inventory;
+pub mod navigation;
 mod needs;
 mod progression;
 pub use needs::Needs;
 mod training;
 pub use training::{Discipline, Training};
 mod save;
+pub mod server;
 use crate::pack::Chest;
 use crate::{
     lighting::SolarTime,
@@ -120,13 +126,25 @@ impl Default for Mana {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Attack {
     pub damage: u8,
     pub seconds: f32,
 }
 
 impl Stats {
+    pub(super) fn valid_character(&self) -> bool {
+        let pools = self.pools();
+        self.spell.level() <= self.level()
+            && self.valid_training()
+            && self.needs.valid()
+            && self.pack.valid()
+            && self.gear.valid()
+            && self.guard < 100
+            && self.selected < DIGITS.len()
+            && (1..=pools.hp).contains(&self.hp)
+            && (0.0..=pools.mp as f32).contains(&self.mana.0)
+    }
     // All item previews and the actual strike use the same bonuses and timings.
     pub fn attack(&self, weapon: Option<(usize, bool)>) -> Attack {
         let (base, seconds) = weapon.map_or((1, 0.4), |(i, basic)| {
@@ -193,8 +211,21 @@ impl Stats {
     }
     pub fn required(b: Block) -> Option<usize> {
         match b {
-            b if b.rock() || matches!(b, Block::Sandstone | Block::Bricks) => Some(0),
-            b if b.log() || b.fallen() || matches!(b, Block::Planks | Block::Chest) => Some(1),
+            b if b.rock()
+                || matches!(
+                    b,
+                    Block::Sandstone | Block::Bricks | Block::Hearth | Block::Armorer
+                ) =>
+            {
+                Some(0)
+            }
+            b if b.log()
+                || b.fallen()
+                || matches!(b, Block::Planks | Block::Chest | Block::ToolBench) =>
+            {
+                Some(1)
+            }
+            Block::Bush | Block::RaspberryBush | Block::BlueberryBush => Some(4),
             _ => None,
         }
     }
@@ -206,6 +237,13 @@ impl Stats {
             _ => Self::required(b)?,
         };
         (self.uses(i) > 0).then_some(i)
+    }
+    pub fn mining_drop(&self, world: &World, p: IVec3, block: Block) -> Block {
+        if block == Block::Grass && self.tool(block) != Some(2) {
+            Block::Dirt
+        } else {
+            world.single_drop(p, block)
+        }
     }
     pub fn can_mine(&self, b: Block) -> bool {
         b != Block::Bedrock
@@ -262,9 +300,15 @@ impl Stats {
 
 #[derive(Resource, Default)]
 pub struct Session {
+    pub shared: bool,
+    pub remote: bool,
+    pub guests: std::collections::BTreeMap<u64, server::Profile>,
     pub title: String,
     pub file: std::path::PathBuf,
     pub chests: std::collections::HashMap<IVec3, Chest>,
+    pub hearths: std::collections::HashMap<IVec3, camp::Hearth>,
+    pub navigation: navigation::Navigation,
+    pub exploration: exploration::Exploration,
     pub pending_save: Option<bevy::tasks::Task<std::io::Result<()>>>,
     pub settings: Settings,
     pub chunks: bool,
@@ -308,6 +352,9 @@ pub const DIGITS: [KeyCode; 9] = [
 
 #[allow(clippy::too_many_arguments)]
 pub fn manage(
+    mut client: ResMut<crate::client::Client>,
+    mut server: Option<ResMut<server::Server>>,
+    locale: Res<crate::i18n::Locale>,
     mut s: ResMut<Session>,
     mut world: ResMut<World>,
     mut camera: Single<(Entity, &mut Transform, &mut Player)>,
@@ -318,7 +365,7 @@ pub fn manage(
     keys: Res<ButtonInput<KeyCode>>,
     controls: Res<crate::controls::Controls>,
     time: Res<Time>,
-    cursor: Single<&CursorOptions>,
+    mut cursor: Single<&mut CursorOptions>,
     mut close: MessageReader<WindowCloseRequested>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -336,87 +383,76 @@ pub fn manage(
         s.message.clear();
     }
     if s.menu {
-        let Some(create) = menu.launch.take() else {
-            return;
-        };
-        if create == s.file.exists() {
-            s.notify("save.changed");
-            return;
-        }
-        let file = s.file.clone();
-        match Save::read(&file) {
-            Ok((data, map)) => {
-                *world = map;
-                s.chests = data
-                    .chests
-                    .into_iter()
-                    .map(|(xyz, c)| (IVec3::from_array(xyz), c))
-                    .collect();
-                s.stats = data.stats;
-                s.stats.adapt(menu.look.race);
-                **player = data.player;
-                *sun = data.sun;
-                tf.translation = Vec3::from_array(data.pos);
-                s.notify("save.loaded");
-            }
-            Err(e) if create && e.kind() == std::io::ErrorKind::NotFound => {
-                s.chests.clear();
-                let seed = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .subsec_nanos();
-                *world = World::generate(seed, s.settings);
-                s.stats = Stats {
-                    seed,
-                    race: menu.look.race,
-                    creative: s.stats.creative,
-                    ..default()
-                };
-                s.stats.restore();
-                s.stats.init_hotbar();
-                **player = Player::default();
-                *sun = SolarTime::default();
-                tf.translation = world.spawn();
-                if !s.save(&world, tf.translation, player, &sun) {
-                    return;
-                }
-            }
-            Err(e) => {
-                error!("{}: {e}", file.display());
-                s.notify("save.read_failed");
+        if std::mem::take(&mut client.ready) {
+            s.remote = true;
+            s.shared = false;
+            s.file.clear();
+            s.guests.clear();
+            menu.connecting = false;
+        } else {
+            let Some(create) = menu.launch.take() else {
                 return;
-            }
+            };
+            let mut frame = server::Frame {
+                session: &mut s,
+                tf,
+                player,
+                world: &mut world,
+                sun: &mut sun,
+                time: &time,
+            };
+            let Some(server) = server::Server::open(&mut frame, create, menu.look, &locale) else {
+                return;
+            };
+            commands.insert_resource(server);
         }
+        s.exploration
+            .visit(world.settings, tf.translation.floor().as_ivec3().xz());
         tf.rotation = player.rotation();
         for id in &flat {
             commands.entity(id).despawn();
         }
-        commands
-            .entity(*entity)
-            .insert((Camera3d::default(), crate::lighting::camera()));
-        s.encounter = default();
+        commands.entity(*entity).with_child(crate::view::camera());
         menu.loading();
         s.message.clear();
         s.menu = false;
         s.elapsed = 0.;
         s.mining = None;
     } else {
-        if !cursor.visible {
-            s.elapsed += time.delta_secs();
-        } else {
+        if cursor.visible {
             s.mining = None;
         }
-        s.poll_save();
         let back = std::mem::take(&mut menu.leave);
-        let save = std::mem::take(&mut menu.save);
+        let bind_failed = server
+            .as_mut()
+            .is_some_and(|server| std::mem::take(&mut server.bind_failed));
+        let save = std::mem::take(&mut menu.save) || bind_failed;
         let manual = back
             || save
             || (!cursor.visible && controls.tap(&keys, crate::controls::CommandKey::Save))
             || closing;
-        if !manual && s.elapsed >= 30. {
-            s.autosave(&world, tf.translation, player, &sun);
-        }
-        if manual && s.save(&world, tf.translation, player, &sun) {
+        let done = if s.remote {
+            back || closing
+        } else if let Some(server) = &server {
+            server.checkpoint(
+                &mut server::Frame {
+                    session: &mut s,
+                    tf,
+                    player,
+                    world: &mut world,
+                    sun: &mut sun,
+                    time: &time,
+                },
+                manual,
+                !cursor.visible,
+            )
+        } else {
+            false
+        };
+        if done {
+            if bind_failed {
+                s.notify("lan.bind");
+            }
             if closing {
                 exit.write(AppExit::Success);
                 return;
@@ -424,8 +460,18 @@ pub fn manage(
             if !back {
                 return;
             }
+            let lost = client.lost;
+            *client = default();
+            commands.remove_resource::<server::Server>();
+            cursor.visible = true;
+            cursor.grab_mode = bevy::window::CursorGrabMode::None;
             s.menu = true;
+            s.remote = false;
+            s.shared = false;
             s.message.clear();
+            if lost {
+                s.notify("lan.lost");
+            }
             *world = World::default();
             commands.entity(*entity).despawn();
             commands.spawn((Transform::default(), Player::default()));

@@ -12,11 +12,13 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "target"
 VIEWS = ("fixed", "stream", "grove", "sun", "lantern", "oak", "species", "windfall",
-         "body", "crouch", "stance", "level", "block", "item", "tool", "portrait", "outfit", "armor",
+         "body", "crouch", "behind", "front", "clean", "wall", "stance", "level", "block", "item", "tool", "portrait", "outfit", "armor",
          "editor", "features", "reskin", "rear", "training",
          "energy", "bindings", "drink", "spellbook", "hud", "lake", "meadow", "panorama", "cabin", "map", "dive",
-         "swim", "forage", "workshop", "weapons", "ranges", "cliffs", "cave", "bedrock", "hollow", "wildlife",
-         "flight", "charge", "shoal", "herring", "hunt")
+         "swim", "forage", "workshop", "campcraft", "hearth", "weapons", "ranges", "cliffs", "cave", "bedrock", "hollow", "wildlife",
+         "display", "world", "shadows", "sky", "nature", "fullscreen", "clouds", "mist", "above", "valley",
+         "shade", "sunset", "night", "midnight", "nightcamp", "dawn", "impact", "benches", "workbench", "armorer", "leather", "hunter", "stations", "parts",
+         "wolf", "bear", "predators", "flight", "charge", "shoal", "herring", "hunt")
 
 
 def run(*cmd, env=None, log=None):
@@ -51,9 +53,18 @@ def check(args):
     run("cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings")
 
 
-def game_env(data):
+def benchmark_env(highlands):
+    env = os.environ.copy()
+    if highlands:
+        env["EMBERVALE_BENCH_HIGHLANDS"] = "1"
+    else:
+        env.pop("EMBERVALE_BENCH_HIGHLANDS", None)
+    return env
+
+
+def game_env(data, highlands=False):
     data.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, EMBERVALE_DATA=str(data))
+    env = dict(benchmark_env(highlands), EMBERVALE_DATA=str(data))
     env.pop("BLOCKCRAFT_SCREENSHOT", None)
     return env
 
@@ -64,19 +75,75 @@ def play(args):
     run("cargo", "run", "--locked", *args.profile, env=game_env(data))
 
 
+def lan(args):
+    """Run the actual browser and server with independent profiles."""
+    from contextlib import ExitStack
+    import secrets
+
+    run("cargo", "build", "--locked")
+    base = TARGET / "smoke"
+    base.mkdir(parents=True, exist_ok=True)
+    root = Path(tempfile.mkdtemp(prefix="lan-", dir=base))
+    title = "LAN " + secrets.token_hex(5)
+    print(f"Test LAN: {root}", flush=True)
+    binary = TARGET / "debug" / ("embervale.exe" if os.name == "nt" else "embervale")
+    processes = []
+    with ExitStack() as stack:
+        try:
+            for role, language in (("host", "pl"), ("guest", "en")):
+                data = root / role
+                env = game_env(data)
+                env["EMBERVALE_LAN_TRIAL"] = title
+                (data / "language.ron").write_text(language, encoding="utf-8")
+                log = stack.enter_context((data / "run.log").open("wb"))
+                processes.append(subprocess.Popen(
+                    [binary, f"--lan-trial-{role}"], cwd=ROOT, env=env,
+                    stdout=log, stderr=subprocess.STDOUT))
+            for process in reversed(processes):
+                if process.wait(timeout=90):
+                    sys.exit(f"Test LAN nie powiódł się. Sprawdź logi w {root}")
+        except subprocess.TimeoutExpired:
+            sys.exit(f"Przekroczono czas testu LAN. Sprawdź logi w {root}")
+        finally:
+            for process in processes:
+                if process.poll() is None:
+                    process.kill()
+                process.wait()
+    for role, shots in (("host", ("home", "create", "pause", "private")),
+                        ("guest", ("home", "list", "joined", "disconnected"))):
+        log = (root / role / "run.log").read_text(encoding="utf-8", errors="replace")
+        if "LAN trial completed" not in log or any(
+                not (root / role / f"{name}.png").is_file() for name in shots):
+            sys.exit(f"Niepełny test LAN w {root / role}")
+    worlds = list((root / "host" / "saves-v18").glob("*.ron"))
+    saved = worlds[0].read_text(encoding="utf-8") if len(worlds) == 1 else ""
+    if ("guests:" not in saved or "shared:true" in saved
+            or (root / "guest" / "saves-v18").exists()):
+        sys.exit(f"Błąd zapisu LAN w {root}")
+    print("Test LAN zakończony pomyślnie")
+
+
 def smoke(args):
     base = TARGET / "smoke"
     base.mkdir(parents=True, exist_ok=True)
     for view in args.views or ["fixed"]:
         out = Path(tempfile.mkdtemp(prefix=f"{view}-", dir=base))
-        env = game_env(out / "data")
+        env = game_env(out / "data", args.highlands)
         env["RUST_LOG"] = "info,wgpu=warn,naga=warn"
+        if args.language:
+            (out / "data/language.ron").write_text(args.language, encoding="utf-8")
         if args.graphics:
             (out / "data/graphics.ron").write_bytes(args.graphics.read_bytes())
         shot = out / "view.png"
         if args.shot:
             env["BLOCKCRAFT_SCREENSHOT"] = str(shot)
         flags = ["--smoke-test"]
+        if args.hidden:
+            flags.append("--hidden")
+            if sys.platform.startswith("linux") and env.get("DISPLAY"):
+                # Winit cannot hide a Wayland surface. Use X11 or XWayland.
+                env.pop("WAYLAND_DISPLAY", None)
+                env.pop("WAYLAND_SOCKET", None)
         if view != "stream":
             flags.append("--fixed-view")
         if view != "fixed":
@@ -117,7 +184,7 @@ def bench(args):
     TARGET.mkdir(exist_ok=True)
     output = run("cargo", "test", "--locked", "--release", "--", "compare_sizes",
                  "local_read_benchmark", "--ignored", "--nocapture", "--test-threads=1",
-                 log=TARGET / "bench.log")
+                 env=benchmark_env(args.highlands), log=TARGET / "bench.log")
     bench_summary(output)
 
 
@@ -141,6 +208,7 @@ def main():
     checks = command(check, "formatowanie, testy i Clippy jak w CI")
     checks.add_argument("--quick", action="store_true", help="tylko format i cargo check")
     checks.add_argument("--fix", action="store_true", help="najpierw zastosuj cargo fmt")
+    command(lan, "test LAN z dwoma oknami i osobnymi zapisami")
     game = command(play, "gra z osobnymi zapisami w target/dev-data")
     smoke_test = command(smoke, "testy graficzne w osobnych katalogach target/smoke")
     for sub in (game, smoke_test):
@@ -148,10 +216,14 @@ def main():
                          const=["--release"], default=[], help="kompilacja zoptymalizowana")
     smoke_test.add_argument("views", nargs="*", metavar="SCENA",
                             help="domyślnie fixed, dostępne: " + ", ".join(VIEWS))
+    smoke_test.add_argument("--language", choices=["pl", "en"], help="język sceny (pl lub en)")
     smoke_test.add_argument("--graphics", type=Path, help="skopiuj wskazany plik graphics.ron")
+    smoke_test.add_argument("--hidden", action="store_true", help="ukryj okno testów na X11 lub Windows")
     smoke_test.add_argument("--shot", action="store_true", help="zapisz PNG każdej sceny")
     smoke_test.add_argument("--profiler", action="store_true", help="włącz diagnostykę Bevy")
-    command(bench, "oba pomiary CPU w release z medianami")
+    measure = command(bench, "oba pomiary CPU w release z medianami")
+    for sub in (smoke_test, measure):
+        sub.add_argument("--highlands", action="store_true", help="poprzedni generator do porównań wydajności")
     command(package, "zbuduj i spakuj grę dla bieżącego systemu")
     args = parser.parse_args()
     if args.action is smoke:

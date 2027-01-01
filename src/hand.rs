@@ -124,6 +124,7 @@ pub fn setup(
     let mut atlas = mats.get(&terrain.0).unwrap().clone();
     atlas.unlit = true;
     for part in [
+        Body::Head,
         Body::Torso,
         Body::Thigh(-1),
         Body::Thigh(1),
@@ -375,6 +376,10 @@ pub fn animate(
     };
     lift += 0.74 * pitch.clamp(-1.54, 0.85) + 0.012 * joint.breath - 0.35 * motion.switch
         + 0.35 * swing;
+    if menu.perspective != crate::view::Perspective::Eyes && strike.is_none() {
+        let rest = if item.is_some() { 0.72 } else { 0.13 };
+        lift = (rest - 0.53 * joint.stride + 0.018 * joint.breath).lerp(lift, swing);
+    }
     let mut inward = if item.is_none() { 0.12 } else { -0.035 };
     inward += 0.5 * swing;
     if item.is_none() && strike.is_none() {

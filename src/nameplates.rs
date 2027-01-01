@@ -1,5 +1,5 @@
 //! Project health above visible actors using the main camera (never the hand camera).
-use crate::{game::Session, player::Player, world::World};
+use crate::{game::Session, view::Lens, world::World};
 use bevy::{prelude::*, window::CursorOptions};
 #[derive(Component)]
 pub struct HealthLabel {
@@ -33,9 +33,10 @@ pub fn update(
     world: Res<World>,
     locale: Res<crate::i18n::Locale>,
     assets: Res<AssetServer>,
+    scale: Res<UiScale>,
     cursor: Single<&CursorOptions>,
-    camera: Query<(&Camera, &GlobalTransform), With<Player>>,
-    others: Query<(&GlobalTransform, &HealthLabel), Without<Player>>,
+    camera: Query<(&Camera, &GlobalTransform), With<Lens>>,
+    others: Query<(&GlobalTransform, &HealthLabel), Without<Lens>>,
     mut pool: Local<Plates>,
 ) {
     let mut used = 0;
@@ -61,6 +62,7 @@ pub fn update(
             if !cam.logical_viewport_rect().is_some_and(|r| r.contains(pt)) {
                 return;
             }
+            let pt = pt / scale.0;
             let root = Node {
                 position_type: PositionType::Absolute,
                 left: px(pt.x - 72.),

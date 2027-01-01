@@ -23,6 +23,23 @@ pub fn input(
     mut exit: MessageWriter<AppExit>,
     mut typed: MessageReader<bevy::input::keyboard::KeyboardInput>,
 ) {
+    let monitor = crate::graphics::preferred(&monitors).map(|(_, m)| m);
+    if menu.capture.is_none()
+        && (keys.just_pressed(KeyCode::F11)
+            || (keys.just_pressed(KeyCode::Enter)
+                && keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight])))
+    {
+        graphics.screen = graphics.screen.toggle();
+        menu.pending.screen = graphics.screen;
+        menu.sizes = graphics.screen.choices(monitor);
+        if s.slot != 0
+            && let Err(e) = graphics.save()
+        {
+            warn!("Grafika: {e}");
+            s.notify("error.settings");
+        }
+        return;
+    }
     if s.slot == 0 {
         return;
     }
@@ -41,24 +58,6 @@ pub fn input(
             } else {
                 s.notify("error.binding");
             }
-        }
-        return;
-    }
-    let monitor = crate::graphics::preferred(&monitors).map(|(_, m)| m);
-    if keys.just_pressed(KeyCode::Enter) && keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight])
-    {
-        let mut next = *graphics;
-        next.screen = if next.screen == Screen::Window {
-            Screen::Borderless
-        } else {
-            Screen::Window
-        };
-        if next.save().is_ok() {
-            *graphics = next;
-            menu.pending.screen = next.screen;
-            menu.sizes = next.screen.choices(monitor);
-        } else {
-            s.notify("error.settings");
         }
         return;
     }
@@ -84,6 +83,9 @@ pub fn input(
         return;
     }
     if menu.page == Page::Play {
+        if controls.tap(&keys, CommandKey::View) {
+            menu.perspective = menu.perspective.next();
+        }
         if controls.tap(&keys, CommandKey::Hud) {
             menu.hide_hud = !menu.hide_hud;
         }
@@ -97,6 +99,7 @@ pub fn input(
             cursor.grab_mode = CursorGrabMode::None;
             menu.page = Page::Map;
         } else if bag {
+            menu.station = None;
             cursor.visible = true;
             cursor.grab_mode = CursorGrabMode::None;
             menu.picked = None;
@@ -204,7 +207,7 @@ pub fn input(
                 menu.drag = None;
                 action = None;
                 if let Some(i) = drop_slot {
-                    menu.item(&mut s, i, true, false);
+                    menu.item(&s, i, true, false);
                 } else {
                     menu.picked = None;
                 }
@@ -218,7 +221,7 @@ pub fn input(
                     }
                     Some(Action::Belt(i)) => {
                         let source = menu.picked.is_none() && !quick;
-                        menu.item(&mut s, i, false, quick);
+                        menu.item(&s, i, false, quick);
                         if source {
                             menu.drag = menu
                                 .stack(&s, i)
@@ -243,7 +246,7 @@ pub fn input(
                     || matches!(menu.picked,Some(inventory::Pick::Source(j,_)) if j>=inventory::EQUIP && drop_slot==Some(j)))
             {
                 if let Some(i) = drop_slot {
-                    menu.item(&mut s, i, false, false);
+                    menu.item(&s, i, false, false);
                 } else {
                     menu.picked = None;
                 }
@@ -306,6 +309,9 @@ pub fn input(
             Err(e) => s.notify(locale.format("error.character", &[("e", &(e))])),
         },
         Action::Open(page) | Action::Back(page) => {
+            if page == Page::Multiplayer {
+                menu.index = 0;
+            }
             if page == Page::Editor {
                 menu.preview = menu.look;
                 menu.angle = -0.35;
@@ -322,6 +328,7 @@ pub fn input(
             }
             if page == Page::Graphics {
                 menu.pending = *graphics;
+                menu.graphics_tab = GraphicsTab::Display;
                 menu.sizes = graphics.screen.choices(monitor);
             }
             menu.page = page;
@@ -333,8 +340,39 @@ pub fn input(
         }
         Action::Save => menu.save = true,
         Action::Leave => menu.leave = true,
+        Action::GraphicsPage(tab) => menu.graphics_tab = tab,
+        Action::AntiAlias(mode) => menu.pending.antialiasing = mode,
+        Action::ShadowDistance(step) => {
+            menu.pending.shadow_distance += step;
+            menu.pending = menu.pending.bounded();
+        }
+        Action::ShadowSize(step) => menu.pending.change_shadow_size(step),
+        Action::CloudQuality(detail) => menu.pending.cloud_detail = detail,
+        Action::CloudHeight(step) => {
+            menu.pending.cloud_height += step;
+            menu.pending = menu.pending.bounded();
+        }
+        Action::CloudSpeed(step) => {
+            menu.pending.cloud_speed += step;
+            menu.pending = menu.pending.bounded();
+        }
+        Action::CloudShadows(on) => menu.pending.cloud_shadows = on,
+        Action::PlantShadows(on) => menu.pending.plant_shadows = on,
+        Action::GroundCover(on) => menu.pending.ground_cover = on,
+        Action::PlantDistance(step) => {
+            menu.pending.plant_distance += step;
+            menu.pending = menu.pending.bounded();
+        }
+        Action::WindStrength(step) => {
+            menu.pending.wind_strength += step;
+            menu.pending = menu.pending.bounded();
+        }
         Action::Distance(n) => {
             menu.pending.distance += n;
+            menu.pending = menu.pending.bounded();
+        }
+        Action::HudSize(n) => {
+            menu.pending.hud_percent += n;
             menu.pending = menu.pending.bounded();
         }
         Action::Fov(n) => {
@@ -362,117 +400,45 @@ pub fn input(
             Err(_) => s.notify("error.controls"),
         },
         Action::Pick(_) => {}
-        Action::Belt(i) => {
-            if menu.picked.is_some() || i >= crate::pack::WIDTH {
-                menu.item(&mut s, i, false, false);
-            } else {
-                s.stats.selected = i;
-            }
+        Action::Belt(i) if menu.picked.is_some() || i >= crate::pack::WIDTH => {
+            menu.item(&s, i, false, false)
         }
-        Action::SortChest => {
-            if let Some(c) = menu.chest.and_then(|pos| s.chests.get_mut(&pos)) {
-                c.sort();
+        Action::Belt(i) => menu.requests.push(Order::Select(i)),
+        Action::SortChest | Action::Store(_) => {
+            if let Some(p) = menu.chest {
+                let op = if let Action::Store(v) = action {
+                    Some(v)
+                } else {
+                    None
+                };
+                menu.requests.push(Order::Chest(p, op));
             }
             menu.picked = None;
-        }
-        Action::Store(deposit) => {
-            menu.picked = None;
-            if let Some(pos) = menu.chest {
-                let session = &mut *s;
-                let c = session.chests.entry(pos).or_default();
-                c.store(&mut session.stats.pack, deposit);
-            }
         }
         Action::Sort => {
-            s.stats.pack.sort();
+            menu.requests.push(Order::Sort);
             menu.picked = None;
         }
-        Action::Forge(i, basic) => {
-            if !s.stats.creative {
-                match s.stats.forge(i, basic) {
-                    Ok(()) => {
-                        menu.picked = None;
-                        let n = if basic {
-                            crate::game::max_tool_durability(true)
-                        } else {
-                            crate::game::max_tool_durability(false)
-                        };
-                        let xp = s
-                            .stats
-                            .practice(crate::game::Discipline::Craft, if basic { 10 } else { 20 });
-                        let advanced = s.stats.gain(xp);
-                        let level = s.stats.level();
-                        let note = if advanced {
-                            locale.format("craft.level", &[("level", &(level))])
-                        } else {
-                            locale.format("craft.xp", &[("xp", &(xp))])
-                        };
-                        s.notify(locale.format(
-                            "craft.tool",
-                            &[
-                                ("tool", &(locale.text(&crate::game::tool(i).key))),
-                                ("n", &(n)),
-                                ("note", &(note)),
-                            ],
-                        ));
-                    }
-                    Err(msg) => s.notify(msg),
-                }
-            }
-        }
-        Action::Craft(i) => {
-            if !s.stats.creative {
-                match s.stats.pack.craft(i) {
-                    Ok(b) => s.notify(locale.format(
-                        "craft.made",
-                        &[
-                            ("item", &(locale.text(b.name_key()))),
-                            (
-                                "count",
-                                &(crate::pack::recipes().get(i).map_or(1, |recipe| recipe.3)),
-                            ),
-                        ],
-                    )),
-                    Err(msg) => s.notify(msg),
-                }
-            }
+        Action::Make(job) => {
+            menu.requests.push(Order::Craft(job));
+            menu.picked = None;
         }
         Action::Training => {
             menu.training = true;
             menu.workshop = None;
         }
-        Action::Invest(i) => s.stats.invest(i),
-        Action::Talent(t) => s.stats.specialize(t),
+        Action::Invest(i) => menu.requests.push(Order::Invest(i)),
+        Action::Talent(t) => menu.requests.push(Order::Talent(t)),
         Action::Workshop(page) => {
             menu.training = false;
             menu.workshop = page;
             menu.picked = None;
             menu.drag = None;
         }
-        Action::Tailor(layer, i) => match s.stats.tailor(layer, i) {
-            Ok(()) => s.message.clear(),
-            Err(key) => s.notify(key),
-        },
         Action::Vsync(on) => menu.pending.vsync = on,
         Action::ScreenMode(mode) => {
-            let sizes = mode.choices(monitor);
-            if sizes.is_empty() {
-                menu.pending.screen = if mode == Screen::Window {
-                    Screen::Window
-                } else {
-                    Screen::Borderless
-                };
-                menu.sizes.clear();
-                if mode == Screen::Exclusive {
-                    s.notify("graphics.fallback");
-                }
-                return;
-            }
-            menu.sizes = sizes;
+            menu.sizes = mode.choices(monitor);
             menu.pending.screen = mode;
-            if mode != Screen::Borderless && !menu.sizes.contains(&menu.pending.size) {
-                menu.pending.size = *menu.sizes.last().unwrap();
-            }
         }
         Action::Resolution(delta) => {
             if !menu.sizes.is_empty() {
@@ -501,6 +467,18 @@ pub fn input(
         },
         Action::Exit => {
             exit.write(AppExit::Success);
+        }
+        Action::Share(value) if !s.remote => {
+            s.shared = value;
+            menu.save = !s.menu;
+        }
+        Action::Join(addr) => {
+            if !menu.connecting {
+                menu.join = Some(addr);
+            }
+        }
+        Action::Next(_) if menu.page == Page::Multiplayer => {
+            menu.index = (menu.index + 1) % menu.servers.len().div_ceil(6).max(1)
         }
         Action::Mode(creative) => s.stats.creative = creative,
         Action::Wrap(wrap) => s.settings.wrap = wrap,

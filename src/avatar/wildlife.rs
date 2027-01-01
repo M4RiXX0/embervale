@@ -2,6 +2,7 @@
 //! the muzzle faces +Z. One mesh per animal, including markings and hooves.
 use super::*;
 use crate::life::{Pose, Species};
+mod predators;
 
 pub(crate) fn firefly() -> Mesh {
     let mut m = Model::default();
@@ -170,6 +171,7 @@ pub(crate) fn animal(species: Species, frame: Pose) -> Mesh {
     use Species::*;
     let mut m = Model::default();
     let (coat, dark, light) = match species {
+        Wolf | Bear => return predators::model(species, frame),
         Pheasant => return pheasant(frame),
         Perch | Herring => return fish(species == Perch, frame),
         Fox => (0xd35b22, 0x462b31, 0xffe6bc),
@@ -264,7 +266,13 @@ pub(crate) fn animal(species: Species, frame: Pose) -> Mesh {
                 } else {
                     0.23
                 };
-            let lift = phase.max(0.) * belly * 0.21;
+            let lift = if species == Hare {
+                phase.max(0.) * belly * 0.21
+            } else if matches!(frame, Pose::Graze(_)) {
+                0.
+            } else {
+                (side * end * frame.phase().cos()).max(0.) * belly * 0.21
+            };
             let dz = phase * belly * 0.34;
             let joint = belly * 0.55;
             m.add(

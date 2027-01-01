@@ -1,0 +1,287 @@
+//! Wire messages are independent of save paths, backup history and other
+//! players' private profiles. TCP preserves the order of column replacements.
+use super::*;
+use crate::{
+    impact::Feedback,
+    target::Aim,
+    world::{Forest, Generator, MAX_Y, MIN_Y},
+};
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hello {
+    pub version: u16,
+    pub id: u64,
+    pub instance: u64,
+    pub look: Look,
+    pub language: crate::i18n::Language,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Avatar {
+    pub id: u64,
+    pub look: Look,
+    pub eye: Vec3,
+    pub player: Player,
+    pub gear: Gear,
+}
+impl Avatar {
+    pub(super) fn new(id: u64, look: Look, tf: &Transform, player: &Player, gear: Gear) -> Self {
+        Self {
+            id,
+            look,
+            eye: tf.translation,
+            player: player.clone(),
+            gear,
+        }
+    }
+}
+/// Small presentation payload shared by the local link and decoded LAN states.
+pub(crate) struct PlayerView {
+    pub avatars: Vec<Avatar>,
+    pub aim: Aim,
+    pub open: Option<Open>,
+    pub feedback: Vec<Feedback>,
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct LocalLink {
+    pub input: Input,
+    pub look: Look,
+    pub view: Option<PlayerView>,
+}
+type Column = BTreeMap<i32, Option<Block>>;
+#[derive(Serialize, Deserialize)]
+pub struct State {
+    pub acknowledged: u64,
+    baseline: bool,
+    settings: Settings,
+    generator: Generator,
+    columns: Vec<(IVec2, Column)>,
+    // Ownership and ore depletion only change on terrain edits. Timers for
+    // fruit and saplings are simulated exclusively on the server.
+    terrain: Option<(Vec<IVec3>, Forest)>,
+    falling: Vec<(crate::world::DownTree, f32)>,
+    sun: SolarTime,
+    stats: Stats,
+    eye: Vec3,
+    player: Player,
+    navigation: navigation::Navigation,
+    explored: Option<exploration::Survey>,
+    hearths: Vec<(IVec3, camp::Hearth)>,
+    chests: Vec<(IVec3, Chest)>,
+    encounter: crate::life::Encounter,
+    message: String,
+    mining: Option<(IVec3, f32)>,
+    pub aim: Aim,
+    pub open: Option<Open>,
+    pub feedback: Vec<Feedback>,
+    pub avatars: Vec<Avatar>,
+}
+impl State {
+    pub(super) fn capture(frame: &mut Frame<'_>, g: &mut Guest, avatars: &[Avatar]) -> Self {
+        let w = &*frame.world;
+        g.remember_changes(w);
+        let baseline = g.pending_columns.is_none();
+        let columns: Vec<_> = if let Some(pending) = &mut g.pending_columns {
+            pending
+                .drain()
+                .map(|p| (p, w.edits.get(&p).cloned().unwrap_or_default()))
+                .collect()
+        } else {
+            g.pending_columns = Some(default());
+            w.edits.iter().map(|(p, c)| (*p, c.clone())).collect()
+        };
+        let s = &mut g.session;
+        s.exchange_shared(frame.session);
+        let data = Self {
+            acknowledged: g.pawn.input.sequence,
+            baseline,
+            settings: w.settings,
+            generator: w.generator,
+            terrain: (baseline || !columns.is_empty())
+                .then(|| (w.depleted.iter().copied().collect(), w.forest.for_mesh())),
+            columns,
+            falling: w
+                .forest
+                .down
+                .iter()
+                .map(|tree| (tree.clone(), tree.age))
+                .collect(),
+            sun: frame.sun.clone(),
+            stats: s.stats.clone(),
+            eye: g.tf.translation,
+            player: g.player.clone(),
+            navigation: s.navigation,
+            explored: baseline.then(|| s.exploration.snapshot()),
+            hearths: s.hearths.iter().map(|(p, h)| (*p, *h)).collect(),
+            chests: s
+                .chests
+                .iter()
+                .filter(|(p, c)| {
+                    let mut delta = p.as_vec3() + 0.5 - g.tf.translation;
+                    w.settings.cross(&mut delta);
+                    delta.length_squared() < 64. && c.used() > 0
+                })
+                .map(|(p, c)| (*p, *c))
+                .collect(),
+            encounter: s.encounter.clone(),
+            message: s.message.render(g.pawn.language()),
+            mining: s.mining,
+            aim: g.pawn.aim.clone(),
+            open: g.pawn.open.take(),
+            feedback: std::mem::take(&mut g.pawn.feedback),
+            avatars: avatars
+                .iter()
+                .filter(|a| a.id != g.entity_id)
+                .cloned()
+                .collect(),
+        };
+        s.exchange_shared(frame.session);
+        data
+    }
+    pub fn apply(mut self, frame: &mut Frame<'_>) -> io::Result<PlayerView> {
+        let bad = || io::Error::from(io::ErrorKind::InvalidData);
+        let s = &mut *frame.session;
+        let w = &mut *frame.world;
+        let r = self.settings.radius as f32;
+        let visible = |p: IVec3| {
+            p.x.abs_diff(0) <= self.settings.radius.unsigned_abs() + 8
+                && p.z.abs_diff(0) <= self.settings.radius.unsigned_abs() + 8
+                && (MIN_Y - 8..=MAX_Y + 8).contains(&p.y)
+        };
+        if !self.settings.valid()
+            || self.message.len() > 4096
+            || self.feedback.len() > 512
+            || self.feedback.iter().any(|effect| match effect {
+                Feedback::Broken(pos, _) => !visible(*pos),
+                Feedback::Collected(pos, stack) => {
+                    !pos.is_finite() || !visible(pos.floor().as_ivec3()) || !stack.valid()
+                }
+            })
+            || self.aim.0.is_some_and(|(p, _)| !visible(p))
+            || self.mining.is_some_and(|(p, _)| !visible(p))
+            || matches!(self.open,Some(Open::Chest(p)) if !visible(p))
+            || !self.player.valid()
+            || !self.sun.valid()
+            || !self.stats.valid_character()
+            || !self.eye.is_finite()
+            || !(-r..r).contains(&self.eye.x)
+            || !(-r..r).contains(&self.eye.z)
+            || !(MIN_Y as f32..=MAX_Y as f32 + 4.).contains(&self.eye.y)
+            || self.avatars.len() > MAX_GUESTS
+            || self.avatars.iter().any(|a| {
+                !a.look.valid()
+                    || !a.gear.valid()
+                    || !a.eye.is_finite()
+                    || !a.player.valid()
+                    || a.eye.abs().max_element() > r.max(MAX_Y as f32 + 4.)
+            })
+            || self.stats.drops.len() > crate::loot::MAX_DROPS
+            || self.stats.drops.iter().any(|d| !d.valid(self.settings))
+            || self.mining.is_some_and(|(_, v)| !(0.0..=1.).contains(&v))
+            || self.terrain.is_some() != (self.baseline || !self.columns.is_empty())
+            || self
+                .falling
+                .iter()
+                .any(|(tree, age)| !(0.0..=1.05).contains(age) || !tree.valid(self.settings))
+            || !self.encounter.valid_replica(self.settings)
+            || s.menu && !self.baseline
+            || !s.menu
+                && (w.settings != self.settings
+                    || w.generator != self.generator
+                    || s.stats.seed != self.stats.seed)
+        {
+            return Err(bad());
+        }
+        if self.baseline {
+            let old = std::mem::take(&mut w.edits);
+            *w = World::generate(self.stats.seed, self.settings);
+            w.generator = self.generator;
+            if !s.menu {
+                for p in old.keys() {
+                    w.invalidate(IVec3::new(p.x, 0, p.y));
+                }
+            }
+        }
+        let canonical = |p: IVec3| self.settings.canonical(p) == Some(p);
+        for (p, col) in self.columns {
+            let pos = IVec3::new(p.x, 0, p.y);
+            if !canonical(pos)
+                || col
+                    .iter()
+                    .any(|(y, b)| !(MIN_Y + 1..=MAX_Y).contains(y) || *b == Some(Block::Bedrock))
+            {
+                return Err(bad());
+            }
+            if col.is_empty() {
+                w.edits.remove(&p);
+            } else {
+                w.edits.insert(p, col);
+            }
+            w.invalidate(pos);
+        }
+        if let Some((depleted, forest)) = self.terrain {
+            w.depleted = depleted.into_iter().collect();
+            w.forest = forest;
+            if w.depleted.iter().any(|p| !canonical(*p) || !w.editable(*p)) || !w.valid_forest() {
+                return Err(bad());
+            }
+        }
+        w.forest.down = self
+            .falling
+            .into_iter()
+            .map(|(mut tree, age)| {
+                tree.age = age;
+                tree
+            })
+            .collect();
+        // Another pawn may have removed the targeted tree later in this tick.
+        self.aim.1 = self.aim.1.filter(|(i, _)| *i < w.forest.down.len());
+        if !self.stats.valid_crops(w)
+            || !self.navigation.valid(w)
+            || self.chests.iter().any(|(p, c)| {
+                !canonical(*p) || !w.editable(*p) || !c.valid() || w.block(*p) != Some(Block::Chest)
+            })
+            || self.hearths.len() > camp::MAX_ACTIVE
+            || self.hearths.iter().any(|(p, h)| {
+                !canonical(*p)
+                    || !w.editable(*p)
+                    || !h.valid()
+                    || w.block(*p) != Some(Block::Hearth)
+            })
+        {
+            return Err(bad());
+        }
+        if let Some(survey) = self.explored {
+            if !exploration::Exploration::valid(self.settings, &survey) {
+                return Err(bad());
+            }
+            if s.menu {
+                s.exploration = exploration::Exploration::restore(survey);
+                s.navigation.flag = self.navigation.flag;
+            }
+        }
+        *frame.sun = self.sun;
+        *frame.player = self.player;
+        frame.tf.translation = self.eye;
+        frame.tf.rotation = frame.player.rotation();
+        s.settings = self.settings;
+        s.stats = self.stats;
+        s.stats.legacy_terrain = w.generator == Generator::Legacy;
+        s.hearths = self.hearths.into_iter().collect();
+        s.chests = self.chests.into_iter().collect();
+        s.encounter = self.encounter;
+        s.mining = self.mining;
+        s.navigation.home = self.navigation.home;
+        s.navigation.grave = self.navigation.grave;
+        if !self.message.is_empty() {
+            s.notify(self.message);
+        }
+        Ok(PlayerView {
+            avatars: self.avatars,
+            aim: self.aim,
+            open: self.open,
+            feedback: self.feedback,
+        })
+    }
+}

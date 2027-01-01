@@ -164,10 +164,17 @@ fn merge(drops: &mut Vec<DropItem>, world: &World) {
     }
     drops.retain(|d| d.item.count > 0);
 }
+#[cfg(test)]
 fn tick(stats: &mut Stats, w: &World, eye: Vec3, dt: f32) {
+    collect(stats, w, eye, dt, |_, _| {});
+}
+
+fn collect(stats: &mut Stats, w: &World, eye: Vec3, dt: f32, mut picked: impl FnMut(Vec3, Stack)) {
     let pack = &mut stats.pack;
     stats.drops.retain_mut(|d| {
-        d.advance(w, dt);
+        if dt > 0. {
+            d.advance(w, dt);
+        }
         let offset = delta(w.settings, eye, d.pos);
         if d.delay == 0.
             && offset.xz().length_squared() < 1.25 * 1.25
@@ -175,6 +182,16 @@ fn tick(stats: &mut Stats, w: &World, eye: Vec3, dt: f32) {
             && !w.obstructed(eye, offset)
         {
             let left = pack.store_item(d.item);
+            let accepted = d.item.count - left as u8;
+            if accepted > 0 {
+                picked(
+                    eye + offset,
+                    Stack {
+                        count: accepted,
+                        ..d.item
+                    },
+                );
+            }
             if left == 0 {
                 return false;
             }
@@ -184,7 +201,9 @@ fn tick(stats: &mut Stats, w: &World, eye: Vec3, dt: f32) {
         true
     });
 }
+#[allow(clippy::too_many_arguments)]
 pub fn simulate(
+    mode: Res<crate::game::server::Mode>,
     mut cooldown: Local<f32>,
     mut s: ResMut<Session>,
     world: Res<World>,
@@ -192,6 +211,7 @@ pub fn simulate(
     controls: Res<Controls>,
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
+    mut effects: MessageWriter<crate::impact::Feedback>,
 ) {
     let eye = camera.translation;
     if controls.tap(&keys, CommandKey::Throw) {
@@ -199,7 +219,7 @@ pub fn simulate(
         if s.stats.drops.len() >= MAX_DROPS {
             s.notify("error.drop_limit");
         } else if let Some(mut item) = s.stats.pack.get(i) {
-            if !keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {
+            if !mode.ctrl {
                 item.count = 1;
             }
             s.stats.pack.remove(i, item.count);
@@ -214,9 +234,16 @@ pub fn simulate(
         }
     }
     if !s.stats.drops.is_empty() {
-        tick(&mut s.stats, &world, eye, time.delta_secs().min(0.1));
+        let dt = if !mode.primary {
+            0.
+        } else {
+            time.delta_secs().min(0.1)
+        };
+        collect(&mut s.stats, &world, eye, dt, |p, item| {
+            effects.write(crate::impact::Feedback::Collected(p, item));
+        });
         *cooldown -= time.delta_secs();
-        if *cooldown <= 0. && s.stats.drops.len() > 1 {
+        if mode.primary && *cooldown <= 0. && s.stats.drops.len() > 1 {
             merge(&mut s.stats.drops, &world);
             *cooldown = 0.5;
         }
@@ -341,7 +368,8 @@ mod tests {
         app.insert_resource(World::generate(0, default()))
             .insert_resource(session)
             .insert_resource(time)
-            .add_systems(Update, life::tick);
+            .init_resource::<crate::game::server::Nearby>()
+            .add_systems(Update, (life::population, life::tick).chain());
         let cam =
             Transform::from_xyz(0.5, 5.65, 2.5).looking_at(Vec3::new(0.5, 4.36, 0.5), Vec3::Y);
         app.world_mut().spawn((Player::default(), cam));

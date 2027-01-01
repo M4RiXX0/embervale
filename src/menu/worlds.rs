@@ -40,6 +40,7 @@ impl Menu {
                 self.editing = true;
                 self.page = Page::Create;
                 s.settings = default();
+                s.shared = false;
                 self.trash = false;
                 return;
             }
@@ -142,7 +143,7 @@ impl Style<'_> {
             (
                 Node {
                     width: px(w),
-                    height: px(460),
+                    height: px(506),
                     padding: UiRect::all(px(24)),
                     border: UiRect::all(px(2)),
                     justify_content: JustifyContent::SpaceBetween,
@@ -189,6 +190,13 @@ impl Style<'_> {
                         .locale
                         .format("home.worlds", &[("count", &(m.visible().count()))]),
                     Open(Page::Worlds),
+                    false,
+                    428.,
+                );
+                self.button(
+                    q,
+                    self.locale.text("lan.title"),
+                    Open(Page::Multiplayer),
                     false,
                     428.,
                 );

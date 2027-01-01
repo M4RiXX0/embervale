@@ -1,15 +1,110 @@
+pub mod occlusion;
+mod packed;
+
 use crate::{TerrainMaterial, game, graphics, player, world};
 use bevy::{
+    camera::primitives::{Aabb, MeshAabb},
     prelude::*,
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 
+// Compute bounds on the meshing worker, while vertices are still hot.
+// Every wrapped copy can then reuse these bounds without scanning the mesh.
+#[derive(Default)]
+struct Layer<T> {
+    mesh: T,
+    bounds: Aabb,
+}
+
+impl Layer<Mesh> {
+    fn new(mesh: Mesh) -> Self {
+        let bounds = mesh.compute_aabb().unwrap_or_default();
+        Self { mesh, bounds }
+    }
+    fn plants(mesh: Mesh) -> Self {
+        let mut layer = Self::new(mesh);
+        // Far cards rotate by up to half their diagonal. Include gusts
+        // and the small downward arc of the blade in field.wgsl as well.
+        layer.bounds.half_extents += bevy::math::Vec3A::new(1.0, 0.05, 1.0);
+        layer
+    }
+    fn upload(self, meshes: &mut Assets<Mesh>) -> Layer<Handle<Mesh>> {
+        Layer {
+            mesh: meshes.add(self.mesh),
+            bounds: self.bounds,
+        }
+    }
+}
+
+impl Layer<Handle<Mesh>> {
+    fn instance(&self) -> impl Bundle + use<> {
+        (Mesh3d(self.mesh.clone()), self.bounds, occlusion::Terrain)
+    }
+}
+
 struct Upload {
     key: IVec2,
-    mesh: Mesh,
-    water: Option<Mesh>,
+    mesh: Layer<Mesh>,
+    deep: Option<Layer<Mesh>>,
+    water: Option<Layer<Mesh>>,
+    plants: Option<Layer<Mesh>>,
+    slabs: Box<[Aabb]>,
     bytes: usize,
+}
+
+impl Upload {
+    fn build(snapshot: world::World, key: IVec2, far: bool) -> Self {
+        let world::TerrainLayers {
+            surface: mesh,
+            deep,
+            field: plants,
+            slabs,
+        } = snapshot.terrain_layers(key, far);
+        let mesh = Layer::terrain(mesh, key);
+        let deep = deep.map(|m| Layer::terrain(m, key));
+        let plants = plants.map(Layer::plants);
+        let water = snapshot.water_mesh(key).map(Layer::new);
+        let bytes = std::iter::once(&mesh)
+            .chain(&deep)
+            .chain(&water)
+            .chain(&plants)
+            .map(|l| {
+                l.mesh.get_vertex_buffer_size()
+                    + l.mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len)
+            })
+            .sum();
+        Self {
+            key,
+            mesh,
+            deep,
+            plants,
+            water,
+            slabs,
+            bytes,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Resident {
+    surface: Layer<Handle<Mesh>>,
+    deep: Option<Layer<Handle<Mesh>>>,
+    water: Option<Layer<Handle<Mesh>>>,
+    plants: Option<Layer<Handle<Mesh>>>,
+    slabs: Box<[Aabb]>,
+    bytes: usize,
+}
+
+/// Keep CPU workers available for ECS and render extraction, even on small systems.
+/// A second I/O thread is enough for the few assets read during gameplay.
+pub fn task_pools() -> bevy::app::TaskPoolPlugin {
+    let mut plugin = bevy::app::TaskPoolPlugin::default();
+    let options = &mut plugin.task_pool_options;
+    options.io.max_threads = 2;
+    options.async_compute.percent = 0.45;
+    options.async_compute.max_threads = 16;
+    plugin
 }
 
 // CPU-side geometry submitted to Bevy; this is not GPU timing or VRAM.
@@ -30,23 +125,54 @@ fn fits_budget(used: usize, next: usize, budget: usize) -> bool {
     used == 0 || used.saturating_add(next) <= budget
 }
 
+#[derive(Clone, Copy)]
+struct Instance {
+    surface: Entity,
+    deep: Option<Entity>,
+    water: Option<Entity>,
+    plants: Option<Entity>,
+}
+
+// Full range follows terrain visibility for free. A shorter custom range
+// removes whole draws, independently for each translated world copy.
+#[derive(Clone, Copy, PartialEq, Default)]
+struct FieldView {
+    restriction: Option<(IVec2, f32)>,
+    shadows: bool,
+}
+
+impl FieldView {
+    fn new(center: IVec2, graphics: graphics::Graphics) -> Self {
+        Self {
+            restriction: (graphics.plant_distance < 100)
+                .then(|| (center * world::CHUNK, (graphics.plant_reach() + 1.).powi(2))),
+            shadows: graphics.plant_shadows,
+        }
+    }
+    fn visible(self, key: IVec2, shift: IVec2) -> bool {
+        self.restriction.is_none_or(|(eye, limit)| {
+            let delta = (key * world::CHUNK + shift - eye).abs() - IVec2::splat(world::CHUNK);
+            delta.max(IVec2::ZERO).as_vec2().length_squared() < limit
+        })
+    }
+}
+
 #[derive(Resource, Default)]
 pub struct ChunkEntities {
-    instances: HashMap<(IVec2, IVec2), Entity>,
-    meshes: HashMap<IVec2, Handle<Mesh>>,
-    water: HashMap<IVec2, Handle<Mesh>>,
+    instances: HashMap<(IVec2, IVec2), Instance>,
+    meshes: HashMap<IVec2, Resident>,
     copies: HashMap<IVec2, Vec<IVec2>>,
     visible: HashSet<(IVec2, IVec2)>,
     last: Option<(IVec2, i32, bool)>,
+    field: FieldView,
     queue: Vec<IVec2>,
-    running: HashMap<IVec2, Task<(Mesh, Option<Mesh>)>>,
+    running: HashMap<IVec2, Task<Upload>>,
     pending: VecDeque<Upload>,
     uploaded: usize,
     initial_load_done: bool,
     forward: Vec2,
     stale: HashSet<IVec2>,
     distant: HashSet<IVec2>,
-    bytes: HashMap<IVec2, usize>,
 }
 // Split the view into canonical chunks and translated copies. A seam may
 // cut a chunk in half, so offsets are measured in blocks, not chunks.
@@ -133,12 +259,20 @@ impl ChunkEntities {
         let meshes = visible.get(std::any::TypeId::of::<Mesh3d>());
         let ids: HashSet<_> = meshes.iter().copied().collect();
         (
-            self.instances.values().filter(|e| ids.contains(*e)).count(),
+            self.instances
+                .values()
+                .filter(|e| {
+                    ids.contains(&e.surface)
+                        || e.deep.is_some_and(|id| ids.contains(&id))
+                        || e.plants.is_some_and(|id| ids.contains(&id))
+                        || e.water.is_some_and(|id| ids.contains(&id))
+                })
+                .count(),
             self.instances.len(),
         )
     }
     pub fn geometry_bytes(&self) -> usize {
-        self.bytes.values().sum()
+        self.meshes.values().map(|m| m.bytes).sum()
     }
     pub fn ready(&self) -> bool {
         let (done, total) = self.progress();
@@ -197,7 +331,10 @@ impl ChunkEntities {
         }
         let reset_detail = self.last.is_none_or(|(_, _, q)| q != quality);
         {
-            self.copies.clear();
+            // Reuse the offset lists for all chunks in the overlap.
+            for offsets in self.copies.values_mut() {
+                offsets.clear();
+            }
             self.visible.clear();
             let zs = visible_axis(center.y, settings, distance);
             for (x, dx) in visible_axis(center.x, settings, distance) {
@@ -210,6 +347,7 @@ impl ChunkEntities {
                     }
                 }
             }
+            self.copies.retain(|_, offsets| !offsets.is_empty());
             self.last = Some((center, distance, quality));
         }
         // A shared mesh must be detailed for the closest wrapped instance.
@@ -244,9 +382,7 @@ impl ChunkEntities {
             .retain(|k, _| self.copies.contains_key(k) && !dirty.contains(k));
         self.pending
             .retain(|u| self.copies.contains_key(&u.key) && !dirty.contains(&u.key));
-        self.water.retain(|k, _| self.copies.contains_key(k));
         self.meshes.retain(|k, _| self.copies.contains_key(k));
-        self.bytes.retain(|k, _| self.copies.contains_key(k));
         self.stale.retain(|k| self.meshes.contains_key(k));
         self.stale.extend(
             dirty
@@ -259,9 +395,9 @@ impl ChunkEntities {
             self.copies
                 .keys()
                 .filter(|k| {
-                    !self.running.contains_key(k)
+                    (!self.meshes.contains_key(k) || self.stale.contains(k))
+                        && !self.running.contains_key(k)
                         && !self.pending.iter().any(|u| u.key == **k)
-                        && (!self.meshes.contains_key(k) || self.stale.contains(k))
                 })
                 .copied(),
         );
@@ -291,7 +427,8 @@ impl ChunkEntities {
     ) {
         let mesh = &self.meshes[&k];
         for &shift in &self.copies[&k] {
-            let id = if let Some(&id) = self.instances.get(&(k, shift)) {
+            let id = if let Some(previous) = self.instances.get(&(k, shift)) {
+                let id = previous.surface;
                 if !replace {
                     continue;
                 }
@@ -299,27 +436,64 @@ impl ChunkEntities {
                 commands
                     .entity(id)
                     .despawn_related::<Children>()
-                    .insert(Mesh3d(mesh.clone()))
-                    .remove::<bevy::camera::primitives::Aabb>();
+                    .insert(mesh.surface.instance());
                 id
             } else {
-                let id = commands
+                commands
                     .spawn((
-                        Mesh3d(mesh.clone()),
+                        mesh.surface.instance(),
+                        packed::tag(k),
                         MeshMaterial3d(material.1.clone()),
                         Transform::from_xyz(shift.x as f32, 0., shift.y as f32),
                     ))
-                    .id();
-                self.instances.insert((k, shift), id);
-                id
+                    .id()
             };
-            if let Some(water) = self.water.get(&k) {
-                commands.entity(id).with_child((
-                    Mesh3d(water.clone()),
-                    MeshMaterial3d(material.2.clone()),
-                    bevy::light::NotShadowCaster,
+            let deep = mesh.deep.as_ref().map(|deep| {
+                commands
+                    .spawn((
+                        ChildOf(id),
+                        deep.instance(),
+                        packed::tag(k),
+                        MeshMaterial3d(material.1.clone()),
+                        bevy::light::NotShadowCaster,
+                    ))
+                    .id()
+            });
+            let plants = mesh.plants.as_ref().map(|field| {
+                let mut entity = commands.spawn((
+                    ChildOf(id),
+                    field.instance(),
+                    MeshMaterial3d(material.1.clone()),
                 ));
-            }
+                // A billboard faces the eye. Only real crossed stems cast a
+                // silhouette. Both variants receive terrain and cloud shade.
+                if !self.field.visible(k, shift) {
+                    entity.insert(Visibility::Hidden);
+                }
+                if !self.field.shadows || self.distant.contains(&k) {
+                    entity.insert(bevy::light::NotShadowCaster);
+                }
+                entity.id()
+            });
+            let water = mesh.water.as_ref().map(|water| {
+                commands
+                    .spawn((
+                        ChildOf(id),
+                        water.instance(),
+                        MeshMaterial3d(material.2.clone()),
+                        bevy::light::NotShadowCaster,
+                    ))
+                    .id()
+            });
+            self.instances.insert(
+                (k, shift),
+                Instance {
+                    surface: id,
+                    plants,
+                    deep,
+                    water,
+                },
+            );
         }
     }
 }
@@ -340,7 +514,7 @@ pub fn rebuild_chunks(
     if session.menu {
         if cache.last.is_some() {
             for (_, entity) in cache.instances.drain() {
-                commands.entity(entity).despawn();
+                commands.entity(entity.surface).despawn();
             }
             *cache = default();
         }
@@ -348,7 +522,10 @@ pub fn rebuild_chunks(
     }
     let center = world::chunk_of(camera.translation.floor().as_ivec3());
     let moved = cache.last != Some((center, graphics.distance, graphics.quality));
+    let field = FieldView::new(center, *graphics);
+    let mut previous_field = std::mem::replace(&mut cache.field, field);
     if !moved
+        && field == previous_field
         && world.dirty.is_empty()
         && cache.pending.is_empty()
         && cache.queue.is_empty()
@@ -376,13 +553,16 @@ pub fn rebuild_chunks(
             // Translate existing copies with the camera when it wraps. No
             // despawn/respawn storm, even for thousands of repeated tiles.
             if shift != IVec2::ZERO {
+                if let Some((origin, _)) = &mut previous_field.restriction {
+                    *origin += shift;
+                }
                 cache.instances = cache
                     .instances
                     .drain()
                     .map(|((k, offset), id)| {
                         let new = offset + shift;
                         if cache.visible.contains(&(k, new)) {
-                            commands.entity(id).insert(Transform::from_xyz(
+                            commands.entity(id.surface).insert(Transform::from_xyz(
                                 new.x as f32,
                                 0.,
                                 new.y as f32,
@@ -396,7 +576,7 @@ pub fn rebuild_chunks(
                 if cache.visible.contains(key) {
                     return true;
                 }
-                commands.entity(*id).despawn();
+                commands.entity(id.surface).despawn();
                 false
             });
             // Only wrapped copies can need additional instances for retained meshes.
@@ -418,30 +598,41 @@ pub fn rebuild_chunks(
             }
         }
     }
+    if field != previous_field {
+        for (&(k, shift), instance) in &cache.instances {
+            let Some(id) = instance.plants else { continue };
+            let visible = field.visible(k, shift);
+            if visible != previous_field.visible(k, shift) {
+                commands.entity(id).insert(if visible {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                });
+            }
+            if field.shadows != previous_field.shadows && !cache.distant.contains(&k) {
+                if field.shadows {
+                    commands.entity(id).remove::<bevy::light::NotShadowCaster>();
+                } else {
+                    commands.entity(id).insert(bevy::light::NotShadowCaster);
+                }
+            }
+        }
+    }
     if cache.running.is_empty() && cache.queue.is_empty() && cache.pending.is_empty() {
         return;
     }
     let pool = AsyncComputeTaskPool::get();
     let loading = menu.page == crate::menu::Page::Loading || !cache.initial_load_done;
     let limit = if loading {
-        (pool.thread_num() * 4).clamp(4, 16)
+        (pool.thread_num() * 12).clamp(8, 128)
     } else {
-        (pool.thread_num() * 2).clamp(2, 8)
+        (pool.thread_num() * 2).clamp(2, 24)
     };
     let budget = upload_budget(time.delta_secs() * 1000., loading);
     let cache = &mut *cache;
-    cache.running.retain(|&key, task| {
-        if let Some((mesh, water)) = check_ready(task) {
-            let bytes = water.as_ref().map_or(0, |w| {
-                w.get_vertex_buffer_size() + w.get_index_buffer_bytes().map_or(0, <[u8]>::len)
-            }) + mesh.get_vertex_buffer_size()
-                + mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len);
-            cache.pending.push_back(Upload {
-                key,
-                mesh,
-                water,
-                bytes,
-            });
+    cache.running.retain(|_, task| {
+        if let Some(upload) = check_ready(task) {
+            cache.pending.push_back(upload);
             false
         } else {
             true
@@ -454,17 +645,24 @@ pub fn rebuild_chunks(
         let Upload {
             key,
             mesh,
+            deep,
+            plants,
             water,
+            slabs,
             bytes,
         } = cache.pending.pop_front().unwrap();
         cache.uploaded += bytes;
-        cache.bytes.insert(key, bytes);
-        cache.meshes.insert(key, meshes.add(mesh));
-        if let Some(water) = water {
-            cache.water.insert(key, meshes.add(water));
-        } else {
-            cache.water.remove(&key);
-        }
+        cache.meshes.insert(
+            key,
+            Resident {
+                surface: mesh.upload(&mut meshes),
+                deep: deep.map(|m| m.upload(&mut meshes)),
+                water: water.map(|m| m.upload(&mut meshes)),
+                plants: plants.map(|m| m.upload(&mut meshes)),
+                slabs,
+                bytes,
+            },
+        );
         cache.stale.remove(&key);
         cache.place(key, &mut commands, &material, true);
     }
@@ -479,12 +677,7 @@ pub fn rebuild_chunks(
         let far = cache.distant.contains(&k);
         cache.running.insert(
             k,
-            pool.spawn(async move {
-                (
-                    snapshot.build_mesh::<{ world::CHUNK }>(k, far),
-                    snapshot.water_mesh(k),
-                )
-            }),
+            pool.spawn(async move { Upload::build(snapshot, k, far) }),
         );
     }
 }
@@ -492,6 +685,22 @@ pub fn rebuild_chunks(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shortened_plant_range_respects_copies_and_camera_motion() {
+        let options = graphics::Graphics {
+            distance: 16,
+            plant_distance: 25,
+            ..default()
+        };
+        let first = FieldView::new(IVec2::ZERO, options);
+        assert!(first.visible(IVec2::X * 4, IVec2::ZERO));
+        assert!(!first.visible(IVec2::X * 6, IVec2::ZERO));
+        assert!(first.visible(IVec2::X * 6, IVec2::NEG_X * 128));
+        let next = FieldView::new(IVec2::X * 2, options);
+        assert!(next.visible(IVec2::X * 6, IVec2::ZERO));
+        assert_eq!(FieldView::new(IVec2::ZERO, default()).restriction, None);
+    }
+
     #[test]
     fn switching_quality_replans_detail_without_moving() {
         let mut cache = ChunkEntities::default();
@@ -524,7 +733,10 @@ mod tests {
         assert_eq!(c.queue.pop(), Some(k));
         let upload = || Upload {
             key: k,
-            mesh: world::World::default().mesh(k),
+            slabs: default(),
+            mesh: Layer::new(world::World::default().mesh(k)),
+            deep: None,
+            plants: None,
             water: None,
             bytes: 0,
         };
@@ -543,13 +755,27 @@ mod tests {
         let mut world = bevy::prelude::World::new();
         let [shown, hidden, other] = std::array::from_fn(|_| world.spawn_empty().id());
         let mut cache = ChunkEntities::default();
-        cache.instances.insert((IVec2::ZERO, IVec2::ZERO), shown);
-        cache.instances.insert((IVec2::ZERO, IVec2::X * 32), hidden);
+        let instance = |surface| Instance {
+            surface,
+            deep: None,
+            plants: None,
+            water: None,
+        };
+        cache
+            .instances
+            .insert((IVec2::ZERO, IVec2::ZERO), instance(shown));
+        cache
+            .instances
+            .insert((IVec2::ZERO, IVec2::X * 32), instance(hidden));
         let mut visible = bevy::camera::visibility::VisibleEntities::default();
         visible
             .get_mut(std::any::TypeId::of::<Mesh3d>())
             .extend([shown, other]);
         assert_eq!(cache.in_camera(&visible), (1, 2));
+        for instance in cache.instances.values_mut() {
+            instance.deep = Some(other);
+        }
+        assert_eq!(cache.in_camera(&visible), (2, 2));
     }
     #[test]
     fn circular_view_keeps_every_cell_in_reach_at_seams() {
@@ -635,7 +861,7 @@ mod tests {
         let pool = bevy::tasks::TaskPoolBuilder::new().num_threads(1).build();
         cache.running.insert(
             k,
-            pool.spawn(async { (world::World::default().mesh(IVec2::ZERO), None) }),
+            pool.spawn(async { Upload::build(default(), IVec2::ZERO, false) }),
         );
         cache.plan(k, 4, true, settings, &HashSet::from([k]));
         assert!(cache.running.is_empty());

@@ -120,6 +120,28 @@ const FILES: [&str; COUNT + 1] = [
     "textures/items/pheasant_meat",
     "textures/items/feather",
     "textures/field/rock_chip",
+    "textures/blocks/hearth_top",
+    "textures/blocks/hearth",
+    "textures/items/roast",
+    "textures/items/grilled_fish",
+    "textures/items/trail_meal",
+    "textures/items/waterskin",
+    "textures/items/full_waterskin",
+    "textures/field/meadow_grass",
+    "textures/field/bent_grass",
+    "textures/field/wild_oats",
+    "textures/blocks/tool_bench",
+    "textures/blocks/tool_bench_top",
+    "textures/blocks/armorer",
+    "textures/items/wolf_pelt",
+    "textures/items/wolf_meat",
+    "textures/items/bear_hide",
+    "textures/items/bear_meat",
+    "textures/blocks/armorer_top",
+    "textures/items/wear12",
+    "textures/items/wear13",
+    "textures/items/wear14",
+    "textures/items/wear15",
     "textures/blocks/bedrock",
     GRASS_OVERLAY,
 ];
@@ -216,9 +238,31 @@ pub enum Tile {
     PheasantMeat,
     Feather,
     RockChip,
+    HearthTop,
+    Hearth,
+    Roast,
+    GrilledFish,
+    TrailMeal,
+    Waterskin,
+    FullWaterskin,
+    MeadowGrass,
+    BentGrass,
+    WildOats,
+    ToolBench,
+    ToolBenchTop,
+    Armorer,
+    WolfPelt,
+    WolfMeat,
+    BearHide,
+    BearMeat,
+    ArmorerTop,
+    Wear12,
+    Wear13,
+    Wear14,
+    Wear15,
     Bedrock,
 }
-pub const WEAR: [Tile; 12] = [
+pub const WEAR: [Tile; 16] = [
     Tile::Wear0,
     Tile::Wear1,
     Tile::Wear2,
@@ -231,6 +275,10 @@ pub const WEAR: [Tile; 12] = [
     Tile::Wear9,
     Tile::Wear10,
     Tile::Wear11,
+    Tile::Wear12,
+    Tile::Wear13,
+    Tile::Wear14,
+    Tile::Wear15,
 ];
 
 // Ground cutouts use only the upper-left rectangle of their atlas cell.
@@ -248,6 +296,9 @@ impl Tile {
                     sizes[b.tile(IVec3::Y) as usize] =
                         [size.xz().length(), size.y].map(|v| (v * SPRITE as f32).round() as usize);
                 }
+            }
+            for tile in [Self::MeadowGrass, Self::BentGrass, Self::WildOats] {
+                sizes[tile as usize] = sizes[Self::Tuft as usize];
             }
             sizes
         })
@@ -272,6 +323,36 @@ impl Tile {
         let [u, v] = [[0., 1.], [0., 0.], [1., 0.], [1., 1.]][corner];
         self.coords(u * width as f32, v * height as f32)
     }
+    // Every solid rectangle uses the same few boundaries in its atlas cell.
+    // Compute the normalized 16-bit coordinates at compile time.
+    pub fn packed_patch(self, along_u: usize, along_v: usize) -> [[u16; 2]; 4] {
+        const fn bounds<const LEN: usize>() -> [[u16; REPEAT + 1]; LEN] {
+            let mut out = [[0; REPEAT + 1]; LEN];
+            let mut cell = 0;
+            while cell < LEN {
+                let mut n = 0;
+                while n <= REPEAT {
+                    let texel = cell * STRIDE + PAD + n * SIZE;
+                    out[cell][n] = ((texel * 65535 + LEN * STRIDE / 2) / (LEN * STRIDE)) as u16;
+                    n += 1;
+                }
+                cell += 1;
+            }
+            out
+        }
+        const U: [[u16; REPEAT + 1]; COLS] = bounds();
+        const V: [[u16; REPEAT + 1]; ROWS] = bounds();
+        let x = &U[self as usize % COLS];
+        let y = &V[self as usize / COLS];
+        [
+            [x[0], y[along_u]],
+            [x[0], y[0]],
+            [x[along_v], y[0]],
+            [x[along_v], y[along_u]],
+        ]
+    }
+
+    #[cfg(test)]
     pub fn repeated(self, corner: usize, along_u: usize, along_v: usize) -> [f32; 2] {
         // The first edge of the face goes up in texture space.
         self.region(corner, along_v * SIZE, along_u * SIZE)
@@ -704,7 +785,7 @@ mod tests {
     #[test]
     fn shadow_fast_path_covers_only_opaque_tiles() {
         // Keep the UV cutoff in terrain_depth.wgsl in sync with the atlas.
-        assert_eq!((Tile::Leaves as usize, COLS, ROWS, COUNT), (6, 10, 9, 88));
+        assert_eq!((Tile::Leaves as usize, COLS, ROWS, COUNT), (6, 10, 11, 110));
         for row in &pixels().as_chunks::<{ WIDTH * 4 }>().0[..STRIDE] {
             assert!(
                 row[..6 * STRIDE * 4]
@@ -715,6 +796,25 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn packed_patch_preserves_solid_atlas_coordinates() {
+        use bevy::math::IVec3;
+        for block in crate::world::Block::ALL.into_iter().filter(|b| b.solid()) {
+            for normal in [IVec3::X, IVec3::Y, IVec3::NEG_Y, IVec3::Z] {
+                let tile = block.tile(normal);
+                for u in 1..=REPEAT {
+                    for v in 1..=REPEAT {
+                        for (i, uv) in tile.packed_patch(u, v).into_iter().enumerate() {
+                            for (packed, actual) in uv.into_iter().zip(tile.repeated(i, u, v)) {
+                                assert!((packed as f32 / 65535. - actual).abs() <= 1. / 65535.);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn atlas_preserves_leaf_cutouts_and_tints_grass() {
         let data = pixels();

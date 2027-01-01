@@ -6,8 +6,11 @@ use crate::i18n::{Language, Locale};
 use crate::{
     ChunkEntities,
     controls::{ACTIONS, CommandKey, Controls},
-    game::Session,
-    graphics::{Graphics, Screen, ShaderStyle},
+    game::{
+        Session,
+        workshop::{Job, Station},
+    },
+    graphics::{Antialiasing, CloudDetail, Graphics, Screen, ShaderStyle},
     library::{self, Entry, PAGE},
     world::Block,
     world::{CHUNK, MAX_RADIUS},
@@ -19,6 +22,7 @@ pub use render::{progress, render};
 mod editor;
 mod inventory;
 use crate::avatar::{Look, Race};
+use crate::game::inventory::Order;
 mod worlds;
 pub use inventory::{Icons, drag_icon, hotbar, tool_details};
 
@@ -27,6 +31,7 @@ pub(super) enum Page {
     #[default]
     Home,
     Editor,
+    Multiplayer,
     Worlds,
     Rename,
     Confirm,
@@ -41,12 +46,59 @@ pub(super) enum Page {
     Map,
 }
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum GraphicsTab {
+    #[default]
+    Display,
+    World,
+    Shadows,
+    Sky,
+    Nature,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WorkPage {
+    Materials,
+    Basic,
+    Camp,
+    Benches,
+    Components,
+    Stone,
+    Clothing,
+    WoodenArmor,
+    LeatherArmor,
+    IronArmor,
+}
+impl WorkPage {
+    pub fn first(station: Option<Station>) -> Self {
+        match station {
+            None => Self::Materials,
+            Some(Station::Tools) => Self::Components,
+            Some(Station::Armor) => Self::Clothing,
+        }
+    }
+    fn station(self) -> Option<Station> {
+        match self {
+            Self::Materials | Self::Basic | Self::Camp | Self::Benches => None,
+            Self::Components | Self::Stone => Some(Station::Tools),
+            Self::Clothing | Self::WoodenArmor | Self::LeatherArmor | Self::IronArmor => {
+                Some(Station::Armor)
+            }
+        }
+    }
+}
+
 #[derive(Resource, Default)]
 pub struct Menu {
+    pub(crate) requests: Vec<Order>,
+    pub(crate) servers: Vec<(std::net::SocketAddr, String)>,
+    pub(crate) join: Option<std::net::SocketAddr>,
+    pub(crate) connecting: bool,
+    pub(crate) players: usize,
     entries: Vec<Entry>,
     index: usize,
     trash: bool,
-    name: String,
+    pub(crate) name: String,
     editing: bool,
     revision: u64,
     selected: usize,
@@ -57,15 +109,19 @@ pub struct Menu {
     pub(super) angle: f32,
     pub(crate) hide_outfit: bool,
     draft: Option<String>,
-    pending: Graphics,
+    pub(super) pending: Graphics,
+    pub(super) graphics_tab: GraphicsTab,
     sizes: Vec<(u32, u32)>,
     keys: Controls,
     capture: Option<CommandKey>,
     pub(super) training: bool,
-    pub(super) workshop: Option<usize>,
+    pub(super) workshop: Option<WorkPage>,
+    pub(super) station: Option<Station>,
     picked: Option<inventory::Pick>,
     drag: Option<((Block, bool), Vec2)>,
     pub hide_hud: bool,
+    pub perspective: crate::view::Perspective,
+    pub map_zoom: crate::minimap::route::Zoom,
     pub wait_release: bool,
     pub leave: bool,
     pub save: bool,
@@ -74,6 +130,7 @@ pub struct Menu {
 #[derive(Component)]
 pub(super) struct Root;
 #[derive(Component, Clone, Copy)]
+#[cfg_attr(debug_assertions, derive(PartialEq))]
 pub(super) enum Action {
     Open(Page),
     Back(Page),
@@ -85,6 +142,8 @@ pub(super) enum Action {
     ToggleOutfit,
     Turn(f32),
     SaveLook,
+    Share(bool),
+    Join(std::net::SocketAddr),
     Slot(usize),
     New,
     Name,
@@ -100,8 +159,21 @@ pub(super) enum Action {
     Resume,
     Save,
     Leave,
+    GraphicsPage(GraphicsTab),
     Distance(i32),
+    AntiAlias(Antialiasing),
+    ShadowDistance(i32),
+    ShadowSize(i32),
+    CloudQuality(CloudDetail),
+    CloudHeight(i32),
+    CloudSpeed(i32),
+    CloudShadows(bool),
+    PlantShadows(bool),
+    PlantDistance(i32),
+    WindStrength(i32),
+    GroundCover(bool),
     Fov(i32),
+    HudSize(i32),
     FpsLimit(i32),
     Shadows(bool),
     Quality(bool),
@@ -116,13 +188,11 @@ pub(super) enum Action {
     SaveKeys,
     Pick(Block),
     Belt(usize),
-    Craft(usize),
-    Forge(usize, bool),
+    Make(Job),
     Sort,
     SortChest,
     Store(bool),
-    Tailor(crate::game::Layer, usize),
-    Workshop(Option<usize>),
+    Workshop(Option<WorkPage>),
     Training,
     Invest(usize),
     Talent(u8),
@@ -195,7 +265,19 @@ fn edge(accent: bool, hover: bool) -> BorderColor {
 }
 
 impl Menu {
+    pub fn open_station(&mut self, station: Station, cursor: &mut CursorOptions) {
+        self.chest = None;
+        self.station = Some(station);
+        self.workshop = Some(WorkPage::first(self.station));
+        self.page = Page::Inventory;
+        self.training = false;
+        self.picked = None;
+        self.drag = None;
+        cursor.visible = true;
+        cursor.grab_mode = CursorGrabMode::None;
+    }
     pub fn open_chest(&mut self, pos: IVec3, cursor: &mut CursorOptions) {
+        self.station = None;
         self.chest = Some(pos);
         self.page = Page::Inventory;
         self.drag = None;
@@ -203,11 +285,18 @@ impl Menu {
         cursor.visible = true;
         cursor.grab_mode = CursorGrabMode::None;
     }
+    pub(crate) fn clamp_servers(&mut self) {
+        self.index = self.index.min(self.servers.len().saturating_sub(1) / 6);
+    }
     pub fn loading(&mut self) {
+        self.station = None;
         self.page = Page::Loading;
     }
     fn resume(&mut self, cursor: &mut CursorOptions, mouse: &ButtonInput<MouseButton>) {
         self.chest = None;
+        if self.station.take().is_some() {
+            self.workshop = None;
+        }
         self.picked = None;
         self.drag = None;
         self.page = Page::Play;
@@ -289,7 +378,8 @@ impl Style<'_> {
             Action::Resume if w > 300. => Some("play"),
             Action::Save => Some("save"),
             Action::Leave => Some("left"),
-            Action::Open(Page::Worlds) => Some("world"),
+            Action::Open(Page::Worlds | Page::Multiplayer) => Some("world"),
+            Action::Join(_) => Some("play"),
             Action::Open(Page::Help) => Some("book"),
             Action::Open(_) | Action::Back(_) | Action::Next(false) => Some("prev"),
             Action::Next(true) => Some("next"),
@@ -426,8 +516,38 @@ impl Style<'_> {
                     TextColor(CREAM),
                 ));
             }
+            Page::Multiplayer => {
+                self.heading(p, self.locale.text("lan.title"), GOLD);
+                if m.connecting {
+                    self.text(p, self.locale.text("lan.connecting"), 18., CREAM);
+                } else if m.servers.is_empty() {
+                    self.text(p, self.locale.text("lan.search"), 18., CREAM);
+                } else {
+                    for (addr, title) in m.servers.iter().skip(m.index * 6).take(6) {
+                        self.button(p, &format!("{title}   ·   {addr}"), Join(*addr), true, 590.);
+                    }
+                    if m.servers.len() > 6 {
+                        self.button(p, self.locale.text("lan.next"), Next(true), false, 340.);
+                    }
+                }
+                self.button(
+                    p,
+                    self.locale.text("world.back"),
+                    Back(Page::Home),
+                    false,
+                    340.,
+                );
+            }
             Page::Pause => {
-                self.heading(p, self.locale.text("pause.title"), GOLD);
+                self.heading(
+                    p,
+                    self.locale.text(if m.players > 1 {
+                        "lan.menu"
+                    } else {
+                        "pause.title"
+                    }),
+                    GOLD,
+                );
                 self.text(
                     p,
                     format!(
@@ -438,8 +558,19 @@ impl Style<'_> {
                     17.,
                     CREAM,
                 );
+                if m.players > 1 {
+                    self.text(
+                        p,
+                        self.locale.format("lan.players", &[("count", &m.players)]),
+                        16.,
+                        GOLD,
+                    );
+                }
                 self.button(p, self.locale.text("pause.resume"), Resume, true, 340.);
-                self.button(p, self.locale.text("pause.save"), Save, false, 340.);
+                if !s.remote {
+                    self.button(p, self.locale.text("pause.save"), Save, false, 340.);
+                    self.sharing(p, s.shared);
+                }
                 self.button(
                     p,
                     self.locale.text("pause.settings"),
@@ -454,7 +585,14 @@ impl Style<'_> {
                     false,
                     340.,
                 );
-                self.button(p, self.locale.text("pause.leave"), Leave, false, 340.);
+                self.button(
+                    p,
+                    self.locale
+                        .text(if s.remote { "lan.leave" } else { "pause.leave" }),
+                    Leave,
+                    false,
+                    340.,
+                );
             }
             Page::Settings => self.settings(p, if s.menu { Page::Home } else { Page::Pause }),
             Page::Graphics => self.graphics(p, m, Page::Settings),

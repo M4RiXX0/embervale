@@ -1,6 +1,6 @@
 //! Player actions and world edits. Movement runs before these systems.
 use crate::{
-    Controls, Key, game, i18n, life, loot, menu, player, target,
+    Controls, Key, game, i18n, life, loot, player, target,
     world::{Block, Hitbox, World},
 };
 use bevy::prelude::*;
@@ -55,11 +55,12 @@ pub fn falling_trees(
 }
 
 pub fn grow_trees(
+    nearby: Res<game::server::Nearby>,
     mut world: ResMut<World>,
     camera: Single<&Transform, With<player::Player>>,
     time: Res<Time>,
 ) {
-    world.advance_forest(time.delta_secs(), camera.translation);
+    world.advance_around(time.delta_secs(), camera.translation, &nearby.0);
     for tree in &mut world.forest.down {
         tree.advance(time.delta_secs());
     }
@@ -209,8 +210,8 @@ pub fn edit_blocks(
     controls: Res<Controls>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
-    mut cursor: Single<&mut bevy::window::CursorOptions>,
-    mut menu: ResMut<menu::Menu>,
+    nearby: Res<game::server::Nearby>,
+    mut response: ResMut<game::server::Response>,
     camera: Single<(&Transform, &player::Player)>,
     mut s: ResMut<game::Session>,
     mut world: ResMut<World>,
@@ -218,10 +219,9 @@ pub fn edit_blocks(
     wheel: Res<bevy::input::mouse::AccumulatedMouseScroll>,
     mut release: Local<bool>,
     mut gather_until: Local<f32>,
+    mut solar: ResMut<crate::lighting::SolarTime>,
+    mut effects: MessageWriter<crate::impact::Feedback>,
 ) {
-    if cursor.visible || cursor.is_changed() {
-        return;
-    }
     if let Some(i) = controls.belt_key(&keys) {
         s.stats.selected = i;
     }
@@ -245,8 +245,8 @@ pub fn edit_blocks(
         }
         for (i, key) in [Key::Boards, Key::Bricks].into_iter().enumerate() {
             if controls.tap(&keys, key) {
-                match s.stats.pack.craft(i) {
-                    Ok(b) => {
+                match game::workshop::Job::Material(i).make(&mut s.stats, None) {
+                    Ok((b, _)) => {
                         s.stats.pick(b);
                         s.notify("play.crafted");
                     }
@@ -262,7 +262,11 @@ pub fn edit_blocks(
     if !pressed || mouse.just_pressed(MouseButton::Left) {
         *release = false;
     }
-    if *release || (pressed && time.elapsed_secs() < *gather_until) {
+    if *release
+        || (pressed
+            && !mouse.just_pressed(MouseButton::Left)
+            && time.elapsed_secs() < *gather_until)
+    {
         aim.0 = None;
         return;
     }
@@ -334,12 +338,43 @@ pub fn edit_blocks(
         return;
     }
     let ray = world.target(camera.translation, *camera.forward(), 6.);
+    if mouse.just_pressed(MouseButton::Right)
+        && !controls.down(&keys, Key::Crouch)
+        && let Some((_, _, block)) = ray
+        && let Some(kind) = game::workshop::Station::from_block(block)
+        && !s.stats.creative
+    {
+        response.0 = Some(game::server::Open::Station(kind));
+        s.message.clear();
+        return;
+    }
+    if mouse.just_pressed(MouseButton::Right)
+        && let Some((hit, _, Block::Hearth)) = ray
+        && (!controls.down(&keys, Key::Crouch) || s.stats.at(s.stats.selected).is_none())
+    {
+        let msg = if controls.down(&keys, Key::Crouch) {
+            s.navigation.toggle_home(&world, hit)
+        } else if player.lying()
+            && let Some(message) = s.rest_by_fire(&world, hit, &mut solar)
+        {
+            message
+        } else {
+            s.use_hearth(&world, hit)
+        };
+        s.notify(msg);
+        return;
+    }
     if !s.stats.creative && mouse.just_pressed(MouseButton::Right) {
         if let Some((hit, _, block)) = ray
             && block.fruit().is_some()
         {
             match world.pick_berries(hit, &mut s.stats.pack) {
                 Ok(()) => {
+                    effects.write(crate::impact::Feedback::picked(
+                        hit,
+                        block.fruit().unwrap(),
+                        3,
+                    ));
                     let xp = s.stats.practice(game::Discipline::Farm, 4);
                     s.reward(xp, "biome.harvest");
                 }
@@ -347,12 +382,20 @@ pub fn edit_blocks(
             }
             return;
         }
-        if s.stats.at(s.stats.selected).is_some_and(Block::food)
-            && !matches!(ray, Some((_, _, Block::Chest)))
+        if !matches!(ray, Some((_, _, Block::Chest | Block::Hearth)))
+            && let Some(held) = s.stats.at(s.stats.selected)
         {
-            let msg = s.stats.eat_berries();
-            s.notify(msg);
-            return;
+            if held.waterskin() {
+                let at_water = held == Block::Waterskin && world.can_drink(camera);
+                let msg = s.stats.use_skin(at_water);
+                s.notify(msg);
+                return;
+            }
+            if held.food() {
+                let msg = s.stats.eat();
+                s.notify(msg);
+                return;
+            }
         }
     }
     let Some((hit, empty, block)) = ray else {
@@ -366,7 +409,7 @@ pub fn edit_blocks(
     if mouse.just_pressed(MouseButton::Right) {
         if block == Block::Chest && !controls.down(&keys, Key::Crouch) {
             if let Some(pos) = world.settings.canonical(hit) {
-                menu.open_chest(pos, &mut cursor);
+                response.0 = Some(game::server::Open::Chest(pos));
                 s.message.clear();
             }
             return;
@@ -384,8 +427,17 @@ pub fn edit_blocks(
             }) else {
                 return;
             };
+            if world
+                .settings
+                .canonical(empty - IVec3::Y)
+                .is_some_and(|p| s.hearths.contains_key(&p))
+            {
+                s.notify("camp.above");
+                return;
+            }
             if player::body_at(camera.translation, player.lowering())
                 .overlaps(Hitbox::placed(empty, item))
+                || nearby.overlaps(world.settings, empty, item)
             {
                 return;
             }
@@ -408,10 +460,27 @@ pub fn edit_blocks(
         }
     } else if world.editable(hit) && mouse.pressed(MouseButton::Left) {
         if !s.stats.can_mine(block) {
-            s.notify(locale.format(
-                "play.tool_required",
-                &[("key", &(controls.label(Key::Bag, &locale)))],
-            ));
+            if let Some(i) = game::Stats::required(block) {
+                s.notify(locale.format(
+                    "hint.requires",
+                    &[
+                        ("tool", &locale.text(&game::tool(i).key)),
+                        ("key", &controls.label(Key::Bag, &locale)),
+                    ],
+                ));
+            } else {
+                s.notify("hint.bedrock");
+            }
+            return;
+        }
+        if block == Block::Hearth
+            && world
+                .settings
+                .canonical(hit)
+                .and_then(|pos| s.hearths.get(&pos))
+                .is_some_and(|h| h.occupied())
+        {
+            s.notify("camp.occupied");
             return;
         }
         if block == Block::Chest
@@ -449,8 +518,15 @@ pub fn edit_blocks(
             };
             let duration = match block {
                 b if b.log() || b.fallen() => 2.7,
-                b if b.rock() || matches!(b, Block::Bricks | Block::Sandstone) => 1.55,
-                Block::Planks | Block::Chest => 1.05,
+                b if b.rock()
+                    || matches!(
+                        b,
+                        Block::Bricks | Block::Sandstone | Block::Hearth | Block::Armorer
+                    ) =>
+                {
+                    1.55
+                }
+                Block::Planks | Block::Chest | Block::ToolBench => 1.05,
                 b if b.leaf() => 0.6,
                 b if b.gather() => 0.1,
                 _ => 0.52,
@@ -470,7 +546,7 @@ pub fn edit_blocks(
             };
             let progress = last.filter(|(p, _)| *p == hit).map_or(0., |(_, v)| v)
                 + time.delta_secs().min(0.1) * speed / duration;
-            if progress < 1. {
+            if progress < 1. && !block.gather() {
                 s.mining = Some((hit, progress));
                 return;
             }
@@ -504,14 +580,18 @@ pub fn edit_blocks(
                 return;
             }
 
-            let item = world.single_drop(canonical, block);
+            let item = s.stats.mining_drop(&world, canonical, block);
             if block == Block::Tuft && s.stats.remaining(canonical).is_some() {
                 match s.stats.harvest(canonical) {
                     Ok(true) => {
+                        effects.write(crate::impact::Feedback::picked(hit, block, 3));
                         let xp = s.stats.practice(game::Discipline::Farm, 6);
                         s.reward(xp, "play.yield");
                     }
-                    Ok(false) => s.notify("play.seedling"),
+                    Ok(false) => {
+                        effects.write(crate::impact::Feedback::picked(hit, block, 1));
+                        s.notify("play.seedling");
+                    }
                     Err(msg) => {
                         s.notify(msg);
                         return;
@@ -523,6 +603,8 @@ pub fn edit_blocks(
                     return;
                 }
                 s.notify("play.spilled");
+            } else if !block.fallen() {
+                effects.write(crate::impact::Feedback::picked(hit, item, 1));
             }
             if block == Block::Stone && tool == Some(0) && world.has_iron(canonical) {
                 s.stats.gear.iron = s.stats.gear.iron.saturating_add(1);
@@ -540,7 +622,16 @@ pub fn edit_blocks(
         }
         s.stats
             .uproot(world.settings.canonical(hit).unwrap() + IVec3::Y);
+        if block == Block::Hearth {
+            let p = world.settings.canonical(hit).unwrap();
+            s.hearths.remove(&p);
+            if s.navigation.home == Some(p.to_array()) {
+                s.navigation.home = None;
+                s.notify("map.home_clear");
+            }
+        }
         world.set(hit, None);
+        effects.write(crate::impact::Feedback::Broken(hit, block));
         if block.gather() {
             *gather_until = time.elapsed_secs() + 0.35;
         }

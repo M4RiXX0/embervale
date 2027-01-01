@@ -127,11 +127,35 @@ F3 pokazuje gotowe siatki oczekujące na przekazanie do Bevy oraz rozmiar danych
 przekazanych w próbkowanej klatce, nie transfer zmierzony na GPU. Po klatce
 dłuższej niż 16,67 ms budżet wynosi 1 MiB, poniżej 11,11 ms wynosi 2 MiB,
 w pozostałych przypadkach 1,5 MiB. Budżet obejmuje geometrię terenu i wody. Pierwsza siatka zawsze może przekroczyć
-limit. Pierwsze ładowanie i ekran ładowania nie ograniczają bajtów. Zadania i oczekujące wyniki
-zajmują łącznie do 16 miejsc podczas ładowania i do 8 w czasie gry.
-Dokładne limity zależą od rozmiaru puli wątków. Kierunek widoku rozstrzyga remisy odległości.
+limit. Pierwsze ładowanie i ekran ładowania nie ograniczają bajtów.
+Pula zadań asynchronicznych dostaje 45% wątków logicznych, maksymalnie 16.
+Gra przydziela do dwóch wątków do operacji wejścia i wyjścia, a pozostałe
+przeznacza na systemy Bevy. Każda pula liczy przynajmniej jeden wątek.
+Zadania i oczekujące wyniki zajmują łącznie po 12 miejsc na wątek roboczy
+podczas ładowania (do 128) i po dwa w czasie gry (do 24).
+Kierunek widoku rozstrzyga remisy odległości.
+
+Wierzchołek terenu zajmuje 24 bajty (pozycja 3 × f32, normalna Snorm8x4,
+kolor Unorm8x4, UV Unorm16x2). Głębokie podziemia poniżej Y = −68 mają
+osobną siatkę. Nie rzucają cieni słonecznych. Każdy wątek zachowuje
+ograniczoną pamięć podręczną wysokości i szumu. Przy tworzeniu całej
+minimapy wątki dzielą między siebie wiersze. Po zmianie bloku wystarczy
+odświeżyć jego kolumnę i sąsiednie pola korzystające z niej przy cieniowaniu.
+
+Opcja `--highlands` poleceń `bench` i `smoke` odtwarza poprzedni układ
+biomów na potrzeby porównań z wersją 01fa9de. Bez niej pomiary dotyczą
+nowych światów. Zestawiaj wyniki z tym samym ziarnem i tym samym generatorem.
+W logu `First complete mesh set` podaje czas do ukończenia pierwszego kompletu
+siatek i liczbę wątków puli zadań asynchronicznych.
 
 ## Pomiar renderowania
+
+Widoki `display world shadows sky` pokazują zakładki grafiki. `fullscreen`
+wywołuje dwukrotnie F11 i sprawdza tryb oraz rozmiar okna w systemie.
+Sceny `clouds mist above valley` pokazują warstwę chmur z różnych wysokości.
+Do sprawdzania napisów i mniejszych okien można wybrać `--language pl` lub
+`--language en`, np. `python3 tools/dev.py smoke map hearth display --language en --shot`.
+Język tej sesji i kopia ustawień graficznych trafiają do katalogu testu.
 
 Do porównań z własnymi ustawieniami użyj kopii `graphics.ron`. Jeśli nie masz
 takiego pliku, pomiń opcję `--graphics graphics.ron`, aby użyć domyślnych ustawień.

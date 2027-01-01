@@ -5,7 +5,7 @@ mod training;
 use super::*;
 use crate::{
     game::Stats,
-    pack::{LIMIT, Row, SLOTS, Stack, WIDTH, recipes},
+    pack::{Row, SLOTS, Stack, WIDTH, recipes},
 };
 
 #[derive(Resource)]
@@ -22,130 +22,43 @@ impl Icons {
         }
     }
 }
-// Equipment occupies virtual cells outside both pack and chest ranges.
-pub(super) const EQUIP: usize = SLOTS + 3 * WIDTH;
-
+use crate::game::inventory::Selection;
+pub(super) use crate::game::inventory::{EQUIP, Pick};
 #[derive(PartialEq)]
 pub struct BarState(Row, usize, bool);
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Pick {
-    Catalog(Block),
-    Source(usize, u8),
-}
 impl Menu {
-    pub(super) fn stack(&self, s: &Session, i: usize) -> Option<Stack> {
-        if i < SLOTS {
-            return s.stats.pack.get(i);
+    fn selection(&self) -> Selection {
+        Selection {
+            picked: self.picked,
+            chest: self.chest,
         }
-        if i >= EQUIP {
-            return Some(Stack {
-                block: s.stats.gear.equipped(i - EQUIP)?,
-                count: 1,
-                condition: None,
-            });
-        }
-        s.chests
-            .get(&self.chest?)?
-            .0
-            .as_flattened()
-            .get(i - SLOTS)
-            .copied()
-            .flatten()
     }
-
-    pub(super) fn item(&mut self, s: &mut Session, i: usize, right: bool, quick: bool) {
-        s.message.clear();
-        if i >= EQUIP {
-            let slot = i - EQUIP;
-            let result = match self.picked.take() {
-                Some(Pick::Source(from, _)) if from < SLOTS => s.stats.equip(slot, Some(from)),
-                None if quick || right => s.stats.equip(slot, None),
-                None if s.stats.gear.equipped(slot).is_some() => {
-                    self.picked = Some(Pick::Source(i, 1));
-                    Ok(())
-                }
-                Some(Pick::Source(from, _)) if from == i => s.stats.equip(slot, None),
-                _ => Ok(()),
-            };
-            if let Err(key) = result {
-                s.notify(key);
-            }
-            return;
-        }
-        if let Some(Pick::Source(from, _)) = self.picked
-            && from >= EQUIP
+    pub(super) fn stack(&self, s: &Session, i: usize) -> Option<Stack> {
+        self.selection().stack(s, i)
+    }
+    pub(super) fn item(&mut self, s: &Session, i: usize, right: bool, quick: bool) {
+        self.requests
+            .push(Order::Item(i, right, quick, self.picked, self.chest));
+        // Predict just the pointer state. The server commits the actual transfer.
+        let mut preview = Session {
+            stats: Stats {
+                creative: s.stats.creative,
+                gear: s.stats.gear,
+                pack: s.stats.pack,
+                ..default()
+            },
+            ..default()
+        };
+        if let Some(p) = self.chest
+            && let Some(chest) = s.chests.get(&p)
         {
-            self.picked = None;
-            if i < SLOTS
-                && let Err(key) = s.stats.equip(from - EQUIP, Some(i))
-            {
-                s.notify(key);
-            }
-            return;
+            preview.chests.insert(p, *chest);
         }
-        if quick {
-            self.picked = None;
-            if let Some(pos) = self.chest {
-                s.chests.entry(pos).or_default().quick(&mut s.stats.pack, i);
-            } else {
-                if let Some((l, k)) = s.stats.at(i).and_then(Block::garment) {
-                    if let Err(key) = s.stats.equip(l.slot(k), Some(i)) {
-                        s.notify(key);
-                    }
-                } else {
-                    s.stats.pack.quick(i);
-                }
-            }
-            return;
-        }
-        if i < WIDTH {
-            s.stats.selected = i;
-        }
-
-        match self.picked.take() {
-            None => {
-                if let Some(stack) = self.stack(s, i) {
-                    self.picked = Some(Pick::Source(
-                        i,
-                        if right {
-                            stack.count.div_ceil(2)
-                        } else {
-                            stack.count
-                        },
-                    ));
-                }
-            }
-            Some(Pick::Catalog(block)) if s.stats.creative && i < SLOTS => s.stats.pack.set(
-                i,
-                Some(Stack {
-                    condition: None,
-                    block,
-                    count: if right { 1 } else { LIMIT },
-                }),
-            ),
-            Some(Pick::Catalog(_)) => {}
-            Some(Pick::Source(from, n)) if from != i => {
-                let amount = if right { 1 } else { n };
-                let moved = if let Some(pos) = self.chest {
-                    s.chests
-                        .entry(pos)
-                        .or_default()
-                        .transfer(&mut s.stats.pack, from, i, amount)
-                } else {
-                    s.stats.pack.transfer(from, i, amount)
-                };
-                if moved < n {
-                    self.picked = Some(Pick::Source(from, n - moved));
-                }
-                if moved == 0 {
-                    s.notify("inventory.choose_slot");
-                }
-            }
-            _ => {}
-        }
+        let mut selection = self.selection();
+        selection.item(&mut preview, i, right, quick);
+        self.picked = selection.picked;
     }
 }
-
 #[derive(Component)]
 pub struct DragIcon;
 
@@ -444,13 +357,13 @@ impl Style<'_> {
                         for b in Block::ALL.into_iter().filter(|b| b.catalog()) {
                             let active = m.picked == Some(Pick::Catalog(b));
                             q.spawn((
-                                cell(active, 31., 31.),
+                                cell(active, 27., 27.),
                                 Button,
                                 Action::Pick(b),
                                 Accent(active),
                             ))
                             .with_children(|t| {
-                                self.sprite(t, icons, b, 28.);
+                                self.sprite(t, icons, b, 24.);
                             });
                         }
                     });
@@ -565,70 +478,4 @@ pub fn hotbar(
             ))
             .with_children(|q| ui.slots(q, s, &icons, 0, None, &s.pack.0[0]));
         });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn clothes_and_armor_have_distinct_drag_targets() {
-        let mut menu = Menu::default();
-        let mut s = Session::default();
-        s.stats.pack.insert(Block::Tunic, 1);
-        s.stats.pack.insert(Block::WoodChest, 1);
-        menu.item(&mut s, 0, false, false);
-        menu.item(&mut s, EQUIP + 5, false, false);
-        assert_eq!(s.stats.at(0), Some(Block::Tunic));
-        menu.item(&mut s, 0, false, true);
-        menu.item(&mut s, 1, false, false);
-        menu.item(&mut s, EQUIP + 5, false, false);
-        assert_eq!(s.stats.gear.protection(), 13);
-        menu.item(&mut s, EQUIP + 1, false, false);
-        menu.item(&mut s, 15, false, false);
-        assert_eq!(s.stats.gear.protection(), 10);
-        assert_eq!(s.stats.at(15), Some(Block::Tunic));
-    }
-    #[test]
-    fn right_click_half_place_one_and_quick_return() {
-        let mut m = Menu::default();
-        let mut s = Session::default();
-        s.stats.pack.insert(Block::Dirt, 11);
-        m.item(&mut s, 0, true, false);
-        m.item(&mut s, 9, true, false);
-        m.item(&mut s, 10, false, false);
-        assert_eq!(s.stats.pack.get(9).unwrap().count, 1);
-        assert_eq!(s.stats.pack.get(10).unwrap().count, 5);
-        m.item(&mut s, 10, false, true);
-        assert_eq!(s.stats.pack.get(0).unwrap().count, 10);
-        assert_eq!(s.stats.pack.count(Block::Dirt), 11);
-    }
-    #[test]
-    fn creative_catalog_covers_every_world_block() {
-        let mut s = Session::default();
-        s.stats.creative = true;
-        let mut menu = Menu::default();
-        let mut count = 0;
-        for (i, b) in Block::ALL.into_iter().enumerate() {
-            assert_eq!(i, b as usize);
-            if !b.catalog() {
-                continue;
-            }
-            count += 1;
-            menu.picked = Some(Pick::Catalog(b));
-            menu.item(&mut s, 0, false, false);
-            assert_eq!(s.stats.at(0), Some(b));
-            assert!(s.stats.pack.valid());
-        }
-        assert_eq!(count, 42);
-    }
-    #[test]
-    fn survival_cannot_spawn_catalog_items() {
-        let mut m = Menu {
-            picked: Some(Pick::Catalog(Block::Stone)),
-            ..default()
-        };
-        let mut s = Session::default();
-        m.item(&mut s, 0, false, false);
-        assert_eq!(s.stats.at(0), None);
-    }
 }

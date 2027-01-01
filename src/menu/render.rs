@@ -2,6 +2,10 @@
 use super::*;
 #[derive(PartialEq)]
 pub struct View {
+    shared: bool,
+    players: usize,
+    connecting: bool,
+    servers: Vec<(std::net::SocketAddr, String)>,
     index: usize,
     trash: bool,
     name: String,
@@ -9,6 +13,7 @@ pub struct View {
     revision: u64,
     page: Page,
     pending: Graphics,
+    graphics_tab: GraphicsTab,
     draft: Option<String>,
     message: crate::i18n::Message,
     slot: usize,
@@ -17,7 +22,8 @@ pub struct View {
     settings: crate::world::Settings,
     keys: Controls,
     capture: Option<CommandKey>,
-    workshop: Option<usize>,
+    workshop: Option<WorkPage>,
+    station: Option<Station>,
     magic: crate::magic::Spell,
     training: (bool, crate::game::Training, u64),
     picked: Option<inventory::Pick>,
@@ -30,6 +36,7 @@ pub struct View {
 #[allow(clippy::too_many_arguments)]
 pub fn render(
     locale: Res<Locale>,
+    graphics: Res<Graphics>,
     stage: Res<crate::hand::Stage>,
     icons: Res<Icons>,
     controls: Res<Controls>,
@@ -44,13 +51,20 @@ pub fn render(
     mut previous: Local<Option<View>>,
 ) {
     if matches!(m.page, Page::Play | Page::Map)
-        || (s.slot == 0 && !matches!(m.page, Page::Inventory | Page::Editor | Page::Help))
+        || (s.slot == 0
+            && !matches!(
+                m.page,
+                Page::Inventory | Page::Editor | Page::Help | Page::Graphics
+            ))
     {
         if previous.take().is_some() {
             for id in &roots {
                 commands.entity(id).despawn();
             }
-            scale.0 = 1.;
+        }
+        let size = graphics.hud_scale(window.size());
+        if scale.0 != size {
+            scale.0 = size;
         }
         return;
     }
@@ -58,11 +72,11 @@ pub fn render(
         Page::Inventory if m.chest.is_some() => (1150., 640.),
         Page::Inventory => (1060., 640.),
         Page::Worlds => (850., 700.),
-        Page::Create => (740., 780.),
+        Page::Create => (740., 848.),
         Page::Editor => (1210., 690.),
         Page::Home => (1050., 710.),
         Page::Help => (720., 940.),
-        Page::Graphics => (720., 1095.),
+        Page::Graphics => (756., 714.),
         Page::Settings => (720., 520.),
         _ => (720., 700.),
     };
@@ -71,6 +85,10 @@ pub fn render(
         scale.0 = size;
     }
     let view = View {
+        shared: s.shared,
+        players: m.players,
+        connecting: m.connecting,
+        servers: m.servers.clone(),
         index: m.index,
         trash: m.trash,
         name: m.name.clone(),
@@ -78,6 +96,7 @@ pub fn render(
         revision: m.revision,
         page: m.page,
         pending: m.pending,
+        graphics_tab: m.graphics_tab,
         draft: m.draft.clone(),
         message: s.message.clone(),
         slot: s.slot,
@@ -87,8 +106,17 @@ pub fn render(
         keys: m.keys,
         capture: m.capture,
         workshop: m.workshop,
+        station: m.station,
         magic: s.stats.spell,
-        training: (m.training, s.stats.training, s.stats.xp),
+        training: (
+            m.training,
+            crate::game::Training {
+                stamina: 0.,
+                exhaustion: 0.,
+                ..s.stats.training
+            },
+            s.stats.xp,
+        ),
         picked: m.picked,
         chest: m
             .chest

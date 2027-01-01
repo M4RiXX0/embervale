@@ -23,7 +23,7 @@ pub(crate) enum Surface {
     Gear(Layer, usize),
 }
 
-const NAMES: [&str; 17] = [
+const NAMES: [&str; 4 * Layer::ALL.len() + 5] = [
     "weave",
     "skin",
     "hair",
@@ -40,6 +40,10 @@ const NAMES: [&str; 17] = [
     "iron_chest",
     "iron_legs",
     "iron_feet",
+    "leather_head",
+    "leather_chest",
+    "leather_legs",
+    "leather_feet",
     "linen",
 ];
 
@@ -338,7 +342,7 @@ impl Surface {
             Self::Top => TOP,
             Self::Detail => NAMES.len(),
             Self::Weave => 0,
-            Self::Linen => 16,
+            Self::Linen => NAMES.len() - 1,
             Self::Skin => 1,
             Self::Hair => 2,
             Self::Sleeve => 3,

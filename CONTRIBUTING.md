@@ -34,6 +34,7 @@ konkretnej komendy wyświetlisz np. przez `python3 tools/dev.py smoke --help`.
 | `check --quick` | `cargo fmt --check` i `cargo check --locked --all-targets` |
 | `check` | Format, testy narzędzi, testy Rust i Clippy. To samo polecenie wykonuje GitHub Actions. |
 | `check --fix` | Formatuje cały projekt przez `cargo fmt`, potem uruchamia pełne kontrole. |
+| `lan` | Dwa okna gry, rozgłoszenie UDP, dołączenie, zapis i zrzuty w `target/smoke/lan-*`. |
 | `play` | Gra z osobnym, trwałym katalogiem testowym `target/dev-data`. |
 | `smoke hud spellbook --shot` | Dwa testy okna, każdy z własnym logiem i PNG w `target/smoke/`. |
 | `bench` | Dwa pomiary CPU w release, mediany i pełny log w `target/bench.log`. |
@@ -60,11 +61,19 @@ zapisane wprost w Rust. Ścieżki składane w czasie działania sprawdź w grze.
 Ścieżki poniżej są względem katalogu repozytorium. Plik `src/main.rs`
 rejestruje zasoby, kamery i kolejność systemów Bevy. Fazy `Update` to kolejno
 `Input` → `Gameplay` → `State` → `Presentation` → `Diagnostics`.
-`menu::input` obsługuje wejście przed symulacją. Systemy rozgrywki działają pod warunkiem `game::playing`.
+`menu::input` obsługuje wejście przed symulacją. `client::update` przekazuje
+polecenia do [serwera](docs/lan.md) lub odbiera stan z LAN. U gospodarza
+`game::server::drive` wykonuje krok serwera, a `client::receive_local` odbiera
+wynik przez `LocalLink`. `game::playing`
+steruje eksploracją lokalnej mapy. Przy otwartym menu z połączonymi graczami
+serwer nadal wykonuje symulację.
 `game::manage` obsługuje wejście do świata, zapis i wyjście. Widoki odczytują wynik.
 
 | Obszar | Pliki w `src/` |
 | --- | --- |
+| Obsługa klienta i innych graczy | `client.rs`, `client/avatars.rs` |
+| Wykrywanie i transport | `network.rs`, `network/discovery.rs` |
+| Serwer, protokół, akcje z plecaka | `game/server.rs`, `game/server/`, `game/inventory.rs` |
 | Stan sesji, statystyki, narzędzia | `game.rs`, `game/progression.rs`, `game/training.rs`, `game/gear.rs`, `game/tests.rs` |
 | Sytość, pragnienie, regeneracja, picie | `game/needs.rs`, `world/water.rs`, `../assets/data/survival.ron` |
 | Format świata, walidacja, kopie | `game/save.rs` |

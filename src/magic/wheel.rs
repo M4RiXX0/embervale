@@ -87,13 +87,13 @@ impl Wheel {
         self.hovered().filter(|spell| spell.unlocked(stats))
     }
 }
-pub fn free_input(w: Res<Wheel>) -> bool {
+pub fn free_input(w: &Wheel) -> bool {
     !w.open && !w.released
 }
 pub fn select(
-    menu: Res<crate::menu::Menu>,
+    mut menu: ResMut<crate::menu::Menu>,
     mut w: ResMut<Wheel>,
-    mut session: ResMut<Session>,
+    session: Res<Session>,
     mouse: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
     window: Single<(&Window, &CursorOptions)>,
@@ -105,7 +105,8 @@ pub fn select(
         && !session.stats.spell.unlocked(&session.stats)
         && let Some(spell) = Spell::ALL.into_iter().find(|a| a.unlocked(&session.stats))
     {
-        session.stats.spell = spell;
+        menu.requests
+            .push(crate::game::inventory::Order::Prepare(spell));
     }
     if menu.hide_hud {
         w.open = false;
@@ -140,7 +141,8 @@ pub fn select(
         motion.delta / scale.0,
         &session.stats,
     ) {
-        session.stats.spell = spell;
+        menu.requests
+            .push(crate::game::inventory::Order::Prepare(spell));
     }
 }
 

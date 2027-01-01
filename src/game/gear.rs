@@ -7,6 +7,7 @@ pub enum Layer {
     Cloth,
     Wood,
     Iron,
+    Leather,
 }
 #[derive(Deserialize)]
 struct LayerDefinition {
@@ -44,7 +45,17 @@ fn layer_definitions() -> &'static [LayerDefinition] {
 }
 
 impl Layer {
-    pub const ALL: [Self; 3] = [Self::Cloth, Self::Wood, Self::Iron];
+    pub const ALL: [Self; 4] = [Self::Cloth, Self::Wood, Self::Iron, Self::Leather];
+
+    pub fn material(self, i: usize) -> (Block, u8) {
+        let n = self.cost(i).0;
+        match self {
+            Self::Cloth => (Block::Leaves, n),
+            Self::Wood => (Block::Planks, n),
+            Self::Iron => (Self::Wood.item(i), 1),
+            Self::Leather => (Block::Hide, n),
+        }
+    }
 
     fn definition(self) -> &'static LayerDefinition {
         layer_definitions()
@@ -117,20 +128,17 @@ impl Stats {
         let mut next = self.pack;
         let mut iron = self.gear.iron;
         if !self.creative {
-            if l == Layer::Iron {
-                if !next.consume(Layer::Wood.item(i), 1) {
-                    return Err("gear.need_wood");
-                }
-                iron = iron.checked_sub(n.into()).ok_or("gear.need_iron")?;
-            } else if !next.consume(
-                if l == Layer::Cloth {
-                    Block::Leaves
+            let (block, count) = l.material(i);
+            if !next.consume(block, count) {
+                return Err(if l == Layer::Iron {
+                    "gear.need_wood"
                 } else {
-                    Block::Planks
-                },
-                n,
-            ) || !next.consume(Block::Rope, rope)
-            {
+                    "gear.missing"
+                });
+            }
+            if l == Layer::Iron {
+                iron = iron.checked_sub(n.into()).ok_or("gear.need_iron")?;
+            } else if !next.consume(Block::Rope, rope) {
                 return Err("gear.missing");
             }
         }
@@ -194,7 +202,9 @@ mod tests {
         s.pack.insert(Block::Leaves, 5);
         assert!(s.tailor(Layer::Cloth, 1).is_err());
         assert_eq!(s.pack.count(Block::Leaves), 5);
-        s.pack.insert(Block::Rope, 3);
+        s.pack.insert(Block::Rope, 4);
+        s.pack.insert(Block::WolfPelt, 2);
+        s.pack.insert(Block::BearHide, 2);
         s.pack.insert(Block::Planks, 6);
         s.gear.iron = 7;
         assert!(s.tailor(Layer::Iron, 1).is_err());

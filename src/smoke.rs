@@ -1,3 +1,5 @@
+#[cfg(debug_assertions)]
+pub mod lan;
 use crate::player;
 use bevy::prelude::*;
 
@@ -10,8 +12,14 @@ pub(crate) fn cabin(w: &mut crate::World) {
             let dz = (z - 6).abs();
             let edge = dx == 8 || dz == 5;
             let floor = IVec3::new(x, 4, z);
-            assert_eq!(w.block(floor - IVec3::Y), Some(Grass));
-            assert_eq!(w.block(floor), None);
+            // The new generator does not reserve a foundation for the cabin.
+            for y in 4..=18 {
+                let p = IVec3::new(x, y, z);
+                if w.block(p).is_some() {
+                    w.set(p, None);
+                }
+            }
+            w.set(floor - IVec3::Y, Some(Grass));
             w.set(floor, Some(if edge { Slate } else { Planks }));
             let roof = 14 - dz;
             let trim = dx == 8 || dz == 0;
@@ -55,10 +63,101 @@ pub(crate) fn cabin(w: &mut crate::World) {
     }
 }
 
+pub fn hour() -> Option<f64> {
+    if !std::env::args().any(|a| a == "--smoke-test") {
+        return None;
+    }
+    std::env::args().find_map(|arg| match arg.as_str() {
+        "--shade-view" => Some(11.99999),
+        "--sunset-view" => Some(17.65),
+        "--night-view" => Some(19.25),
+        "--nightcamp-view" | "--midnight-view" => Some(0.),
+        "--dawn-view" => Some(5.8),
+        _ => None,
+    })
+}
+
+const HEARTH: IVec3 = IVec3::new(0, 4, 0);
+
+pub fn camp(world: &crate::World, s: &mut crate::game::Session) {
+    use crate::Block::*;
+    for (block, n) in [
+        (GrilledFish, 1),
+        (FullWaterskin, 1),
+        (Hearth, 1),
+        (Venison, 2),
+        (Stick, 5),
+        (Roast, 1),
+        (TrailMeal, 1),
+        (Rope, 1),
+        (BoarHide, 1),
+        (Granite, 7),
+        (Raspberry, 2),
+        (Blueberry, 4),
+        (BirchLeaves, 6),
+        (Bark, 3),
+        (RawHerring, 2),
+    ] {
+        s.stats.pack.insert(block, n);
+    }
+    if std::env::args().any(|a| matches!(a.as_str(), "--hearth-view" | "--nightcamp-view")) {
+        s.stats.selected = 4;
+        assert_eq!(s.use_hearth(world, HEARTH), "camp.lit");
+        s.stats.selected = 3;
+        assert_eq!(s.use_hearth(world, HEARTH), "camp.started");
+        s.stats.selected = 1;
+    }
+    s.stats.needs.hydration = 37.;
+    s.stats.needs.satiety = 64.;
+}
+
 // Optional close-up fixture lives only in the unsaved smoke world.
 pub fn scene() -> crate::World {
     use crate::Block;
-    let mut w = crate::World::generate(0, default());
+    let mut w = crate::World::benchmark(0, default());
+    if std::env::args().any(|a| matches!(a.as_str(), "--hearth-view" | "--nightcamp-view")) {
+        for x in -2..=2 {
+            for z in -2..=2 {
+                let p = HEARTH + IVec3::new(x, 0, z);
+                w.set(p - IVec3::Y, Some(Block::Grass));
+                w.set(p, None);
+                w.set(p + IVec3::Y, None);
+            }
+        }
+        w.set(HEARTH, Some(Block::Hearth));
+        w.set(HEARTH + IVec3::new(-1, 0, -1), Some(Block::Chest));
+        w.set(HEARTH + IVec3::new(2, 0, 0), Some(Block::FallenZ));
+    }
+    if std::env::args().any(|a| a == "--shade-view") {
+        // A flat receiver isolated above moving vegetation. The canopy is
+        // above the camera and crosses the first two shadow cascades.
+        for x in -18..=18 {
+            for z in -45..=12 {
+                w.set(IVec3::new(x, 84, z), Some(Block::Sandstone));
+                if (x + 2 * z).rem_euclid(5) < 3 {
+                    w.set(IVec3::new(x, 94, z), Some(Block::Leaves));
+                }
+            }
+        }
+        for x in [-5, 5] {
+            for z in [-22, -12, -2, 8] {
+                for y in 85..=94 {
+                    w.set(IVec3::new(x, y, z), Some(Block::Wood));
+                }
+            }
+        }
+    }
+    if std::env::args().any(|a| a == "--wall-view") {
+        for x in -2..=2 {
+            for y in 4..=8 {
+                w.set(IVec3::new(x, y, 1), Some(crate::Block::Bricks));
+            }
+        }
+    }
+    if std::env::args().any(|a| a == "--stations-view") {
+        w.set(IVec3::new(0, 4, 0), Some(crate::Block::ToolBench));
+        w.set(IVec3::new(1, 4, 0), Some(crate::Block::Armorer));
+    }
     if std::env::args().any(|a| a == "--cabin-view") {
         cabin(&mut w);
     }
@@ -132,12 +231,13 @@ pub fn scene() -> crate::World {
 pub fn smoke_test(
     (mut last, mut times): (Local<Option<std::time::Instant>>, Local<Vec<f64>>),
     mut frames: Local<u32>,
+    mut loading: Local<Option<std::time::Instant>>,
     chunks: Res<crate::ChunkEntities>,
     mut warm: Local<u32>,
     mut peak_missing: Local<usize>,
     mut exit: MessageWriter<AppExit>,
     mut commands: Commands,
-    visible: Single<&bevy::camera::visibility::VisibleEntities, With<player::Player>>,
+    visible: Single<&bevy::camera::visibility::VisibleEntities, With<crate::view::Lens>>,
     diagnostics: Res<bevy::diagnostic::DiagnosticsStore>,
     mut camera: Single<&mut Transform, With<player::Player>>,
     mut player: Single<&mut player::Player>,
@@ -145,18 +245,45 @@ pub fn smoke_test(
         Single<&mut bevy::window::CursorOptions>,
         ResMut<ButtonInput<KeyCode>>,
     ),
-    mut session: ResMut<crate::game::Session>,
+    (mut session, mut sun): (
+        ResMut<crate::game::Session>,
+        ResMut<crate::lighting::SolarTime>,
+    ),
     mut menu: ResMut<crate::menu::Menu>,
 ) {
+    if *frames == 0 {
+        *loading = Some(std::time::Instant::now());
+    }
+    if chunks.ready()
+        && let Some(started) = loading.take()
+    {
+        info!(
+            "First complete mesh set: {:.1} ms, {} workers",
+            started.elapsed().as_secs_f64() * 1000.,
+            bevy::tasks::AsyncComputeTaskPool::get().thread_num()
+        );
+    }
     if *frames == 1
         && std::env::args().any(|a| {
             matches!(
                 a.as_str(),
                 "--wildlife-view"
+                    | "--wolf-view"
+                    | "--bear-view"
+                    | "--predators-view"
                     | "--charge-view"
                     | "--flight-view"
                     | "--cabin-view"
                     | "--panorama-view"
+                    | "--clouds-view"
+                    | "--mist-view"
+                    | "--above-view"
+                    | "--valley-view"
+                    | "--shade-view"
+                    | "--sunset-view"
+                    | "--night-view"
+                    | "--midnight-view"
+                    | "--dawn-view"
             )
         })
     {
@@ -165,6 +292,15 @@ pub fn smoke_test(
     if *frames == 1 && std::env::args().any(|a| a == "--workshop-view" || a == "--forage-view") {
         for b in [crate::Block::Flint, crate::Block::Branch] {
             session.stats.pack.insert(b, 2);
+        }
+    }
+    if *frames == 1 && std::env::args().any(|a| a == "--leather-view") {
+        for (b, n) in [
+            (crate::Block::BearHide, 2),
+            (crate::Block::WolfPelt, 1),
+            (crate::Block::Rope, 2),
+        ] {
+            session.stats.pack.insert(b, n);
         }
     }
     if *frames == 1 && std::env::args().any(|a| a == "--weapons-view") {
@@ -186,6 +322,16 @@ pub fn smoke_test(
         ] {
             session.stats.pack.insert(b, 4);
         }
+    }
+    if *frames == 1 && std::env::args().any(|a| a == "--map-view") {
+        // A winding explored path with black unvisited territory around it.
+        let settings = session.settings;
+        for i in -28..=29 {
+            let at = IVec2::new(i * 8, (58. * (i as f32 * 0.13).sin()) as i32 - i * 4);
+            session.exploration.visit(settings, at);
+        }
+        session.navigation.flag = Some([158, -52]);
+        session.navigation.grave = Some([-98, -73, 91]);
     }
     // Change the atlas layout after the original material has reached the GPU.
     if *frames == 30 && std::env::args().any(|a| a == "--reskin-view" || a == "--rear-view") {
@@ -346,6 +492,35 @@ pub fn smoke_test(
                 session.encounter.preview_flight();
             }
             Transform::from_xyz(2.21, 5.52, 7.54).looking_at(Vec3::new(0.35, 4.64, 5.5), Vec3::Y)
+        } else if std::env::args().any(|a| {
+            matches!(
+                a.as_str(),
+                "--wolf-view" | "--bear-view" | "--predators-view"
+            )
+        }) {
+            use crate::life::Species::*;
+            let bear = std::env::args().any(|a| a == "--bear-view");
+            let both = std::env::args().any(|a| a == "--predators-view");
+            if *frames == 1 {
+                if both {
+                    session.encounter.preview_predators();
+                } else {
+                    session.encounter.preview_wildlife(&[(
+                        if bear { Bear } else { Wolf },
+                        IVec3::new(0, 4, 0),
+                        0,
+                    )]);
+                }
+            }
+            if both {
+                Transform::from_xyz(0.35, 5.24, 4.50)
+                    .looking_at(Vec3::new(0.35, 4.68, 0.5), Vec3::Y)
+            } else {
+                let dist = if bear { 1.38 } else { 1.0 };
+                let center = Vec3::new(0.5, 4. + 0.525 * dist, 0.5);
+                Transform::from_translation(center + dist * Vec3::new(1.59, 0.54, 1.58))
+                    .looking_at(center, Vec3::Y)
+            }
         } else if std::env::args().any(|a| a == "--wildlife-view") {
             if *frames == 1 {
                 use crate::life::Species::*;
@@ -365,6 +540,24 @@ pub fn smoke_test(
         } else if std::env::args().any(|a| a == "--bedrock-view") {
             Transform::from_xyz(578.5, -253.35, -400.5)
                 .looking_at(Vec3::new(585., -254.7, -400.), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--shade-view") {
+            Transform::from_xyz(0.5, 89.8, 9.).looking_to(Vec3::new(0., -0.60, -1.), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--sunset-view") {
+            Transform::from_xyz(14., 28., -46.).looking_to(Vec3::new(-0.45, 0.07, 1.), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--night-view") {
+            Transform::from_xyz(-17., 25., 35.).looking_to(Vec3::new(0.45, 0.20, -1.), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--dawn-view") {
+            Transform::from_xyz(-17., 24., 35.).looking_to(Vec3::new(0.45, 0.015, -1.), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--midnight-view") {
+            Transform::from_xyz(-35., 54., 35.).looking_at(Vec3::new(0., 4., -57.), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--clouds-view") {
+            Transform::from_xyz(-692., 45., 104.).looking_at(Vec3::new(-757., 108., 180.), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--mist-view") {
+            Transform::from_xyz(-724., 141., 98.).looking_at(Vec3::new(-774., 147., 198.), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--above-view") {
+            Transform::from_xyz(-841., 378., 207.).looking_at(Vec3::new(-705., 186., 140.), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--valley-view") {
+            Transform::from_xyz(-35., 54., 35.).looking_at(Vec3::new(0., 4., -57.), Vec3::Y)
         } else if std::env::args().any(|a| a == "--ranges-view") {
             Transform::from_xyz(-778., 423., 205.).looking_at(Vec3::new(-825., 388., 156.), Vec3::Y)
         } else if std::env::args().any(|a| a == "--cliffs-view") {
@@ -372,7 +565,8 @@ pub fn smoke_test(
         } else if std::env::args().any(|a| a == "--hollow-view") {
             // Leave wildlife active so this also exercises natural spawning.
             cursor.visible = false;
-            Transform::from_xyz(313.5, 4.6, 109.5).looking_at(Vec3::new(313.5, 3.75, 105.), Vec3::Y)
+            Transform::from_xyz(395.5, 5.6, -560.5)
+                .looking_at(Vec3::new(395.5, 4.75, -565.), Vec3::Y)
         } else if std::env::args().any(|a| a == "--cabin-view") {
             Transform::from_xyz(16.7, 18., 26.3).looking_at(Vec3::new(0.5, 8., 5.7), Vec3::Y)
         } else if std::env::args().any(|a| a == "--panorama-view") {
@@ -383,6 +577,56 @@ pub fn smoke_test(
             Transform::from_xyz(-6., 1.4, -30.).with_rotation(Quat::from_rotation_x(-0.54))
         } else if std::env::args().any(|a| a == "--lake-view") {
             Transform::from_xyz(0.5, 6., -10.).looking_at(Vec3::new(-6., 0., -30.), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--stations-view") {
+            Transform::from_xyz(2.4, 6.35, 3.8).looking_at(Vec3::new(1., 4.6, 0.5), Vec3::Y)
+        } else if std::env::args().any(|a| a == "--impact-view") {
+            if cursor.visible {
+                cursor.visible = false;
+            }
+            if *frames == 169 {
+                let p = IVec3::new(0, 4, 0);
+                commands.write_message(crate::impact::Feedback::Broken(p, crate::Block::Grass));
+                commands.write_message(crate::impact::Feedback::picked(p, crate::Block::Dirt, 3));
+            }
+            Transform::from_xyz(1.65, 5.65, 3.9).looking_at(Vec3::new(0.5, 4.5, 0.5), Vec3::Y)
+        } else if std::env::args().any(|a| {
+            matches!(
+                a.as_str(),
+                "--behind-view" | "--front-view" | "--hunter-view" | "--clean-view" | "--wall-view"
+            )
+        }) {
+            cursor.visible = false;
+            if *frames == 1 {
+                menu.hide_hud = std::env::args().any(|a| {
+                    matches!(
+                        a.as_str(),
+                        "--clean-view" | "--front-view" | "--hunter-view"
+                    )
+                });
+                menu.perspective = if std::env::args()
+                    .any(|a| matches!(a.as_str(), "--front-view" | "--hunter-view"))
+                {
+                    crate::view::Perspective::Front
+                } else {
+                    crate::view::Perspective::Behind
+                };
+                session.stats.gear.clothes = [false, true, true, true];
+                session.stats.gear.outer = [
+                    None,
+                    Some(crate::game::Layer::Wood),
+                    None,
+                    Some(crate::game::Layer::Iron),
+                ];
+                session
+                    .stats
+                    .pack
+                    .set(0, Some(crate::pack::Stack::tool(3, false, 80)));
+                session.stats.selected = 0;
+                if std::env::args().any(|a| a == "--hunter-view") {
+                    session.stats.gear.outer = [Some(crate::game::Layer::Leather); 4];
+                }
+            }
+            Transform::from_xyz(0.5, 5.62, 0.5).looking_at(Vec3::new(0.5, 4.35, -8.), Vec3::Y)
         } else if std::env::args().any(|a| a == "--meadow-view") {
             Transform::from_xyz(0.5, 6., 0.5).looking_at(Vec3::new(1., 3., -10.), Vec3::Y)
         } else if std::env::args().any(|a| a == "--swim-view") {
@@ -390,6 +634,13 @@ pub fn smoke_test(
             keys.press(KeyCode::KeyW);
             session.stats.selected = 8;
             Transform::from_xyz(-6., 0.55, -30.).with_rotation(Quat::from_rotation_x(-0.56))
+        } else if std::env::args()
+            .any(|a| matches!(a.as_str(), "--hearth-view" | "--nightcamp-view"))
+        {
+            if cursor.visible {
+                cursor.visible = false;
+            }
+            Transform::from_xyz(1.97, 5.65, 3.46).looking_at(Vec3::new(0.5, 4.93, 0.5), Vec3::Y)
         } else if std::env::args().any(|a| a == "--forage-view") {
             cursor.visible = false;
             Transform::from_xyz(0.5, 8.6, 2.2).looking_at(Vec3::new(0.5, 7.08, 0.5), Vec3::Y)
@@ -429,6 +680,21 @@ pub fn smoke_test(
         } else {
             Transform::from_xyz(-18., 20., 28.).looking_at(target, Vec3::Y)
         };
+    }
+    if std::env::args().any(|a| a == "--shade-view") {
+        if *frames == 130 {
+            // Cross the vertical with less than 0.0004 degrees of motion.
+            *sun = crate::lighting::SolarTime::at(12.00001);
+        }
+        if *frames == 100
+            && let Some(path) = screenshot.as_deref()
+        {
+            commands
+                .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
+                .observe(bevy::render::view::screenshot::save_to_disk(
+                    std::path::Path::new(path).with_file_name("before-noon.png"),
+                ));
+        }
     }
     if *frames == 180 {
         info!("camera chunks {:?}", chunks.in_camera(&visible));
@@ -474,5 +740,45 @@ pub fn smoke_test(
             *frames + *warm
         );
         exit.write(AppExit::Success);
+    }
+}
+
+/// Exercise the regular shortcut and inspect the native window after the
+/// compositor has had time to acknowledge both changes. No settings are saved.
+pub fn fullscreen(
+    _: bevy::ecs::system::NonSendMarker,
+    mut frame: Local<u32>,
+    mut original: Local<UVec2>,
+    window: Single<Entity, With<Window>>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+) {
+    *frame += 1;
+    match *frame {
+        15 | 65 | 145 => {
+            bevy::winit::WINIT_WINDOWS.with_borrow(|windows| {
+                let w = windows.get_window(*window).expect("native window");
+                let size = w.inner_size();
+                let size = UVec2::new(size.width, size.height);
+                let fullscreen = w.fullscreen().is_some();
+                info!(
+                    "F11 frame {}: native fullscreen {}, {} × {}",
+                    *frame, fullscreen, size.x, size.y
+                );
+                assert_eq!(fullscreen, *frame == 65);
+                if *frame == 15 {
+                    *original = size;
+                }
+                if *frame == 145 {
+                    assert_eq!(size, *original);
+                }
+            });
+        }
+        20 | 80 => {
+            keys.press(KeyCode::F11);
+        }
+        21 | 81 => {
+            keys.release(KeyCode::F11);
+        }
+        _ => {}
     }
 }

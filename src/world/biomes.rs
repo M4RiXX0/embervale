@@ -30,6 +30,22 @@ impl Biome {
             _ => [255; 3],
         }
     }
+    /// Linear RGB multipliers for exposed soil and the bottom of sod blocks.
+    /// Wet ground is darker, conifer litter is redder, upland soil cooler.
+    pub(crate) fn soil_tint(self) -> [u8; 3] {
+        match self {
+            Self::Meadow | Self::Legacy => [255, 247, 232],
+            Self::Forest => [164, 176, 154],
+            Self::Grove => [225, 214, 154],
+            Self::Taiga => [173, 135, 125],
+            Self::Marsh => [114, 132, 122],
+            Self::Hollow => [127, 165, 208],
+            Self::Peaks | Self::Alpine => [195, 207, 240],
+            Self::Beach => [255, 251, 193],
+            Self::Lake | Self::Ocean => [151, 185, 203],
+        }
+    }
+
     pub(super) fn sandy(self) -> bool {
         matches!(self, Self::Beach | Self::Lake | Self::Ocean)
     }
@@ -53,7 +69,9 @@ impl Biome {
 
 // Continuous elevations let adjacent columns agree on soil and snow cover
 // even when the slope crosses an integer voxel height every other step.
+#[derive(Clone, Copy)]
 pub(super) struct Relief {
+    land: f32,
     pub(super) elevation: f32,
     folds: f32,
     grain: f32,
@@ -61,6 +79,18 @@ pub(super) struct Relief {
     distance: f32,
     lake: bool,
     exposed: bool,
+}
+
+struct CachedRelief {
+    key: (Generator, Settings, u32, IVec2),
+    relief: Relief,
+}
+
+thread_local! {
+    // Neighbouring slope tests need the continuous height, before rounding to blocks.
+    static RELIEF: std::cell::RefCell<[Option<CachedRelief>; GROUND_SIZE]> = const {
+        std::cell::RefCell::new([const {None}; GROUND_SIZE])
+    };
 }
 
 fn smooth(t: f32) -> f32 {
@@ -76,8 +106,24 @@ impl World {
         let col = self.cached_ground(self.seed?, p);
         Some((col.height?, col.biome))
     }
-    pub(super) fn relief(&self, seed: u32, p: IVec2, land: f32) -> Relief {
+    pub(super) fn relief(&self, seed: u32, p: IVec2) -> Relief {
+        RELIEF.with_borrow_mut(|table| {
+            let slot = &mut table[ground_index(p)];
+            let key = (self.generator, self.settings, seed, p);
+            if let Some(hit) = slot
+                && hit.key == key
+            {
+                return hit.relief;
+            }
+            let relief = self.sample_relief(seed, p);
+            *slot = Some(CachedRelief { key, relief });
+            relief
+        })
+    }
+
+    fn sample_relief(&self, seed: u32, p: IVec2) -> Relief {
         let noise = |size, salt| self.noise(seed, p, size, salt);
+        let land = noise(96, 123);
         let folds = noise(28, 456);
         let grain = noise(10, 789);
         let distance = p.as_vec2().length();
@@ -89,14 +135,18 @@ impl World {
         let mut lake = coast > -1.;
         // The first few steps are level and dry for all seeds, including tiny worlds.
         let ranges = self.generator.ranges();
-        let highlands = self.generator == Generator::Highlands;
+        let highlands = self.generator.highlands();
         let mut exposed = false;
         if ranges {
             let radius = self.settings.radius as f32;
             let scale = (radius / 128.).min(1.);
             // Reserve a flat core and ease into the coastal plain. The lake
             // has its own smaller footprint on pocket-sized maps.
-            let clearing = (radius * 0.25).clamp(4., 10.);
+            let clearing = if self.generator == Generator::Wild {
+                4.5
+            } else {
+                (radius * 0.25).clamp(4., 10.)
+            };
             if highlands && h > 1. {
                 // Coherent lowland basins blend into broad grassy benches. Preserve
                 // beaches, marshes and the natural approach to each mountain belt.
@@ -107,7 +157,7 @@ impl World {
                 h = h.lerp(6. + 1.3 * land + 0.32 * folds, plain);
             }
             let mut transition = smooth((distance - clearing) / (radius * 0.55).min(31.));
-            if highlands && radius >= 64. {
+            if highlands && radius >= 64. && self.generator != Generator::Wild {
                 transition *= smooth((distance - 18.) / 13.);
             }
             h = 3_f32.lerp(h, transition);
@@ -191,6 +241,7 @@ impl World {
             }
         }
         Relief {
+            land,
             elevation: h,
             folds,
             grain,
@@ -203,8 +254,8 @@ impl World {
 
     pub(super) fn landform(&self, seed: u32, p: IVec2) -> Column {
         let noise = |size, salt| self.noise(seed, p, size, salt);
-        let land = noise(96, 123);
         let Relief {
+            land,
             elevation,
             folds,
             grain,
@@ -212,12 +263,14 @@ impl World {
             distance,
             lake,
             exposed,
-        } = self.relief(seed, p, land);
+        } = self.relief(seed, p);
         let h = elevation.round() as i32;
         let ranges = self.generator.ranges();
         let scale = (self.settings.radius as f32 / 64.).min(1.);
-        let meadow =
-            self.generator == Generator::Highlands && self.settings.radius >= 64 && distance <= 18.;
+        let meadow = self.generator != Generator::Wild
+            && self.generator.highlands()
+            && self.settings.radius >= 64
+            && distance <= 18.;
         let biome = if h < SEA - 1 {
             if lake { Biome::Lake } else { Biome::Ocean }
         } else if h <= SEA {
@@ -228,11 +281,24 @@ impl World {
             Biome::Alpine
         } else if !ranges && h >= 18 + (grain * 3.) as i32 {
             Biome::Peaks
-        } else if meadow || distance < 10. * scale.max(0.55) {
+        } else if meadow
+            || distance
+                < if self.generator == Generator::Wild {
+                    4.5
+                } else {
+                    10. * scale.max(0.55)
+                }
+        {
             Biome::Meadow
         } else {
-            let woods = noise(38, 772) + grain * 0.16;
-            let climate = noise(46, 903);
+            // Broader temperature and woodland fields, with the same periodic
+            // sampling as the terrain. Shorelines, passes and caves stay put.
+            let woods = if self.generator.wide_biomes() {
+                noise(54, 772) + grain * 0.11
+            } else {
+                noise(38, 772) + grain * 0.16
+            };
+            let climate = noise(self.generator.climate_scale(), 903);
             if ranges && h <= 2 && basin < -0.15 && woods > -0.28 {
                 Biome::Marsh
             } else if ranges && h < 14 && woods > 0.43 && climate < -0.14 {
@@ -285,8 +351,7 @@ impl World {
             let q = p + dir;
             if let Some(q) = self.settings.canonical(IVec3::new(q.x, 0, q.y)) {
                 let q = q.xz();
-                let land = self.noise(seed, q, 96, 123);
-                drop = drop.max(elevation - self.relief(seed, q, land).elevation);
+                drop = drop.max(elevation - self.relief(seed, q).elevation);
                 if drop > 4. {
                     break;
                 }
@@ -303,7 +368,9 @@ impl World {
         let ranges = self.generator.ranges();
         // Thin out the herb layer in coherent patches without affecting
         // the rolls of starter resources or the geography of earlier saves.
-        let patch = if ranges && (48..380).contains(&roll) {
+        let lush = self.generator.lush_meadows();
+        let meadow = lush && c.biome == Biome::Meadow;
+        let patch = if ranges && (48..if meadow { 810 } else { 380 }).contains(&roll) {
             self.noise(seed, p, 9, 2426)
         } else {
             0.
@@ -335,7 +402,38 @@ impl World {
             _ if roll < 24 => Pebble,
             _ if roll >= 994 => Flint,
             _ if roll < 48 && (c.biome != Biome::Alpine) || (under_tree && roll < 86) => Stick,
+            // Keep tool materials and the starting kits in their old places.
+            // A broad field of grass is broken up by flower drifts and short
+            // turf. Most edible shrubs grow at woodland edges.
+            Biome::Meadow if lush => {
+                let density = (595. + patch * 350.).clamp(235., 810.) as u32;
+                match roll {
+                    48..=50 if patch > 0.1 => RaspberryBush,
+                    48..=104 if patch > -0.27 => {
+                        let group = self.noise(seed, p, 7, 151) + (kind % 21) as f32 * 0.016 - 0.16;
+                        if group > 0.28 {
+                            Poppy
+                        } else if group < -0.25 {
+                            Cornflower
+                        } else {
+                            Daisy
+                        }
+                    }
+                    _ if roll < density && roll < 810 => Tuft,
+                    _ => return None,
+                }
+            }
             _ if patch < -0.42 => return None,
+            Biome::Forest | Biome::Grove | Biome::Taiga if lush && (170..=253).contains(&roll) => {
+                match (roll, c.biome) {
+                    (170..=193, Biome::Taiga) => BlueberryBush,
+                    (170..=193, Biome::Grove) => RaspberryBush,
+                    (170..=193, _) if kind.is_multiple_of(2) => RaspberryBush,
+                    (170..=193, _) => BlueberryBush,
+                    _ if patch > -0.17 => Bush,
+                    _ => Fern,
+                }
+            }
             Biome::Grove if ranges && under_tree && roll < 170 => Fern,
             Biome::Grove if ranges && patch > 0.24 && roll < 200 => RaspberryBush,
             Biome::Taiga if ranges && !under_tree && patch < -0.1 && roll < 195 => Heather,
@@ -438,6 +536,40 @@ mod tests {
     }
 
     #[test]
+    fn grasses_dominate_meadows_and_bushes_favour_woodland() {
+        use Block::*;
+        let w = World::generate(42, default());
+        let sample = |biome| {
+            let col = Column {
+                biome,
+                height: Some(4),
+                ..default()
+            };
+            let (mut grass, mut flowers, mut shrubs) = (0, 0, 0);
+            for z in -50..50 {
+                for x in -50..50 {
+                    match w.vegetation(42, IVec2::new(x, z), &col) {
+                        Some(Tuft) => grass += 1,
+                        Some(Poppy | Daisy | Cornflower) => flowers += 1,
+                        Some(Bush | RaspberryBush | BlueberryBush) => shrubs += 1,
+                        _ => {}
+                    }
+                }
+            }
+            (grass, flowers, shrubs)
+        };
+        let meadow = sample(Biome::Meadow);
+        assert!(
+            meadow.0 > 4000 && meadow.1 > 250 && meadow.2 < 100,
+            "{meadow:?}"
+        );
+        for biome in [Biome::Forest, Biome::Taiga, Biome::Grove] {
+            let wood = sample(biome);
+            assert!(wood.0 < meadow.0 && wood.2 > 500, "{biome:?} {wood:?}");
+        }
+    }
+
+    #[test]
     fn climate_distributes_all_habitats_and_plants() {
         let w = World::generate(42, default());
         let mut biomes = HashSet::new();
@@ -535,4 +667,41 @@ mod tests {
         assert_eq!(w.water_depth(p.xz()), 0);
         assert_eq!(w.biome_key(p.xz()), "biome.legacy");
     }
+}
+
+#[test]
+fn broad_climate_reduces_lowland_boundaries_without_moving_landforms() {
+    let (mut old, mut new) = (0, 0);
+    for seed in [0, 42, 123, 789] {
+        let mut original = World::generate(seed, default());
+        original.generator = Generator::Highlands;
+        let mut wide = World::generate(seed, default());
+        wide.generator = Generator::Broad;
+        let woodland = |b| {
+            matches!(
+                b,
+                Biome::Meadow | Biome::Grove | Biome::Forest | Biome::Taiga | Biome::Hollow
+            )
+        };
+        for z in (-512..512).step_by(53) {
+            let mut last = None;
+            for x in (-512..512).step_by(3) {
+                let p = IVec2::new(x, z);
+                let (h, a) = original.habitat(p).unwrap();
+                let (e, b) = wide.habitat(p).unwrap();
+                assert_eq!(h, e);
+                if woodland(a) && woodland(b) {
+                    if let Some((prev_a, prev_b)) = last {
+                        old += usize::from(a != prev_a);
+                        new += usize::from(b != prev_b);
+                    }
+                    last = Some((a, b));
+                } else {
+                    last = None;
+                }
+            }
+        }
+    }
+    println!("woodland boundaries: {old} -> {new}");
+    assert!(new * 10 < old * 9);
 }

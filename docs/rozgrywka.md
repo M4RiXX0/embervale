@@ -33,12 +33,49 @@ od najnowszego, po pięć na stronę. Nie ma stałego limitu miejsc. **Nazwa** z
 **Usuń** po potwierdzeniu przenosi zapis do kosza. Z kosza można go przywrócić lub
 po kolejnym potwierdzeniu usunąć trwale. Kopie `.bak` pozostają na dysku.
 
+### Multiplayer w sieci lokalnej
+
+1. Gospodarz wybiera **Nowy świat**. Kliknięcie **LAN · świat prywatny**
+   zmienia ustawienie na **LAN · świat udostępniony**. W istniejącym świecie
+   ten sam przycisk znajdziesz po naciśnięciu Esc.
+2. Na innych komputerach uruchom tę samą wersję gry z tymi samymi danymi.
+   Wybierz **Multiplayer · LAN**. Lista odświeża się automatycznie.
+3. Kliknij nazwę świata z adresem gospodarza. Do jednej gry może dołączyć
+   siedmioro gości. Gość wychodzi przez **Esc → Rozłącz**.
+
+Gra solo uruchamia serwer w procesie gry. Prywatny świat nie otwiera portów.
+Każdy świat pamięta swoją opcję LAN, również po ponownym wczytaniu. Wyłączenie
+udostępniania rozłącza gości i blokuje kolejne połączenia. Wpis na liście
+znika po około czterech sekundach. Wyjście gospodarza kończy sesję.
+
+Gdy ktoś dołączył, czas płynie także w menu, na mapie i w plecaku. Możesz wtedy
+odnieść obrażenia. Liczba graczy w pauzie uwzględnia gospodarza. Wszyscy grają
+w tym samym trybie i dzielą teren, zwierzęta, uprawy, łupy, skrzynie i paleniska.
+Każda postać ma własny ekwipunek, rozwój, zdrowie, odkrytą mapę i pozycję.
+Świat wraz z postępem gości zapisuje gospodarz. Zachowaj plik `lan-id` ze
+swojego katalogu danych, aby przy ponownym dołączeniu wrócić do tej samej postaci.
+Dwa komputery z kopią tego samego identyfikatora nie dołączą jednocześnie.
+
+Udostępniaj świat tylko w zaufanej sieci. Każdy, kto ma dostęp do otwartego
+świata, może dołączyć i budować. Gra nie ma uwierzytelniania ani szyfrowania.
+Wykrywanie wymaga rozgłoszeń IPv4 w tej samej sieci. Gra korzysta z jednego
+z portów 42740–42743 dla UDP i TCP. Jeśli lista jest pusta, sprawdź opcję LAN
+u gospodarza, izolację urządzeń Wi-Fi i reguły zapory dla sieci prywatnej.
+Gra przyjmuje adresy prywatne IPv4, link-local i pętli zwrotnej.
+Nie przekierowuj portów w routerze.
+
 ### Sterowanie i mapa
 
 W menu **Sterowanie** kliknij skrót, naciśnij nowy klawisz i wybierz **Zastosuj**.
 Zajęte klawisze zamieniają się miejscami. Esc anuluje przypisywanie. Zmiany trafiają do `controls.ron`.
 Minimapa pokazuje teren z północą u góry i kierunek patrzenia gracza.
 **M** otwiera mapę okolicy (320 × 320 bloków). M lub Esc zamyka mapę.
+**LPM** na dużej mapie stawia błękitną flagę celu, **PPM** ją usuwa.
+Złoty domek wskazuje miejsce odrodzenia. Czerwona czaszka oznacza miejsce
+ostatniej śmierci. Znika, gdy do niego wrócisz na podobnej wysokości.
+Pod dużą mapą znajdziesz odległości w poziomie oraz wysokość paleniska
+i miejsca śmierci. Jeśli znacznik wychodzi poza mapę, szukaj go na krawędzi.
+W świecie z połączonymi brzegami kierunek prowadzi najkrótszą drogą.
 **F1** ukrywa lub przywraca HUD oraz model gracza. Oba skróty można zmienić w ustawieniach.
 Mysz, Esc, cyfry 1–9 i skrót M w pauzie pozostają stałe. Jeżeli starsza konfiguracja
 używa 8 lub 9 do innej akcji, zachowuje ona pierwszeństwo do zmiany przypisania.
@@ -46,7 +83,7 @@ używa 8 lub 9 do innej akcji, zachowuje ona pierwszeństwo do zmiany przypisani
 ### Zapisywanie gry
 
 Każdy świat ma własne losowe ziarno, teren, stan gracza, tryb, ekwipunek i słońce.
-**Esc**, potem **M** zapisuje i wraca do wyboru. F5 zapisuje ręcznie.
+U gospodarza **Esc**, potem **M** zapisuje i wraca do wyboru. F6 zapisuje ręcznie przy domyślnych skrótach.
 Gra zapisuje również przy tworzeniu, co 30 s gry, przy Esc i na żądanie zamknięcia okna.
 Nie zamykaj procesu siłą. Gra przechowuje światy w katalogu `saves-v18`.
 Nowe pliki mają format `world-N-HEX.ron`, gdzie HEX to bajty UTF-8 nazwy zapisane
@@ -57,9 +94,13 @@ Nie uruchamiaj kilku instancji na tych samych zapisach.
 
 Wybierz **Nowy świat**, aby zobaczyć większe polany, wysokie góry i jaskinie.
 Wcześniejsze zapisy v18 zachowują dawną rzeźbę terenu, podziemia, drzewa i budowle.
-Nazwa biomu pojawia się pod minimapą i na mapie **M**.
+Nazwa biomu pojawia się pod minimapą i na mapie **M**. Na nowych mapach
+łąki i lasy tworzą większe obszary. Istniejące światy zachowują poprzedni
+układ biomów, drzew i ukształtowanie terenu.
 
-- Na polanie i w brzezinie rosną maki, chabry, stokrotki i maliny.
+- Na polanie dominują trawy. Wśród kęp rosną maki, chabry i stokrotki.
+  Wypatruj malin i jagód przede wszystkim w lasach. Zbierzesz wysokie kępy
+  trawy, a niskie źdźbła pozostają dekoracją. Można na nich stawiać bloki.
   Las mieszany oraz bór świerkowy mają gęstsze korony, paprocie, borowiki i jagody.
   W gęstych partiach lasu szukaj grzybów, pod świerkami kęp jagód,
   a w podszycie brzeziny paproci i malin.
@@ -106,7 +147,7 @@ mają po 100 punktów. Gdy stoisz bezczynnie z pełnym zdrowiem i maną,
 sytość wystarcza na 30 minut gry, a woda na 20 minut. Sprint, szybkie pływanie
 i regeneracja zdrowia oraz many przyspieszają zużycie obu zapasów.
 
-- **PPM** z owocami w dłoni uzupełnia zapasy. Zdrowie i energia odnawiają się
+- **PPM** z owocami lub posiłkiem w dłoni uzupełnia zapasy. Zdrowie i energia odnawiają się
   stopniowo. Przy pełnych obu paskach owoce zostają w plecaku.
 - Aby się napić, spójrz na wodę z odległości do 4,5 bloku i wciśnij **G**.
   Jeden łyk dodaje 45 punktów wody. Możesz pić też podczas pływania.
@@ -164,15 +205,29 @@ działa we wszystkich biomach. Uroczyska pojawiają się w światach z pasmami g
 
 ### Grafika, ładowanie i pauza
 
-**Ustawienia** w menu głównym i pauzie zmieniają zasięg widoku (2–24 chunki),
-pionowe pole widzenia (40–100°), cienie, synchronizację pionową i limit FPS.
-Domyślnie limit jest wyłączony. Wybierz 45 lub 60 FPS, żeby ograniczyć obciążenie
-podczas gry. W bezczynnych menu gra sama zmniejsza częstotliwość odświeżania.
-Przycisk **Zastosuj** zapisuje wybór dla wszystkich światów w pliku `graphics.ron`.
-**Anuluj** i Esc odrzucają zmiany. Przywrócenie domyślnych też wymaga zatwierdzenia.
+**F11** przełącza między oknem a pełnym ekranem na bieżącym monitorze.
+Działa też **Alt + Enter**. Po powrocie do okna gra przywraca jego rozmiar.
 
-**Filtrowanie cieni** pozwala wybrać filtr sprzętowy 2×2 lub Gaussian.
-Chmury, mgłę i bloom włączasz osobno. Szczegóły opisują [ustawienia grafiki](graphics.md).
+W **Ustawieniach** w menu głównym i pauzie znajdziesz pięć zakładek.
+
+- **Ekran** pozwala zmienić tryb, rozmiar okna, pionowe pole widzenia
+  (40–100°), synchronizację pionową i limit FPS. Domyślnie limit jest wyłączony.
+- **Świat** ustawia zasięg widoku od 2 do 32 chunków, jakość obrazu,
+  wygładzanie krawędzi, styl kolorów, mgłę i poświatę. Nowa instalacja
+  startuje z zasięgiem 16 chunków. Jeśli masz już zapisane 8, wybierz tu 16
+  lub użyj **Domyślne**.
+- **Cienie** pozwalają wybrać zasięg względem widoku, rozdzielczość mapy,
+  filtr i cienie chmur. Przy 16 chunkach i 100% cienie sięgają 256 bloków.
+- **Niebo** reguluje jakość, pokrycie, wysokość i prędkość chmur.
+  Domyślnie zaczynają się na Y = 120. W locie lub na górskim szlaku
+  możesz wejść w chmurę i wyjść ponad jej wierzchołek.
+- **Natura** reguluje zasięg roślin i ich kołysanie. Niską trawę i cienie
+  roślin możesz wyłączyć osobno. Domyślnie rośliny widać do granicy terenu.
+
+**Zastosuj** zapisuje wybór dla wszystkich światów w pliku `graphics.ron`.
+**Anuluj** i Esc odrzucają zmiany. Przywrócenie domyślnych też wymaga
+zatwierdzenia. Skrót F11 działa od razu. Szczegóły opisują
+[ustawienia grafiki](graphics.md).
 
 Pasek podczas wejścia do gry pokazuje liczbę przygotowanych siatek chunków
 w początkowym obszarze widoku, bez ponownego liczenia kopii w pętli.
@@ -303,6 +358,61 @@ kopanie i ścinanie drzew nie dają XP. Doświadczenie zdobywasz wyłącznie w p
   Cel musi być w zasięgu w chwili trafienia (40% zamachu). Trafienie zużywa
   jeden punkt trwałości narzędzia.
 
+### Dzień, noc i sen
+
+Pod minimapą znajdziesz godzinę i porę dnia. W nowym świecie pełna doba trwa
+24 minuty gry. Słońce wschodzi o 06:00, a o 18:00 pojawia się księżyc.
+**T** zatrzymuje lub wznawia ruch nieba. Strzałkami **←** i **→** przesuniesz
+czas ręcznie. Pauza zatrzymuje również upływ czasu świata.
+
+Żeby przespać noc, rozpal palenisko i odbierz z niego potrawę. Wybierz pusty
+slot, połóż się **Z** i kliknij palenisko **PPM**. Obudzisz się o 07:00
+z pełną energią. Sen kosztuje trochę sytości i wody. Jeśli brakuje zapasów,
+najpierw zjedz i napij się. W trakcie snu we wszystkich paleniskach upływa czas
+palenia i pieczenia. Rośliny zachowują swój wiek. Zegar zatrzymany klawiszem
+**T** pozostanie zatrzymany po przebudzeniu.
+
+### Palenisko i zapasy na wyprawę
+
+Otwórz **E → Warsztat → Obozowisko**. Z pierwszej strony warsztatu
+przejdziesz tam jedną strzałką w lewo. Najedź na przedmiot w plecaku,
+na pasku lub w skrzyni, aby sprawdzić, ile sytości i wody daje posiłek,
+jak długo trwa pieczenie lub na ile czasu wystarczy opał.
+
+1. Z czterech bloków skały i dwóch patyków zrób **palenisko**. Postaw je
+   w suchym miejscu i zostaw wolny blok nad nim.
+2. Trzymając opał, kliknij palenisko **PPM**. Kora pali się przez 20 s,
+   patyk przez 30 s, gałąź przez 50 s, deski przez 60 s. Palenisko mieści
+   do 120 sekund opału. W trybie kreatywnym **PPM** rozpala lub gasi ogień.
+3. Kliknij rozpalone palenisko **PPM** z surowym mięsem lub rybą.
+   Pieczenie mięsa trwa 12 s, a ryby 8 s. Możesz odejść. Po wygaśnięciu
+   ognia dołóż opał, żeby dokończyć pieczenie. Pauza zatrzymuje zegar.
+4. **PPM** odbiera gotową porcję. Gdy zabraknie miejsca w plecaku, jedzenie
+   poczeka. Żeby przenieść palenisko, odbierz danie i rozbij blok kilofem.
+   Niewykorzystany opał przepada. Zapis zachowuje opał i postęp pieczenia.
+
+Aby odradzać się w obozie, wybierz pusty slot, przytrzymaj klawisz kucania
+(domyślnie **Shift**) i kliknij palenisko **PPM**. Ogień nie musi się palić.
+Zostaw obok suchą, pełną podłogę i miejsce dla stojącej postaci. Gra sprawdza
+to ponownie przy odrodzeniu. Jeśli zabudujesz całe otoczenie, odrodzisz się
+na polanie startowej. Powtórzenie skrótu lub rozbicie paleniska usuwa punkt.
+W świecie możesz mieć jeden taki punkt i jedną niezależną flagę celu.
+
+| Posiłek | Sytość | Woda |
+| --- | ---: | ---: |
+| Pieczeń | 38 | 0 |
+| Pieczona ryba | 30 | 6 |
+| Prowiant | 55 | 12 |
+
+Prowiant przygotujesz w warsztacie z pieczeni i maliny lub z pieczonej ryby
+i jagody. W obu przepisach zawijasz składniki w liście dowolnego gatunku.
+
+Na **bukłak** potrzebujesz liny i skóry dzika, jelenia lub kozicy.
+Wybierz pusty bukłak, spójrz na wodę z odległości do 4,5 bloku i użyj **PPM**.
+Pełny bukłak mieści jedną porcję wody (+45). **PPM** z dala od skrzyni
+i paleniska pozwala się napić. Pusty bukłak zostaje do ponownego użycia.
+Gdy trzymasz stos, zostaw miejsce na drugi rodzaj bukłaków.
+
 ### Statystyki narzędzi
 
 Wciśnij **E** i najedź na narzędzie w plecaku, na pasku, w skrzyni lub
@@ -338,8 +448,8 @@ ustawione ręcznie zajmują pełny sześcian.
 
 **E** otwiera plecak (27 pól) i pasek (9 pól). Po lewej są zakładki **Postać**, **Rozwój** (przetrwanie)
 i **Warsztat**. Strzałki zmieniają strony: materiały, części, narzędzia proste,
-narzędzia kamienne, ubrania, drewno i żelazo. W trybie kreatywnym dostępne są
-trzy ostatnie strony bez kosztów. E lub Esc zamyka okno.
+narzędzia kamienne, ubrania, drewno, żelazo i obozowisko. W trybie kreatywnym
+dostępne są strony z ubraniami i pancerzami bez kosztów. E lub Esc zamyka okno.
 W grze widać animowaną rękę z wybranym blokiem, a w przetrwaniu także portret, poziom, ochronę i paski zasobów.
 Materiały łączą się w stosy do 64 sztuk. Sprzęt zajmuje osobne pola. Pustą ręką możesz kopać, ale nie stawiać bloków.
 

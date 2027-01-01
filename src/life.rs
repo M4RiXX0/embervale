@@ -91,14 +91,26 @@ impl Session {
         });
     }
 }
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize, Clone)]
 pub struct Encounter {
     wildlife: wildlife::Wildlife,
     pub strike: Option<Strike>,
     pub magic: crate::magic::Magic,
 }
+impl Encounter {
+    pub(crate) fn valid_replica(&self, settings: crate::world::Settings) -> bool {
+        self.wildlife.valid_replica(settings)
+            && self.strike.is_none_or(|a| {
+                (0.0..=1.).contains(&a.phase)
+                    && a.weapon.is_none_or(|(i, _)| i < crate::game::tool_count())
+            })
+    }
+    pub(crate) fn exchange_population(&mut self, other: &mut Self) {
+        std::mem::swap(&mut self.wildlife, &mut other.wildlife);
+    }
+}
 /// Fixed timing per swing: the render pose and hit window share the same phase.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Strike {
     pub weapon: Option<(usize, bool)>,
     pub phase: f32,
@@ -126,7 +138,9 @@ fn in_hollow(world: &World, pos: Vec3) -> bool {
         .is_some_and(|(h, b)| b == crate::world::Biome::Hollow && (1..=6).contains(&(p.y - h)))
         && world.solid_at(pos).is_none()
 }
-pub fn tick(
+/// World systems run exactly once, regardless of the number of pawns.
+pub fn population(
+    nearby: Res<crate::game::server::Nearby>,
     mut s: ResMut<Session>,
     world: Res<World>,
     camera: Single<(&Transform, &Player)>,
@@ -135,16 +149,37 @@ pub fn tick(
     let dt = time.delta_secs();
     let (camera, player) = *camera;
     let seed = s.stats.seed;
-    if !s.stats.creative
-        && s.encounter
-            .wildlife
-            .challenge(&world, camera.translation, player.crouched)
-    {
-        s.notify("reward.warning");
+    if !s.stats.creative {
+        if s.encounter.wildlife.ready_to_step(dt) {
+            if let Some(message) =
+                s.encounter
+                    .wildlife
+                    .challenge(&world, camera.translation, player.crouched)
+            {
+                s.notify(message);
+            }
+            for o in &nearby.0 {
+                s.encounter
+                    .wildlife
+                    .challenge(&world, o.tf.translation, o.quiet);
+            }
+        }
+        let growth = s.stats.growth_rate();
+        for c in &mut s.stats.crops {
+            c.age = (c.age + dt * growth).min(GROW);
+        }
     }
     s.encounter
         .wildlife
-        .tick(&world, seed, camera, player.crouched, dt);
+        .tick_group(&world, seed, camera, player.crouched, dt, &nearby.0);
+}
+pub fn tick(
+    mut s: ResMut<Session>,
+    world: Res<World>,
+    camera: Single<&Transform, With<Player>>,
+    time: Res<Time>,
+) {
+    let dt = time.delta_secs();
     let e = &mut s.encounter;
     if let Some(strike) = &mut e.strike {
         strike.phase = (strike.phase + dt / strike.attack.seconds).min(1.);
@@ -157,10 +192,6 @@ pub fn tick(
     }
     s.stats.metabolism(dt);
     s.tick_magic(&world, dt);
-    let growth = s.stats.growth_rate();
-    for c in &mut s.stats.crops {
-        c.age = (c.age + dt * growth).min(GROW);
-    }
     if let Some(damage) = s
         .encounter
         .wildlife
@@ -409,7 +440,8 @@ fn fireflies_only_appear_in_open_hollows() {
     app.insert_resource(w)
         .insert_resource(time)
         .init_resource::<Session>()
-        .add_systems(Update, tick);
+        .init_resource::<crate::game::server::Nearby>()
+        .add_systems(Update, (population, tick).chain());
     let id = app
         .world_mut()
         .spawn((Player::default(), Transform::from_translation(spawn)))

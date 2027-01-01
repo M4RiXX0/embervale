@@ -113,7 +113,11 @@ uruchamiać skryptów z `tools` – mogą nadpisać Twoje zmiany.
 | `ui/menu/dusk.png`, `ui/menu/logo.png` i pozostałe PNG w `ui/menu` | Tło, logo i ikony przycisków |
 | `textures/items/basic0.png`–`basic4.png`, `textures/items/stone0.png`–`stone4.png` | Ikony narzędzi prostych i kamiennych |
 | `textures/items/wear0.png`–`wear11.png` | Ikony ubrań i pancerzy w plecaku |
-| `textures/environment/clouds.png`, `textures/effects/cracks/crack0.png`–`crack5.png` | Chmury i kolejne etapy pękania bloku |
+| `textures/effects/cracks/crack0.png`–`crack5.png` | Kolejne etapy pękania bloku |
+
+Chmury wykorzystują pole gęstości 3D generowane przy starcie przez
+`src/clouds.rs`. Dawny plik `textures/environment/clouds.png` pozostaje
+w zasobach i nie wpływa na wygląd nieba.
 
 ## Jak narysować i podmienić teksturę atlasu
 
@@ -159,9 +163,9 @@ uruchamiać skryptów z `tools` – mogą nadpisać Twoje zmiany.
 Dodaj `Tile` i ścieżkę bez rozszerzenia w `FILES` w `src/textures.rs`
 (w tej samej kolejności, nakładka ostatnia, zaktualizuj `COUNT`), `Block`, `ALL`,
 `name_key` i `tile` w `src/world.rs`, klucze PL i EN oraz źródło surowca.
-Atlas ma 10 kolumn i 9 rzędów po 144 px na kafelek. W `assets/shaders/terrain_depth.wgsl`
+Atlas zawiera 98 kafelków. Ma 10 kolumn i 10 rzędów po 144 px na kafelek. W `assets/shaders/terrain_depth.wgsl`
 tylko pierwsze sześć kafelków pierwszego rzędu pomija próbkowanie alfa
-(`u < 6/10` i `v < 1/9`).
+(`u < 6/10` i `v < 1/10`).
 Po zmianie ich kolejności lub liczby sprawdź próg i uruchom
 `cargo test --locked textures`. Ikony bloków powstają
 automatycznie z tekstur atlasu, więc nie trzeba podmieniać ich osobno.
@@ -169,13 +173,19 @@ automatycznie z tekstur atlasu, więc nie trzeba podmieniać ich osobno.
 Patyk zajmuje 64 × 64 piksele. Obrót o wielokrotność 90° jest stały dla danego
 miejsca i dotyczy także maski celowania. Szerokość każdej z dwóch płaszczyzn
 rośliny odpowiada przekątnej jej podstawy. Kępa trawy zajmuje 69 × 37 pikseli
-w atlasie. Otoczak i krzemień pobierają fragmenty `field/rock_chip.png`
+w atlasie. Trzy wzory trawy na łące (`meadow_grass.png`, `bent_grass.png`
+i `wild_oats.png`) tworzy skrypt `tools/grass.py` w grupie `textures`.
+Każdy obraz źródłowy w `textures/field/` ma 64 × 64 px. Dawna ikona
+`tuft.png` pozostaje w ekwipunku. Otoczak i krzemień pobierają fragmenty `field/rock_chip.png`
 w skali 64 pikseli na blok. Starsze grafiki roślin w `blocks/` mają 32 × 32 px.
 
 ## Generatory
 
 Uruchom `python3 tools/generate.py all` w katalogu projektu. Skrypt tworzy
 podgląd w `target/generated-*` i porównuje piksele z bieżącymi obrazami.
+Skrypt `tools/camp.py` w grupie `textures` rysuje boki i górę paleniska na
+siatce 32 × 32 oraz posiłki i oba stany bukłaka na siatce 64 × 64.
+
 Grupy `textures`, `biomes`, `ui` i `logo` można sprawdzić osobno.
 `python3 tools/generate.py biomes` tworzy tekstury podłoża, skał, roślin, owoców, sierści, piór i łusek.
 Za wodę odpowiada [shader](graphics.md). Wersje skryptowe

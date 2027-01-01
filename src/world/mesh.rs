@@ -1,7 +1,90 @@
 //! Worker snapshot, visible faces, vertex lighting and index compression.
+mod field;
 use super::*;
 use bevy::{asset::RenderAssetUsages, mesh::Indices, render::render_resource::PrimitiveTopology};
 const N: usize = crate::textures::REPEAT;
+// Below the daylight fade in terrain.wgsl. Align the split with patch rows
+// so a merged wall cannot straddle the two independently culled volumes.
+const DEEP: i32 = -68;
+
+pub(crate) struct TerrainLayers {
+    pub surface: Mesh,
+    pub deep: Option<Mesh>,
+    pub field: Option<Mesh>,
+    pub slabs: Box<[bevy::camera::primitives::Aabb]>,
+}
+
+#[derive(Default)]
+struct Buffers {
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[i8; 4]>,
+    colors: Vec<[u8; 4]>,
+    uvs: Vec<[u16; 2]>,
+    indices: Vec<u32>,
+}
+
+fn axis_normal(n: IVec3) -> [i8; 4] {
+    [n.x as i8 * 127, n.y as i8 * 127, n.z as i8 * 127, 0]
+}
+
+fn packed_normal(n: Vec3) -> [i8; 4] {
+    let v = (n * 127.).round();
+    [v.x as i8, v.y as i8, v.z as i8, 0]
+}
+
+// Normalized atlas coordinates match forward and depth passes. Even on
+// a 4096 px atlas the quantization error is below 1/30 of a texel.
+fn packed_uv(uv: [f32; 2]) -> [u16; 2] {
+    uv.map(|v| (v * 65535. + 0.5) as u16)
+}
+
+impl Buffers {
+    fn new(vertices: usize) -> Self {
+        Self {
+            positions: Vec::with_capacity(vertices),
+            normals: Vec::with_capacity(vertices),
+            colors: Vec::with_capacity(vertices),
+            uvs: Vec::with_capacity(vertices),
+            indices: Vec::with_capacity(vertices * 3 / 2),
+        }
+    }
+
+    fn finish(self) -> Mesh {
+        use bevy::mesh::{MeshVertexAttribute, VertexAttributeValues};
+        use bevy::render::render_resource::VertexFormat;
+        let indices = compact_indices(self.indices, self.positions.len());
+        let mut mesh = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::RENDER_WORLD,
+        );
+        if !self.normals.is_empty() || self.positions.is_empty() {
+            mesh.insert_attribute(
+                MeshVertexAttribute {
+                    format: VertexFormat::Snorm8x4,
+                    ..Mesh::ATTRIBUTE_NORMAL
+                },
+                VertexAttributeValues::Snorm8x4(self.normals),
+            );
+        }
+        mesh.with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
+            .with_inserted_attribute(
+                MeshVertexAttribute {
+                    format: VertexFormat::Unorm8x4,
+                    ..Mesh::ATTRIBUTE_COLOR
+                },
+                VertexAttributeValues::Unorm8x4(self.colors),
+            )
+            .with_inserted_attribute(
+                MeshVertexAttribute {
+                    format: VertexFormat::Unorm16x2,
+                    ..Mesh::ATTRIBUTE_UV_0
+                },
+                VertexAttributeValues::Unorm16x2(self.uvs),
+            )
+            .with_inserted_indices(indices)
+    }
+}
+
 // Sparse list of occupied 4x4 masks. The dense lookup only stores indices.
 struct Patch {
     key: usize,
@@ -364,7 +447,7 @@ fn square_branches_turn_up_without_diagonal_edges() {
     }
 }
 impl World {
-    pub(super) fn shaped(&self, p: IVec3, b: Block) -> bool {
+    pub(crate) fn shaped(&self, p: IVec3, b: Block) -> bool {
         if b.fallen() {
             return true;
         }
@@ -471,19 +554,24 @@ impl World {
         self.build_mesh::<SIDE>(chunk, false)
     }
     pub(crate) fn build_mesh<const SIDE: i32>(&self, chunk: IVec2, distant: bool) -> Mesh {
-        PATCHES.with_borrow_mut(|patches| self.mesh_into::<SIDE>(chunk, distant, patches))
+        PATCHES.with_borrow_mut(|patches| {
+            self.mesh_into::<SIDE>(chunk, distant, false, patches)
+                .surface
+        })
+    }
+    pub(crate) fn terrain_layers(&self, chunk: IVec2, distant: bool) -> TerrainLayers {
+        PATCHES.with_borrow_mut(|patches| self.mesh_into::<CHUNK>(chunk, distant, true, patches))
     }
     fn mesh_into<const SIDE: i32>(
         &self,
         chunk: IVec2,
         distant: bool,
+        split: bool,
         patches: &mut Patches,
-    ) -> Mesh {
-        let mut positions = Vec::with_capacity((SIDE * SIDE * 12) as usize);
-        let mut normals = Vec::with_capacity(positions.capacity());
-        let mut colors = Vec::with_capacity(positions.capacity());
-        let mut uvs = Vec::with_capacity(positions.capacity());
-        let mut indices = Vec::with_capacity(positions.capacity() * 3 / 2);
+    ) -> TerrainLayers {
+        let mut surface = Buffers::new((SIDE * SIDE * if distant { 4 } else { 12 }) as usize);
+        let mut underground = Buffers::default();
+        let mut plants = Buffers::default();
         let faces = FACES;
         // A one-cell halo supplies face visibility and corner AO across seams.
         let start_col = chunk * SIDE;
@@ -521,13 +609,19 @@ impl World {
                     }
                 }
             }
-            if !distant {
-                for (i, col) in columns.iter_mut().enumerate() {
-                    let Some((c, _)) = col else { continue };
-                    let q = base + IVec2::new(i as i32 % stride, i as i32 / stride);
-                    let pos = self.settings.canonical(IVec3::new(q.x, 0, q.y)).unwrap();
-                    self.scatter(c, seed, pos.xz());
+            // Scatter only on owned cells. Non-solid plants never contribute
+            // to neighbouring AO, and the halo is never emitted.
+            for (i, col) in columns.iter_mut().enumerate() {
+                let Some((c, _)) = col else { continue };
+                let q = base + IVec2::new(i as i32 % stride, i as i32 / stride);
+                if (q - start_col).min_element() < 0
+                    || (q - start_col).max_element() >= SIDE
+                    || q.min_element() < -self.settings.radius
+                    || q.max_element() >= self.settings.radius
+                {
+                    continue;
                 }
+                self.scatter(c, seed, q);
             }
         }
         let index = |q: IVec2| {
@@ -545,7 +639,7 @@ impl World {
         };
         // Use the same corner tint for adjacent faces and neighbouring chunks.
         let pigment = |tile: Tile, point: Vec3, shade: u8| {
-            if !matches!(tile, Tile::GrassTop | Tile::GrassSide) {
+            if !matches!(tile, Tile::GrassTop | Tile::GrassSide | Tile::Dirt) {
                 return [shade, shade, shade, 255];
             }
             let q = point.as_ivec3().xz();
@@ -553,7 +647,17 @@ impl World {
             for d in [IVec2::ZERO, IVec2::X, IVec2::Y, IVec2::ONE] {
                 let tint = columns[index(q - d)]
                     .as_ref()
-                    .map_or([255; 3], |(col, _)| col.biome.grass_tint());
+                    .map_or([255; 3], |(col, _)| match tile {
+                        Tile::Dirt => col.biome.soil_tint(),
+                        Tile::GrassSide => {
+                            let soil = col.biome.soil_tint();
+                            let grass = col.biome.grass_tint();
+                            std::array::from_fn(|i| {
+                                ((u16::from(soil[i]) * 2 + u16::from(grass[i])) / 3) as u8
+                            })
+                        }
+                        _ => col.biome.grass_tint(),
+                    });
                 for (value, t) in sum.iter_mut().zip(tint) {
                     *value += u16::from(t);
                 }
@@ -574,6 +678,48 @@ impl World {
             })
             .collect();
         let opaque = |p: IVec3| masks[index(p.xz())].contains(p.y);
+        let mut emit_face = |buffers: &mut Buffers, p: IVec3, face: usize, block: Block| {
+            let Buffers {
+                positions,
+                normals,
+                colors,
+                uvs,
+                indices,
+            } = buffers;
+            let (normal, corner, u, v) = FACES[face];
+            let tile = block.tile(normal);
+            if distant {
+                patches.add::<SIDE>(face, p, tile);
+                return;
+            }
+            let brightness = face_light(opaque, p + normal, u.as_ivec3(), v.as_ivec3());
+            if brightness == [255; 4] {
+                patches.add::<SIDE>(face, p, tile);
+                return;
+            }
+            let start = positions.len() as u32;
+            let uv = tile.packed_patch(1, 1);
+            for (index, local) in [corner, corner + u, corner + u + v, corner + v]
+                .into_iter()
+                .enumerate()
+            {
+                positions.push((p.as_vec3() + local).to_array());
+                normals.push(axis_normal(normal));
+                let shade = brightness[index];
+                colors.push(pigment(tile, p.as_vec3() + local, shade));
+                uvs.push(uv[index]);
+            }
+            // Choose the diagonal that reduces interpolation artifacts in voxel AO.
+            let face_indices = if u16::from(brightness[0]) + u16::from(brightness[2])
+                > u16::from(brightness[1]) + u16::from(brightness[3])
+            {
+                [0, 1, 3, 1, 2, 3]
+            } else {
+                [0, 1, 2, 0, 2, 3]
+            };
+            indices.extend(face_indices.map(|index| start + index));
+        };
+        let empty = caves::Air::default();
         let mut candidates = Vec::new();
         // Partial edge chunks own only canonical cells, even in a wrapping world.
         let r = self.settings.radius;
@@ -583,14 +729,17 @@ impl World {
                 let (col, _) = columns[index(q)].as_ref().unwrap();
                 candidates.clear();
                 let mut low = col.height.unwrap_or(SEA);
-                let mut sides = caves::Air::default();
-                for d in [IVec2::ZERO, IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y] {
+                let mut sides = [&empty; 4];
+                for (i, d) in [IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y, IVec2::ZERO]
+                    .into_iter()
+                    .enumerate()
+                {
                     if let Some((other, edits)) = &columns[index(q + d)] {
                         if let Some(h) = other.height {
                             low = low.min(h + 1);
                         }
-                        for (bits, air) in sides.iter_mut().zip(other.caves.air) {
-                            *bits |= air;
+                        if i < 4 {
+                            sides[i] = &other.caves.air;
                         }
                         if let Some(e) = edits {
                             for &y in e.keys() {
@@ -603,7 +752,23 @@ impl World {
                     }
                 }
                 if col.caves.has_bedrock {
-                    col.caves.faces(sides, &mut candidates);
+                    if candidates.is_empty() {
+                        col.caves.walls(sides, low, |y, face| {
+                            let block = col.block(y).expect("solid cave wall");
+                            let buffers = if split && y < DEEP {
+                                &mut underground
+                            } else {
+                                &mut surface
+                            };
+                            emit_face(buffers, IVec3::new(x, y, z), face, block);
+                        });
+                    } else {
+                        // An edit can expose any face or replace a cave with a non-cube.
+                        let all = std::array::from_fn(|i| {
+                            sides[0][i] | sides[1][i] | sides[2][i] | sides[3][i]
+                        });
+                        col.caves.faces(all, &mut candidates);
+                    }
                 }
                 if let Some(h) = col.height {
                     candidates.extend(low..=h);
@@ -614,7 +779,19 @@ impl World {
                 for &y in &candidates {
                     let p = IVec3::new(x, y, z);
                     let Some(block) = get(p) else { continue };
+                    let buffers = if split && y < DEEP {
+                        &mut underground
+                    } else {
+                        &mut surface
+                    };
                     if shaped(p, block) {
+                        let Buffers {
+                            positions,
+                            normals,
+                            colors,
+                            uvs,
+                            indices,
+                        } = buffers;
                         Limb::faces_at(
                             p,
                             block,
@@ -630,8 +807,8 @@ impl World {
                                 );
                                 for (point, coords) in points.into_iter().zip(uv) {
                                     positions.push(point.to_array());
-                                    normals.push(normal.to_array());
-                                    uvs.push(coords);
+                                    normals.push(packed_normal(normal));
+                                    uvs.push(packed_uv(coords));
                                     colors.push([255; 4]);
                                 }
                                 indices.extend([0, 1, 2, 0, 2, 3].map(|i| start + i));
@@ -640,6 +817,31 @@ impl World {
                         continue;
                     }
                     if !block.solid() {
+                        if let Some(seed) = self.seed {
+                            if block.flora() || block == Block::Tuft || block.sapling() {
+                                let target = if split { &mut plants } else { buffers };
+                                target.plant(
+                                    (p, self.plant_size(p, block)),
+                                    block,
+                                    col.biome,
+                                    seed,
+                                    distant,
+                                    split,
+                                );
+                                continue;
+                            }
+                            if distant && !self.edits.contains_key(&q) {
+                                // Loose stones and twigs are only a few texels at this scale.
+                                continue;
+                            }
+                        }
+                        let Buffers {
+                            positions,
+                            normals,
+                            colors,
+                            uvs,
+                            indices,
+                        } = buffers;
                         // Crossed cutouts share the chunk mesh, with a low, flat twig on the ground.
                         let center = p.as_vec3() + Vec3::new(0.5, 0., 0.5);
                         let size = if self.seed.is_none() {
@@ -657,10 +859,12 @@ impl World {
                                 for d in [corner, corner + u, corner + u + v, corner + v] {
                                     let local = Vec3::new(d.x - 0.5, d.y, d.z - 0.5);
                                     positions.push((center + size * local).to_array());
-                                    normals.push(normal.as_vec3().to_array());
+                                    normals.push(axis_normal(normal));
                                     // Project onto the two face axes at native texel density.
                                     let point = size * local;
-                                    uvs.push(Tile::RockChip.project(point.dot(v), point.dot(u)));
+                                    uvs.push(packed_uv(
+                                        Tile::RockChip.project(point.dot(v), point.dot(u)),
+                                    ));
                                     // A blue-black core with a pale chipped edge.
                                     colors.push(if block == Block::Flint {
                                         if d.y > 0. && d.x == 0. && d.z == 0. {
@@ -699,8 +903,8 @@ impl World {
                                 .enumerate()
                             {
                                 positions.push((origin + d * 0.5).to_array());
-                                normals.push(Vec3::Y.to_array());
-                                uvs.push(block.tile(IVec3::Y).uv(i));
+                                normals.push(axis_normal(IVec3::Y));
+                                uvs.push(packed_uv(block.tile(IVec3::Y).uv(i)));
                                 let tint =
                                     if matches!(block, Block::Tuft | Block::Fern | Block::Bush) {
                                         col.biome.grass_tint()
@@ -713,13 +917,28 @@ impl World {
                         }
                         continue;
                     }
-                    for (face, &(normal, corner, u, v)) in faces.iter().enumerate() {
-                        if (y == MIN_Y && normal == IVec3::NEG_Y)
-                            || (!self.settings.wrap && columns[index(q + normal.xz())].is_none())
-                        {
+                    for (face, &(normal, _, u, v)) in faces.iter().enumerate() {
+                        if y == MIN_Y && normal == IVec3::NEG_Y {
                             continue;
                         }
-                        let neighbor = get(p + normal);
+                        let Some((adjacent, edits)) = &columns[index(q + normal.xz())] else {
+                            continue;
+                        };
+                        // Natural ground is solid unless carved. Skip resolving the
+                        // rock type and its strata for each of the hidden faces.
+                        let ny = y + normal.y;
+                        let neighbor = if let Some(edit) = edits.and_then(|m| m.get(&ny)) {
+                            *edit
+                        } else if adjacent.height.is_some_and(|h| ny <= h) {
+                            if !adjacent.caves.contains(ny) {
+                                continue;
+                            }
+                            None
+                        } else if ny > MAX_Y {
+                            None
+                        } else {
+                            adjacent.block(ny)
+                        };
                         if neighbor.is_some_and(|b| {
                             b.solid() && !shaped(p + normal, b) && (!b.leaf() || block.leaf())
                         }) {
@@ -737,6 +956,13 @@ impl World {
                                 .nth(1)
                                 .is_some()
                         {
+                            let Buffers {
+                                positions,
+                                normals,
+                                colors,
+                                uvs,
+                                indices,
+                            } = &mut *buffers;
                             let seed = hash((y as u32).wrapping_mul(31) ^ face as u32, x, z);
                             let (along, across) = if seed & 2 == 0 { (u, v) } else { (v, u) };
                             let axis = if seed & 1 == 0 { along } else { -along };
@@ -751,61 +977,44 @@ impl World {
                                     .enumerate()
                             {
                                 positions.push((center + d).to_array());
-                                normals.push(n.to_array());
-                                uvs.push(
+                                normals.push(axis_normal(normal));
+                                uvs.push(packed_uv(
                                     match block {
                                         Block::BirchLeaves => Tile::BirchSprigs,
                                         Block::SpruceLeaves => Tile::SpruceSprigs,
                                         _ => Tile::Sprigs,
                                     }
                                     .uv(i),
-                                );
+                                ));
                                 colors.push([255; 4]);
                             }
                             indices.extend([0, 1, 2, 0, 2, 3, 2, 1, 0, 3, 2, 0].map(|i| start + i));
                         }
-                        let tile = block.tile(normal);
-                        if distant {
-                            patches.add::<SIDE>(face, p, tile);
-                            continue;
-                        }
-                        let brightness = face_light(opaque, p + normal, u.as_ivec3(), v.as_ivec3());
-                        if brightness == [1.; 4] {
-                            patches.add::<SIDE>(face, p, tile);
-                            continue;
-                        }
-                        let start = positions.len() as u32;
-                        for (index, local) in [corner, corner + u, corner + u + v, corner + v]
-                            .into_iter()
-                            .enumerate()
-                        {
-                            positions.push((p.as_vec3() + local).to_array());
-                            normals.push(normal.as_vec3().to_array());
-                            let shade = (brightness[index] * 255.).round() as u8;
-                            colors.push(pigment(tile, p.as_vec3() + local, shade));
-                            uvs.push(tile.uv(index));
-                        }
-                        // Choose the diagonal that reduces interpolation artifacts in voxel AO.
-                        let face_indices =
-                            if brightness[0] + brightness[2] > brightness[1] + brightness[3] {
-                                [0, 1, 3, 1, 2, 3]
-                            } else {
-                                [0, 1, 2, 0, 2, 3]
-                            };
-                        indices.extend(face_indices.map(|index| start + index));
+                        emit_face(buffers, p, face, block);
                     }
                 }
             }
         }
         for patch in patches.list.drain(..) {
             patches.lookup[patch.key] = 0;
-            let normal = FACES[patch.face].0.as_vec3().to_array();
+            let Buffers {
+                positions,
+                normals,
+                colors,
+                uvs,
+                indices,
+            } = if split && patch.origin.y < DEEP {
+                &mut underground
+            } else {
+                &mut surface
+            };
+            let normal = axis_normal(FACES[patch.face].0);
             patch.rectangles(|p, u, v, tile, h, w| {
                 let start = positions.len() as u32;
                 positions.extend([p, p + u, p + u + v, p + v].map(|q| q.to_array()));
                 normals.extend([normal; 4]);
                 colors.extend([p, p + u, p + u + v, p + v].map(|q| pigment(tile, q, 255)));
-                uvs.extend([0, 1, 2, 3].map(|i| tile.repeated(i, h, w)));
+                uvs.extend(tile.packed_patch(h, w));
                 indices.extend([0, 1, 2, 0, 2, 3].map(|i| start + i));
             });
         }
@@ -813,22 +1022,61 @@ impl World {
         if patches.list.capacity() > 4096 {
             patches.list = Vec::new();
         }
-        let indices = compact_indices(indices, positions.len());
-        Mesh::new(
-            PrimitiveTopology::TriangleList,
-            RenderAssetUsages::RENDER_WORLD,
-        )
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-        .with_inserted_attribute(
-            bevy::mesh::MeshVertexAttribute {
-                format: bevy::render::render_resource::VertexFormat::Unorm8x4,
-                ..Mesh::ATTRIBUTE_COLOR
-            },
-            bevy::mesh::VertexAttributeValues::Unorm8x4(colors),
-        )
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
-        .with_inserted_indices(indices)
+        let deep = (!underground.positions.is_empty()).then(|| underground.finish());
+        let field = (!plants.positions.is_empty()).then(|| plants.finish());
+        // Find continuous volumes of rock in the same snapshot as the mesh.
+        // The visibility test may only rely on cells that are definitely
+        // opaque. A cave or an edit cuts off the volume above it.
+        let mut slabs = Vec::new();
+        if split && !distant && self.seed.is_some() {
+            const SPAN: i32 = CHUNK / 2;
+            for x in [0, SPAN] {
+                'slab: for z in [0, SPAN] {
+                    let corner = start_col + IVec2::new(x, z);
+                    if corner.min_element() < -self.settings.radius
+                        || corner.max_element() + SPAN > self.settings.radius
+                    {
+                        continue;
+                    }
+                    let mut bottom = MIN_Y;
+                    let mut top = MAX_Y + 1;
+                    for dz in 0..SPAN {
+                        for dx in 0..SPAN {
+                            let q = corner + IVec2::new(dx, dz);
+                            let Some((c, edits)) = &columns[index(q)] else {
+                                continue 'slab;
+                            };
+                            let Some(h) = c.height else { continue 'slab };
+                            top = top.min(h + 1);
+                            if let Some((i, word)) =
+                                c.caves.air.iter().enumerate().rfind(|(_, w)| **w != 0)
+                            {
+                                bottom = bottom
+                                    .max(MIN_Y + 64 * (i as i32 + 1) - word.leading_zeros() as i32);
+                            }
+                            if let Some((&y, _)) = edits.and_then(|m| m.range(..=h).next_back()) {
+                                bottom = bottom.max(y + 1);
+                            }
+                            if top <= bottom {
+                                continue 'slab;
+                            }
+                        }
+                    }
+                    let low = IVec3::new(corner.x, bottom, corner.y);
+                    let high = IVec3::new(corner.x + SPAN, top, corner.y + SPAN);
+                    slabs.push(bevy::camera::primitives::Aabb::from_min_max(
+                        low.as_vec3(),
+                        high.as_vec3(),
+                    ));
+                }
+            }
+        }
+        TerrainLayers {
+            surface: surface.finish(),
+            deep,
+            field,
+            slabs: slabs.into_boxed_slice(),
+        }
     }
 }
 
@@ -841,14 +1089,14 @@ pub(super) fn compact_indices(indices: Vec<u32>, vertices: usize) -> Indices {
 }
 
 // Each axial neighbor contributes to two corners. Sample it only once.
-fn face_light(is_opaque: impl Fn(IVec3) -> bool, center: IVec3, u: IVec3, v: IVec3) -> [f32; 4] {
+fn face_light(is_opaque: impl Fn(IVec3) -> bool, center: IVec3, u: IVec3, v: IVec3) -> [u8; 4] {
     let opaque = |offset| is_opaque(center + offset);
     let [l, r, d, t] = [-u, u, -v, v].map(opaque);
     let shade = |a: bool, b: bool, offset: IVec3| {
         if a && b {
-            0.56
+            143
         } else {
-            [1., 0.85, 0.70][usize::from(a || b) + usize::from(opaque(offset))]
+            [255, 217, 179][usize::from(a || b) + usize::from(opaque(offset))]
         }
     };
     [
@@ -874,7 +1122,7 @@ fn shared_samples_match_individual_corners() {
             .map(|(a, b)| corner_light(get, IVec3::ZERO, IVec3::ZERO, u * a, v * b));
         assert_eq!(
             face_light(|p| get(p).is_some(), IVec3::ZERO, u, v),
-            expected
+            expected.map(|v| (v * 255.).round() as u8)
         );
     }
 }

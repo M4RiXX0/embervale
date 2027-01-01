@@ -1,0 +1,125 @@
+name: Embervale release packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_target:
+        description: Which platform packages should be built?
+        required: true
+        type: choice
+        default: all
+        options:
+          - all
+          - linux
+          - windows
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-packages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    name: Build Linux packages (Ubuntu x64)
+    if: inputs.build_target == 'all' || inputs.build_target == 'linux'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install build and packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential pkg-config binutils dpkg-dev desktop-file-utils \
+            libasound2-dev libx11-dev libxi-dev libxkbcommon-dev \
+            libwayland-dev libxrandr-dev libxcursor-dev libxinerama-dev
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: release-linux-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            release-linux-${{ runner.arch }}-
+
+      - name: Build release binary
+        run: cargo build --locked --release
+
+      - name: Create Linux packages
+        run: python3 tools/package.py
+
+      - name: Upload Linux packages
+        uses: actions/upload-artifact@v6
+        with:
+          name: Embervale-Linux-x64
+          path: |
+            target/packages/*.deb
+            target/packages/*.tar.gz
+          if-no-files-found: error
+          retention-days: 30
+
+  windows:
+    name: Build Windows installer (x64)
+    if: inputs.build_target == 'all' || inputs.build_target == 'windows'
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install stable Rust (MSVC)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+
+      - name: Cache Cargo
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~\.cargo\registry\index
+            ~\.cargo\registry\cache
+            ~\.cargo\git\db
+            target
+          key: release-windows-x64-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            release-windows-x64-
+
+      - name: Build release binary
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc
+
+      - name: Create Windows installer and portable ZIP
+        shell: pwsh
+        run: |
+          # tools/package.py expects the native target/release output directory.
+          if (Test-Path target/release) {
+            Remove-Item target/release -Recurse -Force
+          }
+          New-Item -ItemType Directory -Force target/release | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/embervale.exe target/release/embervale.exe
+          python tools/package.py
+
+      - name: Upload Windows packages
+        uses: actions/upload-artifact@v6
+        with:
+          name: Embervale-Windows-x64
+          path: |
+            target/packages/*.exe
+            target/packages/*.zip
+          if-no-files-found: error
+          retention-days: 30

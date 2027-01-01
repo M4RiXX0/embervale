@@ -107,7 +107,8 @@ for offset in (3,0):
 line([(17,14),(20,18),(20,21)],wood[0],4);line([(17,14),(20,18),(20,21)],gold,2)
 rect(8,12,6,8,wood[0]);rect(9,12,4,8,wood[2]);rect(10,12,2,8,wood[3]);line([(8,17),(13,14)],wood[1]);save('rope')
 
-for layer, palette in enumerate([cloth,wood,stone]):
+leather = ['#422638','#80412d','#b16438','#ebae65']
+for layer, palette in enumerate([cloth,wood,stone,leather]):
     d,m,l,h=palette
     for slot in range(4):
         start()
@@ -133,6 +134,27 @@ for layer, palette in enumerate([cloth,wood,stone]):
         else:
             for x,y in [(3,6),(13,4)]:
                 rect(x+2,y,6,13,d);rect(x,y+9,8,6,d);rect(x+2,y,5,12,m);rect(x,y+9,6,4,l);rect(x+2,y,6,2,l);rect(x+2,y+5,6,2,wood[0]);rect(x+3,y+5,2,2,gold);rect(x+1,y+9,4,1,h)
+        if palette == leather:
+            # Off-white sheepskin edging and laces identify the hunting set.
+            if slot == 0:
+                line([(4,9),(10,8),(19,9)],'#fae2ad',3)
+                for x in [5,9,13,17]:
+                    rect(x,10,2,1,'#c38c61')
+            elif slot == 1:
+                line([(4,5),(11,9),(19,5)],'#f5dba4',3)
+                line([(7,7),(11,11),(17,7)],'#cc9461')
+                for y in [11,14]:
+                    line([(10,y),(13,y+1)],h)
+                    line([(10,y+1),(13,y)],gold)
+            elif slot == 2:
+                for x in [5,13]:
+                    rect(x,7,5,2,'#dab184')
+                    rect(x,12,5,3,d)
+                    rect(x+1,12,3,2,l)
+            else:
+                for x,y in [(3,6),(13,4)]:
+                    rect(x+1,y-1,8,3,'#f8e0ae')
+                    rect(x+2,y+2,6,1,'#ba8268')
         save('wear'+str(layer*4+slot))
 
 # Hunting materials use the same dark outline and pixel grid as the tools.
@@ -225,6 +247,8 @@ save('scales')
 
 # Different cuts, fat caps and marbling stay readable at hotbar scale.
 for name, lean, shade, glint, cut in [
+    ('wolf_meat', '#a3324a', '#59253b', '#e77176', [(3,13),(6,6),(14,4),(20,6),(17,11),(18,16),(13,19),(5,18)]),
+    ('bear_meat', '#8e2840', '#531c30', '#da6660', [(2,9),(6,4),(12,3),(20,7),(21,15),(16,19),(7,18),(3,16)]),
     ('fox_meat', '#cf4940', '#812236', '#ff9070', [(3,15),(8,9),(16,4),(20,6),(18,13),(10,18),(4,18)]),
     ('boar_meat', '#db5258', '#82203b', '#ff9a87', [(2,11),(6,6),(13,3),(20,5),(21,13),(15,18),(6,18),(3,16)]),
     ('hare_meat', '#ec8475', '#ae444f', '#ffbaa1', [(3,12),(7,8),(14,9),(16,13),(12,18),(5,18),(3,16)]),
@@ -242,7 +266,14 @@ for name, lean, shade, glint, cut in [
     line(cut[:3], cream)
     line([(6,14),(8,11),(12,9)], glint, 2)
     line([(9,17),(13,14),(14,12)], shade)
-    if name == 'boar_meat':
+    if name == 'bear_meat':
+        line([(5,13),(9,14),(12,11),(17,10),(19,7)], ivory, 2)
+        line([(9,6),(10,9),(12,11)], cream)
+        line([(13,16),(17,13),(19,14)],glint)
+    elif name == 'wolf_meat':
+        line([(15,6),(12,11),(14,15),(13,17)], '#fcbaa7', 2)
+        line([(16,9),(14,12),(17,13)], shade)
+    elif name == 'boar_meat':
         draw.ellipse((13,6,19,12), cream)
         draw.ellipse((15,8,17,10), '#d08368')
         line([(4,15),(9,14),(12,10),(11,6)], '#ffc69a')
@@ -256,6 +287,8 @@ for name, lean, shade, glint, cut in [
     save(name)
 
 for name, base, shadow, trim in [
+    ('wolf_pelt', '#7283a0', '#344157', '#d2e3e1'),
+    ('bear_hide', '#854737', '#3d2630', '#c7814f'),
     ('boar_hide', '#784235', '#482834', '#ba7450'),
     ('deer_hide', '#c1743d', '#793431', '#ffcc8a'),
     ('chamois_hide', '#ab8359', '#543b32', '#fce4a0'),
@@ -267,7 +300,18 @@ for name, base, shadow, trim in [
     poly([(x, y-2 if y > 7 else y) for x,y in outline], base)
     line(outline[:7], trim)
     line([(7,14),(8,10),(8,8),(10,7)], trim, 2)
-    if name == 'boar_hide':
+    if name == 'wolf_pelt':
+        for y in [7,10,13]:
+            line([(8,y),(12,y+3),(16,y)],shadow,2)
+            line([(9,y),(12,y+2),(15,y)],trim)
+        line([(11,15),(12,18),(14,19)],shadow,4)
+        line([(11,16),(13,18)],trim,2)
+    elif name == 'bear_hide':
+        draw.ellipse((9,10,16,15), shadow)
+        for x,y in [(8,9),(11,7),(14,7),(17,9)]:
+            rect(x-1,y-1,2,3,shadow)
+            rect(x-1,y-2,1,1,ivory)
+    elif name == 'boar_hide':
         for i in range(3):
             line([(10+i*2,14),(13+i*2,9)], shadow)
     elif name == 'deer_hide':

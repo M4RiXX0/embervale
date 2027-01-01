@@ -1,11 +1,14 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod avatar;
+mod client;
+mod clouds;
 mod controls;
 mod data;
 mod game;
 mod graphics;
 mod hand;
+mod hearth;
 mod hud;
 mod i18n;
 mod impact;
@@ -19,14 +22,17 @@ mod menu;
 mod minimap;
 mod music;
 mod nameplates;
+mod network;
 mod pack;
 mod paths;
+mod platform_log;
 mod player;
 mod smoke;
 mod streaming;
 mod target;
 mod textures;
 mod theme;
+mod view;
 mod vitals;
 mod world;
 
@@ -64,13 +70,63 @@ enum FramePhase {
 
 #[derive(Asset, bevy::render::render_resource::AsBindGroup, Reflect, Debug, Clone)]
 struct TerrainLighting {
+    #[uniform(107)]
+    orbit: Vec2,
+    #[uniform(108)]
+    foliage: Vec4,
     #[uniform(100)]
     lantern: f32,
     #[uniform(101)]
     visuals: Vec4,
+    #[uniform(102)]
+    cloud_settings: Vec4,
+    #[texture(103, dimension = "3d")]
+    #[sampler(104)]
+    volume: Handle<Image>,
+    #[uniform(105)]
+    sky_style: Vec4,
+    #[uniform(106)]
+    hearths: [Vec4; 4],
 }
 
+const VOXEL_SHADER: Handle<Shader> =
+    bevy::asset::uuid_handle!("62c42c6c-6184-4c40-8c48-03532c1afe91");
+
+const FIELD_SHADER: Handle<Shader> =
+    bevy::asset::uuid_handle!("57ce17d4-8e44-4c8f-a51b-c1a4a8f4bd21");
+
 impl bevy::pbr::MaterialExtension for TerrainLighting {
+    fn specialize(
+        _: &bevy::pbr::MaterialExtensionPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        key: bevy::pbr::MaterialExtensionKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        if key
+            .mesh_key
+            .contains(bevy::pbr::MeshPipelineKey::UNCLIPPED_DEPTH_ORTHO)
+            && let Some(fragment) = descriptor.fragment.as_mut()
+        {
+            fragment.shader_defs.push("SUN_DEPTH".into());
+            descriptor.vertex.shader_defs.push("SUN_DEPTH".into());
+        }
+        // Positions are always the first terrain attribute. Both compact
+        // layouts omit normals, so distinguish the packed voxel path first.
+        if layout
+            .0
+            .layout()
+            .attributes
+            .first()
+            .is_some_and(|attr| attr.format == bevy::render::render_resource::VertexFormat::Uint32)
+        {
+            descriptor.vertex.shader = VOXEL_SHADER;
+        } else if !layout.0.contains(Mesh::ATTRIBUTE_NORMAL) {
+            descriptor.vertex.shader = FIELD_SHADER;
+            descriptor.primitive.cull_mode = None;
+        }
+        Ok(())
+    }
+
     fn fragment_shader() -> bevy::shader::ShaderRef {
         "shaders/terrain.wgsl".into()
     }
@@ -82,10 +138,36 @@ impl bevy::pbr::MaterialExtension for TerrainLighting {
 
 fn main() {
     let smoke = std::env::args().any(|a| a == "--smoke-test");
-    let hud_preview = smoke && std::env::args().any(|a| a == "--hud-view" || a == "--drink-view");
+    let hud_preview = smoke
+        && std::env::args().any(|a| {
+            matches!(
+                a.as_str(),
+                "--hud-view" | "--drink-view" | "--hearth-view" | "--nightcamp-view"
+            )
+        });
     let preview = smoke && std::env::args().any(|a| a == "--training-view");
     let book = smoke && std::env::args().any(|a| a == "--spellbook-view");
     let mut ui = menu::Menu::start();
+    let mut graphics = graphics::Graphics::load();
+    let test_fullscreen = smoke && std::env::args().any(|a| a == "--fullscreen-view");
+    if test_fullscreen {
+        graphics.screen = graphics::Screen::Window;
+    }
+    if smoke {
+        for (flag, tab) in [
+            ("--display-view", menu::GraphicsTab::Display),
+            ("--world-view", menu::GraphicsTab::World),
+            ("--shadows-view", menu::GraphicsTab::Shadows),
+            ("--sky-view", menu::GraphicsTab::Sky),
+            ("--nature-view", menu::GraphicsTab::Nature),
+        ] {
+            if std::env::args().any(|a| a == flag) {
+                ui.page = menu::Page::Graphics;
+                ui.pending = graphics;
+                ui.graphics_tab = tab;
+            }
+        }
+    }
     if smoke && std::env::args().any(|a| a == "--female-view") {
         ui.look.sex = avatar::Sex::Female;
     }
@@ -117,23 +199,77 @@ fn main() {
     if smoke && std::env::args().any(|a| a == "--bindings-view") {
         ui.page = menu::Page::Help;
     }
+    if smoke
+        && std::env::args().any(|a| {
+            matches!(
+                a.as_str(),
+                "--impact-view"
+                    | "--hunter-view"
+                    | "--behind-view"
+                    | "--front-view"
+                    | "--clean-view"
+                    | "--wall-view"
+            )
+        })
+    {
+        ui.page = menu::Page::Play;
+    }
     if smoke && std::env::args().any(|a| a == "--map-view") {
         ui.page = menu::Page::Map;
     }
+    if smoke && std::env::args().any(|a| a == "--campcraft-view") {
+        ui.page = menu::Page::Inventory;
+        ui.workshop = Some(menu::WorkPage::Camp);
+    }
     if smoke && std::env::args().any(|a| a == "--weapons-view") {
         ui.page = menu::Page::Inventory;
-        ui.workshop = Some(2);
+        ui.workshop = Some(menu::WorkPage::Basic);
     }
     if smoke && std::env::args().any(|a| a == "--workshop-view") {
         ui.page = menu::Page::Inventory;
-        ui.workshop = Some(0);
+        ui.workshop = Some(menu::WorkPage::Materials);
+    }
+    if smoke {
+        use game::workshop::Station;
+        for (flag, page, station) in [
+            ("--benches-view", menu::WorkPage::Benches, None),
+            (
+                "--workbench-view",
+                menu::WorkPage::Stone,
+                Some(Station::Tools),
+            ),
+            (
+                "--armorer-view",
+                menu::WorkPage::IronArmor,
+                Some(Station::Armor),
+            ),
+            (
+                "--leather-view",
+                menu::WorkPage::LeatherArmor,
+                Some(Station::Armor),
+            ),
+            ("--parts-view", menu::WorkPage::Components, None),
+        ] {
+            if std::env::args().any(|a| a == flag) {
+                ui.station = station;
+                ui.page = menu::Page::Inventory;
+                ui.workshop = Some(page);
+            }
+        }
     }
     if preview {
         ui.page = menu::Page::Inventory;
         ui.training = true;
     }
     let mut app = App::new();
-    app.insert_resource(i18n::Locale::load())
+    #[cfg(debug_assertions)]
+    smoke::lan::install(&mut app);
+    let locale = i18n::Locale::load();
+    if smoke {
+        app.insert_resource(game::server::Server::new(&locale));
+    }
+    app.insert_resource(locale)
+        .init_resource::<game::server::LocalLink>()
         .insert_resource(ClearColor(Color::srgb(0.46, 0.72, 0.94)))
         .insert_resource(AmbientLight {
             color: Color::srgb(0.65, 0.78, 1.),
@@ -145,7 +281,7 @@ fn main() {
         } else {
             World::default()
         })
-        .insert_resource(graphics::Graphics::load())
+        .insert_resource(graphics)
         .insert_resource(Controls::load())
         .insert_resource(ui)
         .insert_resource(game::Session {
@@ -162,8 +298,16 @@ fn main() {
                                     | "--drink-view"
                                     | "--map-view"
                                     | "--hud-view"
+                                    | "--benches-view"
+                                    | "--workbench-view"
+                                    | "--armorer-view"
+                                    | "--leather-view"
+                                    | "--parts-view"
                                     | "--workshop-view"
                                     | "--weapons-view"
+                                    | "--campcraft-view"
+                                    | "--hearth-view"
+                                    | "--nightcamp-view"
                             )
                         }))),
                 xp: if preview || book { 640 } else { 0 },
@@ -175,6 +319,8 @@ fn main() {
         .init_resource::<ChunkEntities>()
         .add_plugins(
             DefaultPlugins
+                .set(streaming::task_pools())
+                .set(platform_log::plugin())
                 .set(AssetPlugin {
                     file_path: paths::assets().to_string_lossy().into_owned(),
                     ..default()
@@ -183,7 +329,9 @@ fn main() {
                     close_when_requested: false,
                     primary_window: Some(Window {
                         title: "Embervale".into(),
-                        resolution: (1280, 720).into(),
+                        visible: !(smoke && std::env::args().any(|a| a == "--hidden")),
+                        mode: graphics.screen.initial_mode(),
+                        resolution: graphics.size.into(),
                         present_mode: PresentMode::AutoVsync,
                         ..default()
                     }),
@@ -200,22 +348,55 @@ fn main() {
         .add_plugins(MaterialPlugin::<ChunkMaterial>::default())
         .add_plugins(MaterialPlugin::<world::water::Surface>::default())
         .add_plugins(MaterialPlugin::<lighting::SkyMaterial>::default());
+    bevy::asset::load_internal_asset!(
+        app,
+        VOXEL_SHADER,
+        "../assets/shaders/voxel.wgsl",
+        Shader::from_wgsl
+    );
+    bevy::asset::load_internal_asset!(
+        app,
+        FIELD_SHADER,
+        "../assets/shaders/field.wgsl",
+        Shader::from_wgsl
+    );
+    if test_fullscreen {
+        app.add_systems(
+            Update,
+            smoke::fullscreen
+                .before(menu::input)
+                .in_set(FramePhase::Input),
+        );
+    }
     if smoke && std::env::args().any(|a| a == "--profile-render") {
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
     }
-    app.init_resource::<target::Aim>()
+    app.add_message::<impact::Feedback>()
+        .init_resource::<target::Aim>()
+        .insert_resource(client::Client::new(hud_preview))
         .add_systems(First, graphics::limit_fps.before(bevy::time::TimeSystems))
         .add_systems(Update, graphics::pacing.in_set(FramePhase::Presentation))
         .add_systems(
             PostUpdate,
-            nameplates::update.after(bevy::transform::TransformSystems::Propagate),
+            (
+                nameplates::update.after(bevy::transform::TransformSystems::Propagate),
+                lighting::shadows::stabilize
+                    .after(bevy::light::SimulationLightSystems::UpdateDirectionalLightCascades)
+                    .before(bevy::light::SimulationLightSystems::UpdateLightFrusta),
+                lighting::shadows::cull
+                    .after(bevy::light::SimulationLightSystems::CheckLightVisibility),
+                streaming::occlusion::cull
+                    .after(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
+            ),
         )
+        .add_systems(PreStartup, clouds::setup)
         .add_systems(
             Startup,
             (
                 setup,
                 lighting::setup,
                 hand::setup.after(setup),
+                hearth::setup,
                 target::setup,
                 hud::setup,
                 minimap::setup,
@@ -238,7 +419,7 @@ fn main() {
         .insert_resource(magic::Wheel::new(book))
         .add_systems(
             Update,
-            (menu::input, magic::select)
+            (menu::input, minimap::route::select, magic::select)
                 .chain()
                 .in_set(FramePhase::Input),
         )
@@ -246,34 +427,28 @@ fn main() {
         .add_systems(
             Update,
             (
-                player::look
-                    .run_if(magic::free_input)
-                    .run_if(move || !hud_preview),
-                life::tick,
-                interaction::grow_trees,
-                player::movement,
-                interaction::edit_blocks.run_if(magic::free_input),
-                loot::simulate,
+                client::update,
+                (game::server::drive, client::receive_local)
+                    .chain()
+                    .run_if(resource_exists::<game::server::Server>),
+                game::exploration::explore.run_if(game::playing),
             )
                 .chain()
-                .run_if(game::playing)
-                .in_set(FramePhase::Gameplay),
-        )
-        .add_systems(
-            Update,
-            lighting::update
-                .run_if(game::playing)
                 .in_set(FramePhase::Gameplay),
         )
         .add_systems(Update, game::manage.in_set(FramePhase::State))
         .add_systems(
             Update,
             (
+                client::display,
                 loot::display,
+                hearth::display,
                 life::display,
                 magic::display,
                 magic::hud,
                 minimap::update,
+                minimap::route::display,
+                minimap::clock,
                 hud::held_item,
                 hud::armor,
                 player::contact_shadow,
@@ -286,7 +461,7 @@ fn main() {
             (
                 graphics::display,
                 graphics::apply,
-                graphics::underwater,
+                lighting::sync,
                 world::water::update_wake,
                 graphics::update_shader_materials,
             )
@@ -317,17 +492,10 @@ fn main() {
             Update,
             (hand::refresh_skin, hand::portrait, hand::equip).in_set(FramePhase::Presentation),
         )
+        .add_systems(Update, target::update.in_set(FramePhase::Presentation))
         .add_systems(
             Update,
-            target::update
-                .after(interaction::edit_blocks)
-                .in_set(FramePhase::Presentation),
-        )
-        .add_systems(
-            Update,
-            impact::update
-                .after(interaction::edit_blocks)
-                .in_set(FramePhase::Presentation),
+            (impact::update, impact::debris, impact::pickups).in_set(FramePhase::Presentation),
         )
         .add_systems(Update, vitals::update.in_set(FramePhase::Presentation))
         .add_systems(
@@ -344,9 +512,19 @@ fn main() {
         )
         .add_systems(
             PostUpdate,
-            (player::pose_body, hand::animate)
+            (view::follow, player::pose_body, hand::animate)
                 .chain()
                 .before(bevy::transform::TransformSystems::Propagate),
+        )
+        .add_systems(
+            PostUpdate,
+            view::reticle
+                .after(view::follow)
+                .before(bevy::ui::UiSystems::Layout),
+        )
+        .add_systems(
+            PostUpdate,
+            graphics::underwater.after(bevy::transform::TransformSystems::Propagate),
         )
         .run();
 }
@@ -360,6 +538,7 @@ type TerrainAssets<'w> = (
 fn setup(
     mut commands: Commands,
     (mut materials, mut terrain, mut water): TerrainAssets,
+    volume: Res<clouds::Volume>,
     mut images: ResMut<Assets<Image>>,
     world: Res<World>,
     mut session: ResMut<game::Session>,
@@ -379,6 +558,14 @@ fn setup(
             }
         }
         session.stats.init_hotbar();
+        if std::env::args().any(|a| {
+            matches!(
+                a.as_str(),
+                "--campcraft-view" | "--hearth-view" | "--nightcamp-view"
+            )
+        }) {
+            smoke::camp(&world, &mut session);
+        }
         if std::env::args().any(|arg| matches!(arg.as_str(), "--lantern-view" | "--bedrock-view")) {
             session.encounter.magic.light = 45.;
         }
@@ -402,26 +589,43 @@ fn setup(
         perceptual_roughness: 1.,
         ..default()
     };
+    commands.insert_resource(impact::ChipPaint(materials.add(StandardMaterial {
+        unlit: true,
+        base_color: Color::linear_rgb(0.82, 0.82, 0.82),
+        ..base.clone()
+    })));
     commands.insert_resource(TerrainMaterial(
         materials.add(base.clone()),
         terrain.add(ChunkMaterial {
             base,
             extension: TerrainLighting {
+                orbit: lighting::SolarTime::default().orbit(),
                 lantern: 0.,
+                hearths: [Vec4::ZERO; 4],
+                foliage: graphics.foliage_params(),
                 visuals: graphics.shader_style.terrain_params(),
+                cloud_settings: graphics.cloud_params(),
+                sky_style: graphics.sky_style(),
+                volume: volume.0.clone(),
             },
         }),
-        water.add(world::water::Surface { wake: Vec4::ZERO }),
+        water.add(world::water::Surface {
+            orbit: lighting::SolarTime::default().orbit(),
+            wake: Vec4::ZERO,
+            cloud_settings: graphics.cloud_params(),
+            sky_style: graphics.sky_style(),
+            volume: volume.0.clone(),
+        }),
     ));
     if session.menu {
         commands.spawn(Camera2d);
         commands.spawn((Transform::default(), player::Player::default()));
     } else {
-        commands.spawn((
-            Camera3d::default(),
-            lighting::camera(),
-            Transform::from_translation(world.spawn()),
-            player::Player::default(),
-        ));
+        commands
+            .spawn((
+                Transform::from_translation(world.spawn()),
+                player::Player::default(),
+            ))
+            .with_child(view::camera());
     }
 }

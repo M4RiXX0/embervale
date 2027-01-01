@@ -339,7 +339,7 @@ fn replacing_deep_stone_cannot_replenish_iron() {
 #[test]
 #[ignore = "manual release benchmark: repeated local block reads"]
 fn local_read_benchmark() {
-    let mut world = World::generate(123, default());
+    let mut world = World::benchmark(123, default());
     world.set(IVec3::new(1, 1, 1), Some(Block::Bricks));
     for _ in 0..5 {
         let t = std::time::Instant::now();
@@ -465,11 +465,7 @@ fn solid_cube_collapses_to_six_quads_with_correct_area() {
         .unwrap()
         .as_float3()
         .unwrap();
-    let normals = mesh
-        .attribute(Mesh::ATTRIBUTE_NORMAL)
-        .unwrap()
-        .as_float3()
-        .unwrap();
+    let normals = decoded_normals(&mesh);
     for (i, q) in points.as_chunks::<4>().0.iter().enumerate() {
         let a = Vec3::from(q[0]);
         assert_eq!(
@@ -509,7 +505,7 @@ fn far_steps_merge_without_losing_exposed_area() {
 }
 
 #[test]
-fn far_mesh_omits_scatter_without_changing_the_world() {
+fn far_mesh_simplifies_scatter_without_changing_the_world() {
     let w = World::generate(123, default());
     let p = IVec2::new(1, -1);
     let stick = IVec3::new(p.x, w.height(123, p) + 1, p.y);
@@ -737,9 +733,10 @@ fn ranges_leave_building_space_and_form_tall_cliffs() {
         );
         assert!(summit.0 > 250 && deepest < -30);
         assert!(gentle * 4 > land * 3 && cliffs > 80);
-        for x in -6..=6 {
-            for z in -6..=6 {
-                assert_eq!(w.map_surface(IVec2::new(x, z)).unwrap().0, 3);
+        // The small starter kits stay on dry terrain, the rest is natural.
+        for x in -3..=3 {
+            for z in -3..=3 {
+                assert_eq!(w.height(seed, IVec2::new(x, z)), 3);
             }
         }
     }
@@ -814,10 +811,11 @@ fn terrain_beyond_the_start_has_building_plots() {
 }
 
 #[test]
-fn highlands_have_a_level_home_site_and_a_400_block_summit() {
+fn previous_highlands_preserve_the_level_home_site_and_new_mountains_reach_400() {
     for seed in [0, 1, 42, 123, 789, u32::MAX] {
         for radius in [64, MAX_RADIUS] {
-            let w = World::generate(seed, Settings { radius, wrap: true });
+            let mut w = World::generate(seed, Settings { radius, wrap: true });
+            w.generator = Generator::Broad;
             for x in -11..=11 {
                 for z in -11..=11 {
                     let p = IVec2::new(x, z);
@@ -860,11 +858,7 @@ fn cave_faces_reach_the_floor_in_both_mesh_lods() {
                 .unwrap()
                 .as_float3()
                 .unwrap();
-            let normals = mesh
-                .attribute(Mesh::ATTRIBUTE_NORMAL)
-                .unwrap()
-                .as_float3()
-                .unwrap();
+            let normals = decoded_normals(&mesh);
             let target = p.as_vec3() + Vec3::new(0.5, f32::from(edit.is_some()), 0.5);
             assert!(
                 xyz.as_chunks::<4>()
@@ -934,11 +928,7 @@ fn wrapped_cave_mesh_matches_exposed_voxels_after_edits() {
                 .unwrap()
                 .as_float3()
                 .unwrap();
-            let normals = mesh
-                .attribute(Mesh::ATTRIBUTE_NORMAL)
-                .unwrap()
-                .as_float3()
-                .unwrap();
+            let normals = decoded_normals(&mesh);
             let mut remaining = expected.clone();
             for (face, n) in xyz
                 .as_chunks::<4>()
@@ -998,4 +988,139 @@ fn drinking_requires_visible_water_in_reach() {
         assert!(w.can_drink(&above));
     }
     assert!(!w.can_drink(&Transform::from_xyz(0.5, 2., 0.5).looking_to(Vec3::NEG_Y, Vec3::Z)));
+}
+
+fn decoded_normals(mesh: &Mesh) -> Vec<[f32; 3]> {
+    let Some(bevy::mesh::VertexAttributeValues::Snorm8x4(normals)) =
+        mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
+    else {
+        panic!("missing packed normals")
+    };
+    normals
+        .iter()
+        .map(|&[x, y, z, _]| [x, y, z].map(|v| f32::from(v) / 127.))
+        .collect()
+}
+
+#[test]
+fn split_caves_retain_faces_and_keep_surface_bounds_compact() {
+    let mut w = World::generate(123, default());
+    let k = IVec2::ZERO;
+    for y in -70..-66 {
+        w.set(IVec3::new(4, y, 4), None);
+    }
+    for far in [false, true] {
+        let full = w.build_mesh::<CHUNK>(k, far);
+        let TerrainLayers {
+            surface,
+            deep,
+            field,
+            ..
+        } = w.terrain_layers(k, far);
+        let deep = deep.expect("excavated cross-section");
+        let positions = |m: &Mesh| {
+            m.attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap()
+                .as_float3()
+                .unwrap()
+                .to_vec()
+        };
+        let top = positions(&surface);
+        let bottom = positions(&deep);
+        assert!(top.iter().all(|p| p[1] >= -68.));
+        assert!(bottom.iter().all(|p| p[1] <= -68.));
+        let plants = field.as_ref().map(positions).unwrap_or_default();
+        assert_eq!(
+            top.len() + bottom.len() + plants.len(),
+            full.count_vertices()
+        );
+        assert_eq!(full.get_vertex_buffer_size(), full.count_vertices() * 24);
+        let sorted = |v: Vec<[f32; 3]>| {
+            let mut points = v
+                .into_iter()
+                .map(|p| p.map(f32::to_bits))
+                .collect::<Vec<_>>();
+            points.sort_unstable();
+            points
+        };
+        assert_eq!(
+            sorted(positions(&full)),
+            sorted([top, bottom, plants].concat())
+        );
+    }
+}
+
+#[test]
+fn occluders_only_cover_opaque_rock_after_mining_and_on_non_aligned_seams() {
+    let mut w = World::generate(
+        123,
+        Settings {
+            radius: 93,
+            wrap: true,
+        },
+    );
+    for y in -50..=4 {
+        w.set(IVec3::new(4, y, -14), None);
+    }
+    let mut count = 0;
+    for key in [
+        IVec2::NEG_Y,
+        IVec2::new(5, 0),
+        IVec2::new(-6, 1),
+        IVec2::new(-3, -3),
+    ] {
+        let snapshot = w.mesh_snapshot(key);
+        for slab in snapshot.terrain_layers(key, false).slabs {
+            let lo = slab.min().as_ivec3();
+            let hi = slab.max().as_ivec3();
+            assert!(lo.cmpge(IVec3::new(-93, MIN_Y, -93)).all());
+            assert!(hi.cmple(IVec3::new(93, MAX_Y + 1, 93)).all());
+            count += 1;
+            for x in lo.x..hi.x {
+                for z in lo.z..hi.z {
+                    let q = IVec2::new(x, z);
+                    let col = w.column(q);
+                    for y in lo.y..hi.y {
+                        assert!(col.block(y).is_some_and(Block::solid));
+                        assert!(!w.edits.get(&q).is_some_and(|e| e.contains_key(&y)));
+                    }
+                }
+            }
+        }
+    }
+    assert!(count >= 6);
+}
+
+#[test]
+fn starting_ground_is_wild_but_safe_and_picking_a_small_tuft_removes_all_its_blades() {
+    for seed in [0, 42, 123, 789, u32::MAX] {
+        let mut world = World::generate(seed, default());
+        let eye = world.spawn();
+        assert_eq!(eye, Vec3::new(0.5, 5.65, 0.5));
+        assert!(!world.submerged(eye));
+        let short = (-8..=8)
+            .flat_map(|x| (4..=11).map(move |z| IVec2::new(x, z)))
+            .find_map(|q| {
+                let p = IVec3::new(q.x, world.height(seed, q) + 1, q.y);
+                (world.block(p) == Some(Block::Tuft) && world.plant_size(p, Block::Tuft).y < 0.35)
+                    .then_some(p)
+            })
+            .expect("natural grass where the empty oval used to be");
+        let p = short.as_vec3() + Vec3::new(0.5, 0.65, 0.5);
+        assert!(matches!(world.target(p,Vec3::NEG_Y,1.),Some((q,_,Block::Tuft)) if q==short));
+        let key = chunk_of(short);
+        let count = |world: &World, far| {
+            world
+                .terrain_layers(key, far)
+                .field
+                .unwrap()
+                .count_vertices()
+        };
+        let before = [count(&world, false), count(&world, true)];
+        world.set(short, None);
+        assert_eq!(world.block(short), None);
+        assert_eq!(world.mesh_snapshot(key).block(short), None);
+        assert_eq!([count(&world, false) + 8, count(&world, true) + 4], before);
+        assert_eq!(world.target(p, Vec3::NEG_Y, 1.).unwrap().2, Block::Grass);
+    }
 }

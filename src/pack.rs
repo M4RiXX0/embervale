@@ -256,6 +256,18 @@ impl Pack {
             || b == Block::Stone && item.rock()
             || b == Block::Wood && item.log()
             || b == Block::Leaves && item.leaf()
+            || b == Block::Hide
+                && matches!(
+                    item,
+                    Block::BoarHide
+                        | Block::DeerHide
+                        | Block::ChamoisHide
+                        | Block::BearHide
+                        | Block::WolfPelt
+                        | Block::FoxPelt
+                        | Block::HarePelt
+                        | Block::Fur
+                )
     }
     pub fn material_count(&self, b: Block) -> u32 {
         self.0

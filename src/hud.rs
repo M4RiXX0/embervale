@@ -1,7 +1,7 @@
 //! Crosshair, temporary notices and F3 diagnostics. Survival bars live in vitals.
 use crate::{
     ChunkEntities, Controls, Key, game, i18n, player,
-    world::{self, World},
+    world::{self, Block, World},
 };
 use bevy::prelude::*;
 #[derive(Component)]
@@ -87,40 +87,33 @@ pub fn update_hud(
     s: Res<game::Session>,
     menu: Res<crate::menu::Menu>,
     cursor: Single<&bevy::window::CursorOptions>,
-    camera: Single<(
-        &Transform,
-        &player::Player,
-        Option<&bevy::camera::visibility::VisibleEntities>,
-    )>,
-    window: Single<&Window>,
+    camera: Single<(&Transform, &player::Player)>,
+    rendered: Query<&bevy::camera::visibility::VisibleEntities, With<crate::view::Lens>>,
     mut hud: Single<(&mut Visibility, &mut Node), With<Hud>>,
     mut text: Single<&mut Text, With<NoticeLabel>>,
     mut cross: Single<&mut Visibility, CrossFilter>,
 ) {
     let (show, panel) = &mut *hud;
-    let top = px(if !s.stats.creative && window.width() < 1080. {
-        211.
-    } else if !s.stats.creative {
-        170.
-    } else {
-        128.
-    });
+    let top = px(if s.stats.creative { 128. } else { 166. });
     if panel.top != top {
         panel.top = top;
     }
     let hide = menu.hide_hud || s.menu || (cursor.visible && (s.slot != 0 || !s.stats.creative));
-    cross.set_if_neq(if hide || cursor.visible {
-        Visibility::Hidden
-    } else {
-        Visibility::Visible
-    });
+    cross.set_if_neq(
+        if hide || cursor.visible || menu.perspective == crate::view::Perspective::Front {
+            Visibility::Hidden
+        } else {
+            Visibility::Visible
+        },
+    );
     if hide {
         show.set_if_neq(Visibility::Hidden);
         perf.visible = false;
         return;
     }
     let stats = &s.stats;
-    let (tf, player, visible) = *camera;
+    let (tf, player) = *camera;
+    let visible = rendered.single().ok();
     let toggle = controls.tap(&keys, Key::Debug);
     if toggle {
         perf.enabled = !perf.enabled;
@@ -496,14 +489,25 @@ pub fn held_item(
                 c.left,
                 c.max()
             )
-        } else if b.food() && !s.creative {
-            format!(
-                "{}  ·  {}",
-                locale.text(b.name_key()),
-                locale.text("biome.eat")
-            )
         } else {
-            locale.text(b.name_key()).to_owned()
+            let hint = if s.creative {
+                None
+            } else if b.food() {
+                Some("biome.eat")
+            } else if b == Block::Waterskin {
+                Some("camp.fill")
+            } else if b == Block::FullWaterskin {
+                Some("camp.sip")
+            } else if game::camp::cookable(b).is_some() {
+                Some("camp.cook")
+            } else {
+                None
+            };
+            let name = locale.text(b.name_key());
+            hint.map_or_else(
+                || name.to_owned(),
+                |key| format!("{name}  ·  {}", locale.text(key)),
+            )
         };
     }
     vis.set_if_neq(Visibility::Inherited);

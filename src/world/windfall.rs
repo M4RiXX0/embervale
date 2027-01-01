@@ -12,7 +12,7 @@ pub struct DownTree {
     pub parts: Vec<(IVec3, Block)>,
     sapling: bool,
     #[serde(skip)]
-    age: f32,
+    pub(crate) age: f32,
 }
 
 impl DownTree {
@@ -37,7 +37,7 @@ impl DownTree {
     pub fn settle(&mut self) {
         self.age = DURATION;
     }
-    pub(super) fn valid(&self, s: Settings) -> bool {
+    pub(crate) fn valid(&self, s: Settings) -> bool {
         let mut seen = HashSet::new();
         let Some(&(_, wood)) = self.parts.iter().find(|(_, b)| b.log()) else {
             return false;

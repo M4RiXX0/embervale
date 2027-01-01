@@ -82,10 +82,21 @@ impl Style<'_> {
         });
         self.button(p, self.locale.text("common.cancel"), Back(back), true, 220.);
     }
+    pub(super) fn sharing(&self, p: &mut ChildSpawnerCommands, shared: bool) {
+        self.button(
+            p,
+            self.locale
+                .text(if shared { "lan.shared" } else { "lan.private" }),
+            Action::Share(!shared),
+            shared,
+            340.,
+        );
+    }
     pub(super) fn create(&self, p: &mut ChildSpawnerCommands, s: &Session, m: &Menu) {
         use Action::*;
         self.heading(p, self.locale.text("home.new"), GOLD);
         self.name_field(p, m);
+        self.sharing(p, s.shared);
         for (title, first, second, active, action) in [
             (
                 self.locale.text("world.mode"),
@@ -168,187 +179,308 @@ impl Style<'_> {
             self.button(q, self.locale.text("world.create"), Create, true, 265.);
         });
     }
-    pub(super) fn graphics(&self, p: &mut ChildSpawnerCommands, m: &Menu, back: Page) {
-        use Action::*;
-
-        let g = m.pending;
-        self.heading(p, self.locale.text("graphics.title"), GOLD);
-        p.spawn(row()).with_children(|q| {
-            for (name, mode) in [
-                (self.locale.text("graphics.window"), Screen::Window),
-                (self.locale.text("graphics.borderless"), Screen::Borderless),
-                (self.locale.text("graphics.fullscreen"), Screen::Exclusive),
-            ] {
-                self.button(q, name, ScreenMode(mode), g.screen == mode, 195.);
-            }
-        });
-        self.text(p, self.locale.text("graphics.shortcut"), 15., CREAM);
-        for (title, value, down, up) in [
-            (
-                self.locale.text("graphics.resolution"),
-                format!("{} × {}", g.size.0, g.size.1),
-                Resolution(-1),
-                Resolution(1),
-            ),
-            (
-                self.locale.text("graphics.distance"),
-                self.locale
-                    .format("graphics.chunks", &[("distance", &(g.distance))]),
-                Distance(-1),
-                Distance(1),
-            ),
-            (
-                self.locale.text("graphics.fov"),
-                format!("{}°", g.fov),
-                Fov(-5),
-                Fov(5),
-            ),
-            (
-                self.locale.text("graphics.fps_limit"),
-                if g.fps_limit == 0 {
-                    self.locale.text("graphics.unlimited").to_owned()
-                } else {
-                    format!("{} FPS", g.fps_limit)
-                },
-                FpsLimit(-1),
-                FpsLimit(1),
-            ),
-        ] {
-            p.spawn(Node {
-                width: px(605),
-                justify_content: JustifyContent::SpaceBetween,
-                ..row()
-            })
-            .with_children(|q| {
-                self.text(q, title, 19., CREAM);
-                if matches!(down, Resolution(_)) && g.screen == Screen::Borderless {
-                    self.text(q, self.locale.text("graphics.native"), 18., GOLD);
-                    return;
-                }
-                q.spawn(row()).with_children(|r| {
-                    self.button(r, "−", down, false, 64.);
-                    r.spawn(Node {
-                        width: px(175),
-                        justify_content: JustifyContent::Center,
-                        ..row()
-                    })
-                    .with_children(|t| self.text(t, value, 19., GOLD));
-                    self.button(r, "+", up, false, 64.);
-                });
-            });
-        }
-        self.text(p, self.locale.text("graphics.style"), 18., GOLD);
-        p.spawn(row()).with_children(|q| {
-            for (label, style) in [
-                ("graphics.natural", crate::graphics::ShaderStyle::Natural),
-                ("graphics.vibrant", crate::graphics::ShaderStyle::Vibrant),
-                (
-                    "graphics.cinematic",
-                    crate::graphics::ShaderStyle::Cinematic,
-                ),
-            ] {
-                self.button(
-                    q,
-                    self.locale.text(label),
-                    ShaderStyle(style),
-                    g.shader_style == style,
-                    185.,
-                );
-            }
-        });
-        for (title, on, action, off_label, on_label) in [
-            (
-                self.locale.text("graphics.shadows"),
-                g.shadows,
-                Shadows as fn(bool) -> Action,
-                self.locale.text("graphics.off"),
-                self.locale.text("graphics.on"),
-            ),
-            (
-                self.locale.text("graphics.vsync"),
-                g.vsync,
-                Vsync,
-                self.locale.text("graphics.off"),
-                self.locale.text("graphics.on"),
-            ),
-            (
-                self.locale.text("graphics.light_fx"),
-                g.light_fx,
-                LightFx,
-                self.locale.text("graphics.gaussian"),
-                self.locale.text("graphics.hardware"),
-            ),
-            (
-                self.locale.text("graphics.image"),
-                g.quality,
-                Quality,
-                self.locale.text("graphics.performance"),
-                self.locale.text("graphics.quality"),
-            ),
-            (
-                self.locale.text("graphics.clouds"),
-                g.clouds,
-                Clouds,
-                self.locale.text("graphics.off"),
-                self.locale.text("graphics.on"),
-            ),
-            (
-                self.locale.text("graphics.bloom"),
-                g.bloom,
-                Bloom,
-                self.locale.text("graphics.off"),
-                self.locale.text("graphics.on"),
-            ),
-            (
-                self.locale.text("graphics.fog"),
-                g.fog,
-                Fog,
-                self.locale.text("graphics.off"),
-                self.locale.text("graphics.on"),
-            ),
-        ] {
-            p.spawn(Node {
-                width: px(605),
-                justify_content: JustifyContent::SpaceBetween,
-                ..row()
-            })
-            .with_children(|q| {
-                self.text(q, title, 19., CREAM);
-                if !matches!(action(on), Quality(_) | LightFx(_)) {
-                    self.switch(q, on, action(!on), if on { on_label } else { off_label });
-                    return;
-                }
-                q.spawn(row()).with_children(|r| {
-                    self.button(r, off_label, action(false), !on, 156.);
-                    self.button(r, on_label, action(true), on, 156.);
-                });
-            });
-        }
+    fn setting(
+        &self,
+        p: &mut ChildSpawnerCommands,
+        title: &str,
+        build: impl FnOnce(&mut ChildSpawnerCommands),
+    ) {
         p.spawn(Node {
-            width: px(605),
+            width: px(644),
+            height: px(48),
             justify_content: JustifyContent::SpaceBetween,
             ..row()
         })
         .with_children(|q| {
-            self.text(q, self.locale.text("graphics.cloud_coverage"), 19., CREAM);
+            self.text(q, self.locale.text(title), 19., CREAM);
+            build(q);
+        });
+    }
+
+    fn stepper(
+        &self,
+        p: &mut ChildSpawnerCommands,
+        title: &str,
+        value: String,
+        action: fn(i32) -> Action,
+        step: i32,
+    ) {
+        self.setting(p, title, |q| {
             q.spawn(row()).with_children(|r| {
-                self.button(r, "−", CloudCoverage(-10), false, 64.);
-                self.text(r, format!("{}%", g.cloud_coverage), 19., GOLD);
-                self.button(r, "+", CloudCoverage(10), false, 64.);
+                self.button(r, "−", action(-step), false, 64.);
+                r.spawn(Node {
+                    width: px(212),
+                    justify_content: JustifyContent::Center,
+                    ..row()
+                })
+                .with_children(|t| self.text(t, value, 19., GOLD));
+                self.button(r, "+", action(step), false, 64.);
             });
         });
+    }
+
+    fn toggle(
+        &self,
+        p: &mut ChildSpawnerCommands,
+        title: &str,
+        on: bool,
+        action: fn(bool) -> Action,
+    ) {
+        self.setting(p, title, |q| {
+            self.switch(
+                q,
+                on,
+                action(!on),
+                self.locale
+                    .text(if on { "graphics.on" } else { "graphics.off" }),
+            );
+        });
+    }
+
+    fn choices<T: Copy + PartialEq, const N: usize>(
+        &self,
+        p: &mut ChildSpawnerCommands,
+        title: &str,
+        selected: T,
+        action: fn(T) -> Action,
+        choices: [(&str, T); N],
+    ) {
+        self.setting(p, title, |q| {
+            q.spawn(row()).with_children(|r| {
+                for (key, value) in choices {
+                    self.button(
+                        r,
+                        self.locale.text(key),
+                        action(value),
+                        selected == value,
+                        if N == 2 { 176. } else { 114. },
+                    );
+                }
+            });
+        });
+    }
+
+    pub(super) fn graphics(&self, p: &mut ChildSpawnerCommands, m: &Menu, back: Page) {
+        use Action::*;
+        let g = m.pending;
+        self.heading(p, self.locale.text("graphics.title"), GOLD);
         p.spawn(row()).with_children(|q| {
-            self.button(q, self.locale.text("graphics.defaults"), Reset, false, 170.);
+            for (name, tab) in [
+                ("graphics.display", GraphicsTab::Display),
+                ("graphics.world", GraphicsTab::World),
+                ("graphics.shadows", GraphicsTab::Shadows),
+                ("graphics.sky", GraphicsTab::Sky),
+                ("graphics.nature", GraphicsTab::Nature),
+            ] {
+                self.button(
+                    q,
+                    self.locale.text(name),
+                    GraphicsPage(tab),
+                    m.graphics_tab == tab,
+                    120.,
+                );
+            }
+        });
+        // Keep the tabs and action buttons in place when switching pages.
+        p.spawn(Node {
+            height: px(338),
+            ..column(10.)
+        })
+        .with_children(|q| match m.graphics_tab {
+            GraphicsTab::Display => {
+                self.choices(
+                    q,
+                    "graphics.mode",
+                    g.screen,
+                    ScreenMode,
+                    [
+                        ("graphics.window", Screen::Window),
+                        ("graphics.fullscreen", Screen::Fullscreen),
+                    ],
+                );
+                if g.screen == Screen::Fullscreen {
+                    self.setting(q, "graphics.resolution", |r| {
+                        self.text(r, self.locale.text("graphics.native"), 18., GOLD)
+                    });
+                } else {
+                    self.stepper(
+                        q,
+                        "graphics.resolution",
+                        format!("{} × {}", g.size.0, g.size.1),
+                        Resolution,
+                        1,
+                    );
+                }
+                self.stepper(q, "graphics.fov", format!("{}°", g.fov), Fov, 5);
+                let limit = if g.fps_limit == 0 {
+                    self.locale.text("graphics.unlimited").to_owned()
+                } else {
+                    format!("{} FPS", g.fps_limit)
+                };
+                self.stepper(q, "graphics.fps_limit", limit, FpsLimit, 1);
+                self.toggle(q, "graphics.vsync", g.vsync, Vsync);
+                self.stepper(
+                    q,
+                    "graphics.hud_scale",
+                    format!("{}%", g.hud_percent),
+                    HudSize,
+                    10,
+                );
+            }
+            GraphicsTab::World => {
+                self.stepper(
+                    q,
+                    "graphics.distance",
+                    self.locale
+                        .format("graphics.chunks", &[("distance", &g.distance)]),
+                    Distance,
+                    1,
+                );
+                self.choices(
+                    q,
+                    "graphics.image",
+                    g.quality,
+                    Quality,
+                    [("graphics.performance", false), ("graphics.quality", true)],
+                );
+                self.choices(
+                    q,
+                    "graphics.antialiasing",
+                    g.antialiasing,
+                    AntiAlias,
+                    [
+                        ("graphics.auto", Antialiasing::Auto),
+                        ("graphics.off", Antialiasing::Off),
+                        ("graphics.msaa4", Antialiasing::Msaa4),
+                    ],
+                );
+                self.choices(
+                    q,
+                    "graphics.style",
+                    g.shader_style,
+                    ShaderStyle,
+                    [
+                        ("graphics.natural", crate::graphics::ShaderStyle::Natural),
+                        ("graphics.vibrant", crate::graphics::ShaderStyle::Vibrant),
+                        (
+                            "graphics.cinematic",
+                            crate::graphics::ShaderStyle::Cinematic,
+                        ),
+                    ],
+                );
+                self.toggle(q, "graphics.fog", g.fog, Fog);
+                self.toggle(q, "graphics.bloom", g.bloom, Bloom);
+            }
+            GraphicsTab::Shadows => {
+                self.toggle(q, "graphics.shadows", g.shadows, Shadows);
+                self.stepper(
+                    q,
+                    "graphics.shadow_distance",
+                    self.locale.format(
+                        "graphics.shadow_reach",
+                        &[
+                            ("percent", &g.shadow_distance),
+                            ("blocks", &(g.shadow_reach().round() as i32)),
+                        ],
+                    ),
+                    ShadowDistance,
+                    10,
+                );
+                let size = if g.shadow_resolution == 0 {
+                    format!(
+                        "{} · {} px",
+                        self.locale.text("graphics.auto"),
+                        g.shadow_size()
+                    )
+                } else {
+                    format!("{} px", g.shadow_resolution)
+                };
+                self.stepper(q, "graphics.shadow_resolution", size, ShadowSize, 1);
+                self.choices(
+                    q,
+                    "graphics.light_fx",
+                    g.light_fx,
+                    LightFx,
+                    [("graphics.gaussian", false), ("graphics.hardware", true)],
+                );
+                self.toggle(q, "graphics.cloud_shadows", g.cloud_shadows, CloudShadows);
+                self.text(q, self.locale.text("graphics.shadow_hint"), 16., GOLD);
+            }
+            GraphicsTab::Nature => {
+                self.stepper(
+                    q,
+                    "graphics.plant_distance",
+                    self.locale.format(
+                        "graphics.shadow_reach",
+                        &[
+                            ("percent", &g.plant_distance),
+                            ("blocks", &(g.plant_reach().round() as i32)),
+                        ],
+                    ),
+                    PlantDistance,
+                    5,
+                );
+                self.stepper(
+                    q,
+                    "graphics.wind_strength",
+                    format!("{}%", g.wind_strength),
+                    WindStrength,
+                    25,
+                );
+                self.toggle(q, "graphics.ground_cover", g.ground_cover, GroundCover);
+                self.toggle(q, "graphics.plant_shadows", g.plant_shadows, PlantShadows);
+                self.text(q, self.locale.text("graphics.plant_hint"), 16., GOLD);
+            }
+            GraphicsTab::Sky => {
+                self.toggle(q, "graphics.clouds", g.clouds, Clouds);
+                self.choices(
+                    q,
+                    "graphics.cloud_quality",
+                    g.cloud_detail,
+                    CloudQuality,
+                    [
+                        ("graphics.low", CloudDetail::Low),
+                        ("graphics.medium", CloudDetail::Medium),
+                        ("graphics.high", CloudDetail::High),
+                    ],
+                );
+                self.stepper(
+                    q,
+                    "graphics.cloud_coverage",
+                    format!("{}%", g.cloud_coverage),
+                    CloudCoverage,
+                    5,
+                );
+                self.stepper(
+                    q,
+                    "graphics.cloud_height",
+                    format!("Y = {}", g.cloud_height),
+                    CloudHeight,
+                    10,
+                );
+                self.stepper(
+                    q,
+                    "graphics.cloud_speed",
+                    format!("{}%", g.cloud_speed),
+                    CloudSpeed,
+                    25,
+                );
+                self.text(q, self.locale.text("graphics.cloud_hint"), 16., GOLD);
+            }
+        });
+        p.spawn(row()).with_children(|q| {
+            self.button(q, self.locale.text("graphics.defaults"), Reset, false, 190.);
             self.button(
                 q,
                 self.locale.text("common.cancel"),
                 Back(back),
                 false,
-                170.,
+                190.,
             );
-            self.button(q, self.locale.text("common.apply"), Apply, true, 245.);
+            self.button(q, self.locale.text("common.apply"), Apply, true, 244.);
         });
     }
+
     pub(super) fn bindings(&self, p: &mut ChildSpawnerCommands, m: &Menu, back: Page) {
         use Action::*;
 

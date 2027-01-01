@@ -34,6 +34,12 @@ pub struct Forest {
     pub(super) owned: HashMap<IVec3, (IVec3, u32)>,
 }
 impl Forest {
+    pub(crate) fn for_mesh(&self) -> Self {
+        Self {
+            owned: self.owned.clone(),
+            ..default()
+        }
+    }
     pub(super) fn forget(&mut self, p: IVec3) {
         self.berries.remove(&p);
         self.buds.remove(&p);
@@ -249,6 +255,14 @@ impl World {
         Ok(())
     }
     pub fn advance_forest(&mut self, dt: f32, eye: Vec3) {
+        self.advance_around(dt, eye, &[]);
+    }
+    pub(crate) fn advance_around(
+        &mut self,
+        dt: f32,
+        eye: Vec3,
+        others: &[crate::game::server::Observer],
+    ) {
         let mut ripe = Vec::new();
         for (&p, (b, t)) in &mut self.forest.berries {
             *t -= dt;
@@ -308,6 +322,11 @@ impl World {
                 }
                 !self.editable(p)
                     || crate::player::overlaps(-relative, IVec3::ZERO, 0.)
+                    || others.iter().any(|o| {
+                        let mut d = o.tf.translation - p.as_vec3();
+                        self.settings.cross(&mut d);
+                        crate::player::overlaps(d, IVec3::ZERO, o.lowering)
+                    })
                     || (p != root
                         && self.block(p).is_some()
                         && self.forest.owned.get(&q) != Some(&(root, v)))

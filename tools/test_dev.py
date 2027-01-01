@@ -17,6 +17,13 @@ import dev
 
 
 class DevTests(unittest.TestCase):
+    def test_legacy_generator_only_applies_to_requested_benchmark(self):
+        flag = "EMBERVALE_BENCH_HIGHLANDS"
+        with patch.dict(os.environ, {flag: "old"}):
+            self.assertEqual(dev.benchmark_env(True)[flag], "1")
+            self.assertNotIn(flag, dev.benchmark_env(False))
+            self.assertEqual(os.environ[flag], "old")
+
     def test_bench_medians_per_seed(self):
         output = io.StringIO()
         with redirect_stdout(output):
@@ -77,6 +84,7 @@ local_reads 110 54""")
             data = Path(env["EMBERVALE_DATA"])
             self.assertEqual(data, log.parent / "data")
             self.assertEqual((data / "graphics.ron").read_bytes(), b"(distance:2)")
+            self.assertEqual((data / "language.ron").read_text(), "en")
             self.assertNotIn("BLOCKCRAFT_SCREENSHOT", env)
             runs.append((data, cmd))
             return "Smoke test: zakonczono 180 aktualizacji aplikacji."
@@ -85,7 +93,7 @@ local_reads 110 54""")
             root = Path(tmp)
             settings = root / "graphics.ron"
             settings.write_bytes(b"(distance:2)")
-            argv = ["dev.py", "smoke", "energy", "stream", "--graphics", str(settings)]
+            argv = ["dev.py", "smoke", "energy", "stream", "--graphics", str(settings), "--language", "en"]
             with (
                 patch.object(dev, "TARGET", root),
                 patch.object(dev, "run", capture),

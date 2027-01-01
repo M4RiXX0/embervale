@@ -1,5 +1,5 @@
 //! Head geometry in model units. The same textured cuboids drive the HUD and 3D portrait.
-use super::{EDGE, GOLD, IRON, Layer, Look, Race::*, Sex, Surface};
+use super::{EDGE, GOLD, Layer, Look, Race::*, Sex, Surface};
 
 /// Append new variants to keep saved style indices stable.
 pub const FEATURES: [(&str, &[&str]); 4] = [
@@ -55,8 +55,12 @@ impl Look {
         if let Some(layer) = gear.outer[0] {
             return Some((
                 layer,
-                if layer == Layer::Iron { IRON } else { 0x976039 },
-                EDGE,
+                super::armor_color(layer),
+                if layer == Layer::Leather {
+                    super::FLEECE
+                } else {
+                    EDGE
+                },
             ));
         }
         let cloth = self.palettes()[3].1[self.colors[3]];
@@ -109,7 +113,30 @@ impl Look {
                 [8.65, 2.3, 7.8],
             );
             add(Surface::Detail, trim, [0., 2.35, 0.], [8.9, 0.7, 8.]);
-            add(Surface::Detail, GOLD, [0., 2., 4.], [1., 1.7, 0.5]);
+            if layer == Layer::Leather {
+                add(
+                    Surface::Gear(layer, 0),
+                    cap,
+                    [0., 0., -4.1],
+                    [8.95, 6.8, 1.25],
+                );
+                for side in [-1., 1.] {
+                    add(
+                        Surface::Gear(layer, 0),
+                        cap,
+                        [side * 4.21, -0.56, -0.84],
+                        [0.83, 6.8, 6.99],
+                    );
+                    add(
+                        Surface::Detail,
+                        trim,
+                        [side * 4.21, 0.25, 3.0],
+                        [0.82, 4.1, 1.31],
+                    );
+                }
+            } else {
+                add(Surface::Detail, GOLD, [0., 2., 4.], [1., 1.7, 0.5]);
+            }
         } else {
             let crown = if style == 6 { 0.5 } else { 1.5 };
             add(Surface::Hair, hair, [0., 3.5, 0.], [8.5, crown + 0.5, 7.65]);

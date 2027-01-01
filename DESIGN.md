@@ -5,7 +5,7 @@ budujemy bazę i maszyny, składamy broń z części i schodzimy coraz głębiej
 do dungeonów. Gra ma zastąpić modpacki do Minecrafta, w które gramy razem.
 
 To docelowy kierunek projektu. [Przewodnik gracza](docs/rozgrywka.md)
-opisuje funkcje dostępne w obecnym, jednoosobowym prototypie.
+opisuje funkcje dostępne w prototypie z trybem solo i grą w sieci lokalnej.
 
 ## Zasady projektowe
 
@@ -39,8 +39,7 @@ Drobne zaklęcia pomocnicze, takie jak Świetlik, mieszczą się w tych zasadach
 ## Rasy, drużyny i dungeony
 
 Gracz wybiera rasę postaci. W świecie spotyka przeciwników znanych z RPG
-w stylu anime, między innymi gobliny, orki i szkielety. Po wprowadzeniu trybu
-wieloosobowego gracze będą mogli tworzyć drużyny.
+w stylu anime, między innymi gobliny, orki i szkielety. W przyszłości gracze będą mogli tworzyć drużyny.
 
 Dungeony czerpią inspirację z DanMachi. Wyprawa zaczyna się na górze.
 Kolejne piętra tworzą etapy, a im głębiej schodzi drużyna, tym silniejszych

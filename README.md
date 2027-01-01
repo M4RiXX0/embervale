@@ -1,10 +1,13 @@
 # Embervale
 
-Jednoosobowy prototyp voxelowego RPG fantasy w Rust i Bevy 0.17.3.
+Voxelowe RPG fantasy w Rust i Bevy 0.17.3 do gry solo lub w sieci lokalnej.
 W przetrwaniu przemierzasz górskie hale i mokradła, tropisz zwierzęta i polujesz,
 pływasz w jeziorach, składasz narzędzia, uprawiasz rośliny i odkrywasz podziemne korytarze. W trybie kreatywnym możesz latać i budować bez limitu materiałów.
 Gra działa na komputerze, w polskiej i angielskiej wersji językowej.
-Multiplayer, maszyny i dungeony należą do [planów rozwoju](DESIGN.md).
+Aby zagrać razem, włącz udostępnianie przy tworzeniu świata lub w pauzie.
+Pozostali gracze wybierają **Multiplayer · LAN** i nazwę świata.
+Zobacz [zasady gry w sieci](docs/rozgrywka.md#multiplayer-w-sieci-lokalnej)
+oraz [plany rozwoju](DESIGN.md).
 
 ## Uruchamianie ze źródeł
 
@@ -25,7 +28,7 @@ Do testów programistycznych z oddzielnymi zapisami służy `python3 tools/dev.p
 2. Wybierz **Nowy świat** i tryb gry. Do pierwszej próby wystarczą domyślne granice.
 3. W przetrwaniu zbierz lewym przyciskiem myszy patyk, dwa otoczaki i trzy kępy
    trawy. W warsztacie (**E**) zrób linę, a potem prosty kilof.
-4. **F5** zapisuje świat. **Esc**, następnie **M** zapisuje grę i wraca do menu.
+4. U gospodarza **F6** zapisuje świat. **Esc**, następnie **M** kończy sesję i wraca do menu.
 
 [Przewodnik gracza](docs/rozgrywka.md) opisuje postać, światy, odzyskiwanie zapisów,
 rozwój, magię, ekwipunek, drzewa i skrzynie. [Ustawienia grafiki](docs/graphics.md)
@@ -47,6 +50,7 @@ LPM i PPM oznaczają lewy i prawy przycisk myszy. Klawisze zmienisz w menu **Ste
 | Klawisz | Działanie |
 | --- | --- |
 | M | Otwórz lub zamknij mapę okolicy (320 × 320 bloków) |
+| LPM / PPM na mapie | Wskaż cel lub usuń znacznik |
 | F1 | Ukryj lub pokaż HUD i model gracza |
 | F3 | FPS, średni i najdłuższy czas klatki z ostatniego okna 0,5 s, współrzędne chunka, siatki, instancje, zadania, kolejka i szacowany rozmiar geometrii |
 | Wznów / Esc w pauzie | Powrót do gry i przejęcie myszy |
@@ -58,6 +62,9 @@ LPM i PPM oznaczają lewy i prawy przycisk myszy. Klawisze zmienisz w menu **Ste
 | Shift (przytrzymaj) | Kucanie (1,8 kratki/s) z ochroną krawędzi, opadanie w locie lub nurkowanie |
 | E | Postać i plecak |
 | G | Napij się, patrząc na wodę (przetrwanie) |
+| PPM z bukłakiem | Napełnij przy wodzie lub napij się z pełnego bukłaka |
+| PPM na palenisku | Dołóż opał, zacznij pieczenie lub odbierz posiłek |
+| Shift + PPM pustą dłonią na palenisku | Ustaw lub usuń punkt odrodzenia |
 | Q / Ctrl + Q | Wyrzuć przedmiot / cały stos |
 | LPM / PPM | Kopanie / stawianie bloku lub interakcja, np. zbiór owoców z krzewu |
 | 1–9 / rolka | Wybór miejsca na pasku |
@@ -65,11 +72,13 @@ LPM i PPM oznaczają lewy i prawy przycisk myszy. Klawisze zmienisz w menu **Ste
 | R | Rzuć wybrane zaklęcie |
 | X / Z | Usiądź / połóż się |
 | C / V | Wytwórz deski / cegły |
-| F5 | Zapisz świat |
-| Alt + Enter | Przełącz okno i pełny ekran bez ramek |
-| Esc | Pauza i uwolnienie myszy |
-| T | Włączenie / zatrzymanie powolnego ruchu słońca |
-| Strzałki lewo / prawo | Ręczna zmiana położenia słońca |
+| F5 | Zmień perspektywę |
+| F6 | Zapisz świat (gospodarz) |
+| F11 lub Alt + Enter | Przełącz okno i pełny ekran |
+| Esc | Otwórz menu i uwolnij mysz. Gra z gośćmi trwa dalej |
+| T | Zatrzymaj lub wznów cykl dnia i nocy |
+| Z, potem PPM pustą ręką przy ogniu | Prześpij noc przy rozpalonym palenisku bez jedzenia |
+| Strzałki lewo / prawo | Ręczna zmiana pory dnia |
 | Zamknięcie okna | Wyjście |
 
 ## Gdzie są zapisy
@@ -84,7 +93,7 @@ Jeżeli obok `assets` jest `portable.txt`, katalog `saves-v18` lub `Cargo.toml`,
 zapisywane lokalnie obok zasobów. Możesz wymusić inny katalog zmienną `EMBERVALE_DATA`.
 
 Aby przenieść dane, zamknij grę i skopiuj katalog `saves-v18` oraz istniejące
-pliki `graphics.ron`, `controls.ron`, `character.ron` i `language.ron`.
+pliki `graphics.ron`, `controls.ron`, `character.ron`, `language.ron` i `lan-id`.
 Gra odczytuje światy w formacie v18. Starsze światy v18 zachowują swój generator.
 Utwórz nowy świat, aby znaleźć większe polany pod budowę, szczyty sięgające Y = 400 i jaskinie prowadzące do skały macierzystej na Y = −256. Zachowaj kopię przed zmianą wersji.
 Nie uruchamiaj dwóch instancji na tych samych zapisach.
@@ -122,6 +131,8 @@ Instrukcje dla agentów AI są w pliku `AGENTS.md` w repozytorium.
 | Fauna, pasek zdrowia i łupy | `python3 tools/dev.py smoke hunt charge wildlife flight shoal herring --shot` |
 | Polana przed budową i po postawieniu domu testowego | `python3 tools/dev.py smoke panorama cabin --shot` |
 | Zejście do jaskini i skała macierzysta | `python3 tools/dev.py smoke cave bedrock --shot` |
+| Ekran, cienie i lot nad chmurami | `python3 tools/dev.py smoke display shadows above valley --shot` |
+| Warsztat obozowy i pieczenie | `python3 tools/dev.py smoke campcraft hearth --shot` |
 | Podgląd biomów, wody i mapy | `python3 tools/dev.py smoke lake dive map --shot` |
 | Podgląd generowanych tekstur bez nadpisywania zasobów | `python3 tools/generate.py all` |
 | Pomiary CPU z medianami | `python3 tools/dev.py bench` |

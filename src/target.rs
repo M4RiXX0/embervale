@@ -4,7 +4,7 @@ use crate::{
 };
 use bevy::{prelude::*, window::CursorOptions};
 
-#[derive(Resource, Default)]
+#[derive(Resource, Default, serde::Serialize, serde::Deserialize, Clone)]
 pub struct Aim(pub Option<(IVec3, Block)>, pub Option<(usize, u8)>);
 #[derive(Component)]
 pub struct Caption;
@@ -21,6 +21,9 @@ pub struct Gauge;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hint {
     Chest(usize),
+    Hearth(crate::game::camp::State),
+    SetHome(bool),
+    Sleep(bool),
     Timber(u8, u8),
     Down(u8, bool),
     CreativeDown,
@@ -42,6 +45,22 @@ fn hint(session: &Session, settings: Settings, hit: IVec3, block: Block) -> Hint
         && matches!(block, Block::Grass | Block::Dirt)
     {
         return Hint::Plant;
+    }
+    if block == Block::Hearth {
+        let hearth = settings
+            .canonical(hit)
+            .and_then(|pos| session.hearths.get(&pos))
+            .copied()
+            .unwrap_or_default();
+        if !hearth.lit() && !hearth.occupied() && session.stats.at(session.stats.selected).is_none()
+        {
+            return Hint::SetHome(
+                settings
+                    .canonical(hit)
+                    .is_some_and(|p| session.navigation.home == Some(p.to_array())),
+            );
+        }
+        return Hint::Hearth(hearth.state());
     }
     if block == Block::Chest {
         let used = settings
@@ -152,6 +171,10 @@ pub fn update(
     locale: Res<crate::i18n::Locale>,
     menu: Res<crate::menu::Menu>,
     state: (Res<Session>, Res<World>, Res<Aim>),
+    clock: (
+        Res<crate::lighting::SolarTime>,
+        Single<&crate::player::Player>,
+    ),
     cursor: Single<&CursorOptions>,
     keys: Res<crate::Controls>,
     input: Res<ButtonInput<KeyCode>>,
@@ -163,19 +186,18 @@ pub fn update(
     mut gauge: Single<&mut Visibility, (With<Gauge>, Without<Header>)>,
     mut fill: Single<&mut Node, With<Progress>>,
     mut header: Single<(&mut Node, &mut Visibility), HeaderFilter>,
-    window: Single<&Window>,
+    (window, graphics): (Single<&Window>, Res<crate::graphics::Graphics>),
 ) {
     let (session, world, aim) = state;
     // Keep the whole card clear of the meters, even when the action wraps.
-    let width = window.width();
-    let compact = !session.stats.creative && width < 1080.;
-    let offset = if compact || session.stats.creative {
+    let width = window.width() / graphics.hud_scale(window.size());
+    let offset = if session.stats.creative {
         0.
     } else {
         (2. * (448. + 174.) - width).max(0.)
     };
     let (layout, visible) = &mut *header;
-    let top = px(if compact { 116. } else { 18. });
+    let top = px(18.);
     if layout.top != top || layout.left != px(offset) {
         layout.top = top;
         layout.left = px(offset);
@@ -202,7 +224,15 @@ pub fn update(
                     {
                         Hint::Timber(n, session.stats.uses(1))
                     } else {
-                        hint(&session, world.settings, p, b)
+                        let hint = hint(&session, world.settings, p, b);
+                        if matches!(hint, Hint::Hearth(crate::game::camp::State::Burning(_)))
+                            && clock.0.night()
+                            && session.stats.at(session.stats.selected).is_none()
+                        {
+                            Hint::Sleep(clock.1.lying())
+                        } else {
+                            hint
+                        }
                     }
                 })
         });
@@ -240,12 +270,52 @@ pub fn update(
             Some(Hint::Crop(0)) => locale.text("hint.ripe").into(),
             Some(Hint::Crop(n)) => locale.format("hint.crop", &[("n", &(n))]),
             Some(Hint::Plant) => locale.text("hint.plant").into(),
+            Some(Hint::Sleep(true)) => locale.text("time.sleep").into(),
+            Some(Hint::Sleep(false)) => locale.format(
+                "time.lie",
+                &[("key", &keys.label(crate::Key::Lie, &locale))],
+            ),
+            Some(Hint::SetHome(current)) => locale.format(
+                if current {
+                    "map.clear_hint"
+                } else {
+                    "map.home_hint"
+                },
+                &[("key", &keys.label(crate::Key::Crouch, &locale))],
+            ),
+            Some(Hint::Hearth(state)) => {
+                use crate::game::camp::State;
+                match state {
+                    _ if session.stats.creative => locale.text("hint.camp_creative").into(),
+                    State::Cold => locale.text("hint.camp_cold").into(),
+                    State::Paused => locale.text("hint.camp_paused").into(),
+                    State::Burning(n) => locale.format("hint.camp_lit", &[("n", &n)]),
+                    State::Cooking(n, fuel) => {
+                        locale.format("hint.camp_cooks", &[("n", &n), ("fuel", &fuel)])
+                    }
+                    State::Ready(b) => {
+                        locale.format("hint.camp_ready", &[("item", &locale.text(b.name_key()))])
+                    }
+                }
+            }
             Some(Hint::Chest(n)) => locale.format("hint.chest", &[("n", &(n))]),
+            Some(Hint::Block(Block::ToolBench, _)) if !session.stats.creative => {
+                locale.text("craft.use_tools").into()
+            }
+            Some(Hint::Block(Block::Armorer, _)) if !session.stats.creative => {
+                locale.text("craft.use_armor").into()
+            }
             Some(Hint::Block(_, Some((i, n)))) => locale.format(
                 "hint.uses",
                 &[("tool", &(locale.text(&tool(i).key))), ("n", &(n))],
             ),
             Some(Hint::Block(Block::Bedrock, _)) => locale.text("hint.bedrock").into(),
+            Some(Hint::Block(Block::Grass, None)) if !session.stats.creative => {
+                locale.text("hint.soil").into()
+            }
+            Some(Hint::Block(b, None)) if !session.stats.creative && b.fruit().is_some() => {
+                locale.text("hint.berry_tool").into()
+            }
             Some(Hint::Block(b, None)) if !session.stats.can_mine(b) => locale.format(
                 "hint.requires",
                 &[
@@ -256,9 +326,6 @@ pub fn update(
                     ("key", &(keys.label(crate::Key::Bag, &locale))),
                 ],
             ),
-            Some(Hint::Block(b, None)) if !session.stats.creative && b.fruit().is_some() => {
-                locale.text("biome.pick").into()
-            }
             Some(Hint::Block(b, None)) if b.gather() => locale.text("hint.gather").into(),
             _ => String::new(),
         };

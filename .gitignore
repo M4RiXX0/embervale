@@ -12,6 +12,8 @@ __pycache__/
 /controls.ron
 /character.ron
 /language.ron
+/lan-id
+/lan-id.tmp*
 /portable.txt
 
 # Przerwane zapisy ustawień (src/paths.rs)

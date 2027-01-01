@@ -134,7 +134,7 @@ impl World {
                 } else if b.solid() {
                     return Some((cell, previous, b));
                 } else if gather {
-                    let size = b.bounds();
+                    let size = self.plant_size(cell, b);
                     let min = cell.as_vec3() + (Vec3::ONE - size) * Vec3::new(0.5, 0., 0.5);
                     let bounds = Hitbox {
                         min,

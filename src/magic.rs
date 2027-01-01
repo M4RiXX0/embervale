@@ -98,7 +98,7 @@ impl Spell {
         Color::srgb_u8(red, green, blue)
     }
 }
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize, Clone)]
 pub struct Magic {
     pub ward: f32,
     pub light: f32,
@@ -106,7 +106,7 @@ pub struct Magic {
     pub pulse: f32,
     bolt: Option<Bolt>,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Bolt {
     pos: Vec3,
     dir: Vec3,

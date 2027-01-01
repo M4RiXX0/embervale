@@ -21,7 +21,7 @@ pub fn contact_shadow(
     let foot = player.feet(tf);
     let start = (foot - Vec3::Y * 0.06).floor().as_ivec3();
     let mut ground: Option<f32> = None;
-    if !session.menu && !menu.hide_hud {
+    if !session.menu && (!menu.hide_hud || menu.perspective != crate::view::Perspective::Eyes) {
         for n in 0..=3 {
             world.solid_boxes(start - IVec3::Y * n, |shape| {
                 if foot.xz().cmpge(shape.min.xz()).all()
@@ -56,6 +56,7 @@ const FLIGHT: f32 = 16.;
 const FAST_FLIGHT: f32 = 40.;
 
 #[derive(Component, Default, Clone, serde::Serialize, serde::Deserialize)]
+#[require(Visibility)]
 pub struct Player {
     velocity: f32,
     grounded: bool,
@@ -106,7 +107,11 @@ enum Rest {
     Lying,
 }
 impl Player {
-    fn feet(&self, tf: &Transform) -> Vec3 {
+    pub fn lying(&self) -> bool {
+        self.grounded && self.rest == Rest::Lying
+    }
+
+    pub(crate) fn feet(&self, tf: &Transform) -> Vec3 {
         let forward = -(Quat::from_rotation_y(tf.rotation.to_euler(EulerRot::YXZ).0) * Vec3::Z);
         tf.translation
             - Vec3::Y * (EYE - self.lowering())
@@ -168,6 +173,10 @@ impl Player {
             && self.pitch.abs() <= 1.54
             && limits.contains(&self.velocity)
     }
+    pub(crate) fn turn(&mut self, delta: Vec2) {
+        self.yaw = (self.yaw - delta.x * 0.0025) % std::f32::consts::TAU;
+        self.pitch = (self.pitch - delta.y * 0.0025).clamp(-1.54, 1.54);
+    }
     pub fn rotation(&self) -> Quat {
         Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(self.pitch)
     }
@@ -175,15 +184,10 @@ impl Player {
 
 pub fn look(
     motion: Res<AccumulatedMouseMotion>,
-    options: Single<&CursorOptions>,
     mut player: Single<(&mut Transform, &mut Player)>,
 ) {
-    if options.visible {
-        return;
-    }
     let (transform, state) = &mut *player;
-    state.yaw -= motion.delta.x * 0.0025;
-    state.pitch = (state.pitch - motion.delta.y * 0.0025).clamp(-1.54, 1.54);
+    state.turn(motion.delta);
     transform.rotation = state.rotation();
 }
 
@@ -225,6 +229,72 @@ fn obstacles(world: &World, area: Hitbox, mut emit: impl FnMut(Hitbox)) {
             }
         }
     }
+}
+
+/// Keep the newcomer within sight of the original spawn. Prefer space
+/// behind it so that their initial view faces other arrivals.
+pub(crate) fn guest_spawn(world: &World, occupied: &[Vec3]) -> Vec3 {
+    let origin = world.spawn();
+    for (x, z) in [
+        (0, 4),
+        (1, 4),
+        (-1, 4),
+        (0, 3),
+        (2, 3),
+        (-2, 3),
+        (0, 2),
+        (2, 0),
+        (-2, 0),
+        (0, -3),
+    ] {
+        for dy in [0., 1., -1., 2., -2.] {
+            let eye = origin + Vec3::new(x as f32, dy, z as f32);
+            if occupied.iter().all(|p| p.distance_squared(eye) > 1.)
+                && !collides(world, eye, 0.)
+                && collides(world, eye - Vec3::Y * 0.1, 0.)
+                && !world.submerged(eye - Vec3::Y)
+                && !world.obstructed(eye, origin - eye)
+            {
+                return eye;
+            }
+        }
+    }
+    origin
+}
+
+/// Prefer the nearest open cell on the hearth's floor, then the adjacent
+/// levels. Reject partial logs, leaf canopies, water and blocked headroom.
+pub(crate) fn near_hearth(world: &World, hearth: IVec3) -> Option<Vec3> {
+    for dy in [0, 1, -1] {
+        for ring in [1i32, 2] {
+            for z in -ring..=ring {
+                for x in -ring..=ring {
+                    if x.abs().max(z.abs()) != ring {
+                        continue;
+                    }
+                    let Some(cell) = world.settings.canonical(hearth + IVec3::new(x, dy, z)) else {
+                        continue;
+                    };
+                    let floor = cell - IVec3::Y;
+                    let supported = world.block(floor).is_some_and(|b| {
+                        b.solid()
+                            && !b.leaf()
+                            && !b.fallen()
+                            && b != crate::Block::Hearth
+                            && !world.shaped(floor, b)
+                    });
+                    let eye = cell.as_vec3() + Vec3::new(0.5, EYE + 0.03, 0.5);
+                    if supported
+                        && !world.submerged(cell.as_vec3() + 0.5)
+                        && !collides(world, eye, 0.)
+                    {
+                        return Some(eye);
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 pub fn collides(world: &World, eye: Vec3, lowering: f32) -> bool {
@@ -284,15 +354,11 @@ pub fn movement(
     (controls, time): (Res<Controls>, Res<Time>),
     mut nearby: Local<Vec<Hitbox>>,
     keys: Res<ButtonInput<KeyCode>>,
-    options: Single<&CursorOptions>,
     world: Res<World>,
     mut session: ResMut<Session>,
     mut player: Single<(&mut Transform, &mut Player)>,
 ) {
     let (transform, state) = &mut *player;
-    if options.visible {
-        return;
-    }
     let look = crate::avatar::Look {
         race: session.stats.race,
         ..default()
@@ -471,8 +537,15 @@ pub fn movement(
         }
     }
     world.settings.cross(&mut transform.translation);
+    if session.navigation.grave.is_some() {
+        session
+            .navigation
+            .check_return(world.settings, transform.translation);
+    }
     if transform.translation.y < MIN_Y as f32 || session.stats.hp == 0 {
-        transform.translation = world.spawn();
+        transform.translation = session
+            .navigation
+            .record_death(&world, transform.translation);
         **state = Player::default();
         transform.rotation = Quat::IDENTITY;
         session.stats.restore();
@@ -515,7 +588,11 @@ pub fn pose_body(
     camera: Single<(&Transform, &Player), OutsideAvatar>,
     mut arms: Query<ArmPose<'_>, Without<Body>>,
     time: Res<Time>,
-    (session, menu): (Res<Session>, Res<crate::menu::Menu>),
+    (session, menu, lens): (
+        Res<Session>,
+        Res<crate::menu::Menu>,
+        Query<&crate::view::Lens>,
+    ),
     cursor: Single<&CursorOptions>,
     mut gait: Local<Gait>,
     mut parts: Query<(&Body, &mut Transform, &mut Visibility)>,
@@ -543,9 +620,6 @@ pub fn pose_body(
             );
         }
     }
-    let hip = look.legs() * UNIT;
-    let forward = facing * Vec3::Z;
-    let feet = player.feet(tf);
     let swing = gait.swing * gait.phase.sin();
     let stride = swing.y;
     let lateral = swing.x * 0.22;
@@ -578,45 +652,96 @@ pub fn pose_body(
             tr.rotation = relaxed.slerp(paddle, swim.blend);
         }
     }
+    let first = lens
+        .single()
+        .ok()
+        .is_none_or(|lens| lens.active == crate::view::Perspective::Eyes);
     for (part, mut tr, mut visibility) in &mut parts {
-        visibility.set_if_neq(if session.menu || menu.hide_hud {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        });
+        visibility.set_if_neq(
+            if session.menu || (first && (menu.hide_hud || *part == Body::Head)) {
+                Visibility::Hidden
+            } else {
+                Visibility::Inherited
+            },
+        );
         if session.menu {
             continue;
         }
-        let side = match *part {
-            Body::Torso => 0.,
-            Body::Thigh(side) | Body::Shin(side) => side as f32,
-        };
-        let (height, angle, stance, bend) = match player.rest {
-            Rest::Lying => (0.2, -std::f32::consts::FRAC_PI_2, 0., 0.),
-            Rest::Sitting => (0.13, -side.abs() * std::f32::consts::FRAC_PI_2, 0., 0.),
-            Rest::None => {
-                let height = (hip - player.pose_drop()).max(0.1);
-                // Equal-length segments project to hip * cos(bend). Lift only
-                // the recovering foot while the supporting leg stays extended.
-                let recovery = (-side * gait.swing.y * gait.phase.cos()).max(0.);
-                let bend = (height / hip).acos() + recovery * 0.55;
-                (height, side * stride, side * (0.085 + lateral), bend)
-            }
-        };
-        // Lean from the shoulders, keeping the head clear of the camera.
-        let kick = side * (swim.phase * 2.).sin() * swim.blend;
-        let angle = angle + lean + kick * 0.32;
-        let bend = bend + kick.max(0.) * 0.29;
-        let pivot = feet
-            + Vec3::Y * height
-            + forward
-                * if player.rest == Rest::Lying {
-                    1.05
-                } else {
-                    -0.61 * lean.sin()
-                };
-        let base = facing * Quat::from_rotation_z(stance) * Quat::from_rotation_x(angle);
-        *tr = body_transform(*part, pivot, base, hip, bend);
+        *tr = part_pose(*part, look, tf, player, &gait);
+    }
+}
+
+pub(crate) fn part_pose(
+    part: Body,
+    look: crate::avatar::Look,
+    tf: &Transform,
+    player: &Player,
+    gait: &Gait,
+) -> Transform {
+    let facing =
+        Quat::from_rotation_y(tf.rotation.to_euler(EulerRot::YXZ).0 + std::f32::consts::PI);
+    let hip = look.legs() * UNIT;
+    let forward = facing * Vec3::Z;
+    let feet = player.feet(tf);
+    let swing = gait.swing * gait.phase.sin();
+    let stride = swing.y;
+    let lateral = swing.x * 0.22;
+    let swim = player.swim;
+    let lean = swim.blend * (0.08 + 0.42 * swim.power());
+    let side = match part {
+        Body::Head | Body::Torso => 0.,
+        Body::Thigh(side) | Body::Shin(side) => side as f32,
+    };
+    let (height, angle, stance, bend) = match player.rest {
+        Rest::Lying => (0.2, -std::f32::consts::FRAC_PI_2, 0., 0.),
+        Rest::Sitting => (0.13, -side.abs() * std::f32::consts::FRAC_PI_2, 0., 0.),
+        Rest::None => {
+            let height = (hip - player.pose_drop()).max(0.1);
+            // Equal-length segments project to hip * cos(bend). Lift only
+            // the recovering foot while the supporting leg stays extended.
+            let recovery = (-side * gait.swing.y * gait.phase.cos()).max(0.);
+            let bend = (height / hip).acos() + recovery * 0.55;
+            (height, side * stride, side * (0.085 + lateral), bend)
+        }
+    };
+    // Lean from the shoulders, keeping the head clear of the camera.
+    let kick = side * (swim.phase * 2.).sin() * swim.blend;
+    let angle = angle + lean + kick * 0.32;
+    let bend = bend + kick.max(0.) * 0.29;
+    let pivot = feet
+        + Vec3::Y * height
+        + forward
+            * if player.rest == Rest::Lying {
+                1.05
+            } else {
+                -0.61 * lean.sin()
+            };
+    let base = facing * Quat::from_rotation_z(stance) * Quat::from_rotation_x(angle);
+    let mut tr = body_transform(part, pivot, base, hip, bend);
+    if part == Body::Head {
+        let pitch = tf.rotation.to_euler(EulerRot::YXZ).1;
+        tr.rotation *= Quat::from_rotation_x((-0.75 * pitch - 0.6 * lean).clamp(-0.88, 0.82));
+    }
+    tr
+}
+impl Gait {
+    pub(crate) fn follow(&mut self, tf: &Transform, p: &Player, dt: f32) {
+        let previous = self
+            .previous
+            .replace(tf.translation)
+            .unwrap_or(tf.translation);
+        let facing = Quat::from_rotation_y(p.yaw + std::f32::consts::PI);
+        self.step(
+            facing.inverse() * (tf.translation - previous),
+            dt,
+            p.grounded && !p.flying && p.rest == Rest::None,
+            p.crouched,
+        );
+    }
+    pub(crate) fn arm(&self, side: crate::avatar::Arm) -> Quat {
+        let d = side.side();
+        Quat::from_rotation_z(d * (0.21 + 0.014 * self.breath.sin()))
+            * Quat::from_rotation_x(-0.56 * d * self.swing.y * self.phase.sin() - 0.12)
     }
 }
 
@@ -624,6 +749,7 @@ fn body_transform(part: Body, pivot: Vec3, base: Quat, hip: f32, bend: f32) -> T
     let thigh = base * Quat::from_rotation_x(-bend);
     let half = Vec3::Y * (hip * 0.5);
     let (rotation, offset) = match part {
+        Body::Head => (base, -(base * Vec3::Y) * (14. * UNIT)),
         Body::Torso => (base, base * (half * 2.)),
         Body::Thigh(_) => (thigh, thigh * (half * 2.)),
         Body::Shin(_) => {

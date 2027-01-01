@@ -45,7 +45,7 @@ fn fields(mut text: &str) -> Option<Vec<&str>> {
     result.sort_unstable();
     (!text.contains('}')).then_some(result)
 }
-#[derive(Resource)]
+#[derive(Resource, Clone)]
 pub struct Locale {
     pub language: Language,
     strings: Catalog,
@@ -58,7 +58,14 @@ impl Locale {
             .unwrap_or_default();
         Self::read(language)
     }
-    fn read(language: Language) -> Self {
+    pub(crate) fn cached(language: Language) -> Self {
+        use std::sync::OnceLock;
+        static CATALOGS: [OnceLock<Locale>; 2] = [const { OnceLock::new() }; 2];
+        CATALOGS[language as usize]
+            .get_or_init(|| Self::read(language))
+            .clone()
+    }
+    pub(crate) fn read(language: Language) -> Self {
         let path = paths::assets().join("i18n").join(language.file());
         let mut locale = Self::bundled(language);
         match crate::paths::read_config(&path)

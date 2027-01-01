@@ -13,6 +13,14 @@ pub enum Race {
     HalfDusk,
 }
 use Race::*;
+const FLEECE: u32 = 0xffe6bc;
+fn armor_color(layer: Layer) -> u32 {
+    match layer {
+        Layer::Leather => 0xa65534,
+        Layer::Iron => IRON,
+        _ => 0x976039,
+    }
+}
 mod head;
 mod wildlife;
 pub(crate) use wildlife::{animal, firefly};
@@ -153,12 +161,15 @@ impl Look {
     }
     fn decode(text: &str) -> Option<Self> {
         let v: Self = ron::from_str(text).ok()?;
-        (v.colors.iter().all(|&i| i < 6)
+        v.valid().then_some(v)
+    }
+    pub(crate) fn valid(self) -> bool {
+        let v = self;
+        v.colors.iter().all(|&i| i < 6)
             && v.styles
                 .iter()
                 .zip(FEATURES)
-                .all(|(&i, (_, choices))| i < choices.len()))
-        .then_some(v)
+                .all(|(&i, (_, choices))| i < choices.len())
     }
     pub fn load() -> Self {
         crate::paths::read_config(crate::paths::data().join("character.ron"))
@@ -192,6 +203,7 @@ impl Arm {
 }
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub enum Body {
+    Head,
     Torso,
     Thigh(i8),
     Shin(i8),
@@ -421,10 +433,15 @@ impl Look {
             atlas: Some(atlas),
         };
 
+        if part == Part::Body(Body::Head) {
+            self.head(self.helmet(gear), |surface, rgb, pos, size| {
+                m.textured(surface, rgb, pos, size)
+            });
+            return m.mesh.unwrap();
+        }
         let female = self.sex == Sex::Female;
         let [_, shirt, pants, shoes] = gear.clothes;
-        let plate =
-            |i: usize| gear.outer[i].map(|l| if l == Layer::Iron { IRON } else { 0x976039 });
+        let plate = |i: usize| gear.outer[i].map(armor_color);
         let outfit = |i: usize| Surface::Gear(gear.outer[i].unwrap_or(Layer::Cloth), i);
         let (width, leg) = self.dimensions();
         let w = width - if female { 0.5 } else { 0. };
@@ -460,7 +477,15 @@ impl Look {
                 }
                 if let Some(c) = plate(1) {
                     m.textured(outfit(1), c, [x, y + 7.5, z], [arm + 0.75, 3.5, 4.75]);
-                    m.add(shadow(c), [x, y + 5.75, z], [arm + 1., 0.5, 5.]);
+                    m.add(
+                        if gear.outer[1] == Some(Layer::Leather) {
+                            FLEECE
+                        } else {
+                            shadow(c)
+                        },
+                        [x, y + 5.75, z],
+                        [arm + 1., 0.5, 5.],
+                    );
                     m.add(
                         GOLD,
                         [x + side * arm * 0.34, y + 6.5, z + 2.375],
@@ -625,12 +650,40 @@ impl Look {
                     );
                 }
             }
-            for j in 0..3 {
-                m.add(
-                    BOOT,
-                    [0., leg + 3.4 + j as f32 * 1.8, 2.72],
-                    [w, 0.18, 0.14],
-                );
+            if gear.outer[1] == Some(Layer::Leather) {
+                for side in [-1., 1.] {
+                    m.add(
+                        FLEECE,
+                        [side * w * 0.32, leg + 9.61, 0.],
+                        [w * 0.49, 1.125, 5.75],
+                    );
+                    m.add(
+                        0xd7ae7f,
+                        [side * w * 0.23, leg + 8.94, 2.77],
+                        [w * 0.286, 0.8, 0.55],
+                    );
+                    m.add(
+                        FLEECE,
+                        [side * w * 0.18, leg + 8.61, 2.87],
+                        [w * 0.18, 0.5, 0.52],
+                    );
+                }
+                m.add(BOOT, [0., leg + 5.88, 2.71], [1.875, 3.55, 0.34]);
+                for i in 0..3 {
+                    m.add(
+                        0xf8c786,
+                        [0., leg + 4.75 + i as f32, 2.95],
+                        [1.52, 0.36, 0.22],
+                    );
+                }
+            } else {
+                for j in 0..3 {
+                    m.add(
+                        BOOT,
+                        [0., leg + 3.4 + j as f32 * 1.8, 2.72],
+                        [w, 0.18, 0.14],
+                    );
+                }
             }
         }
         if shirt || plate(1).is_some() {

@@ -42,6 +42,39 @@ impl Caves {
         }
     }
 
+    /// With no player edits, solid-to-air transitions identify individual
+    /// faces in 64 layers at once. Stop before any surface or cliff cells.
+    pub fn walls(&self, sides: [&Air; 4], ceiling: i32, mut emit: impl FnMut(i32, usize)) {
+        for (i, &open) in self.air.iter().enumerate() {
+            let base = MIN_Y + 64 * i as i32;
+            let count = ceiling - base;
+            if count <= 0 {
+                break;
+            }
+            let solid = !open & (u64::MAX >> (64 - count.min(64)));
+            if solid == 0 {
+                continue;
+            }
+            let mut up = open >> 1;
+            let mut down = open << 1;
+            if i + 1 < WORDS {
+                up |= self.air[i + 1] << 63;
+            }
+            if i > 0 {
+                down |= self.air[i - 1] >> 63;
+            }
+            // Same order as mesh::FACES (+X, -X, +Y, -Y, +Z, -Z).
+            let air = [sides[0][i], sides[1][i], up, down, sides[2][i], sides[3][i]];
+            for (face, bits) in air.into_iter().enumerate() {
+                let mut visible = bits & solid;
+                while visible != 0 {
+                    emit(base + visible.trailing_zeros() as i32, face);
+                    visible &= visible - 1;
+                }
+            }
+        }
+    }
+
     /// Emit solid candidates bordering the union of adjoining voids. Scanning
     /// set bits avoids sorting duplicate wall cells and testing buried rock.
     pub fn faces(&self, sides: Air, out: &mut Vec<i32>) {
@@ -110,7 +143,7 @@ impl World {
     }
 
     pub(super) fn carve(&self, c: &mut Column, seed: u32, p: IVec2) {
-        if self.generator != Generator::Highlands {
+        if !self.generator.highlands() {
             return;
         }
         c.caves.has_bedrock = true;

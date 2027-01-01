@@ -100,24 +100,23 @@ impl Session {
             }
             animals.remove(target.index);
         } else {
+            let busy = animals.iter().any(|a| a.charge > 0 || a.recovering());
             let a = &mut animals[target.index];
             a.hp -= damage;
             a.flash = 2;
-            if a.species.profile().damage > 0 && target.hp == target.max && a.charge == 0 {
-                a.charge = WINDUP_TICKS + RUSH_TICKS;
+            if a.species.profile().damage > 0 && target.hp == target.max && !busy {
+                a.charge = a.species.ready();
                 warning = true;
             }
         }
         for a in animals.iter_mut().filter(|a| a.group == group) {
-            a.flee = 15;
+            if !a.species.predator() {
+                a.flee = 15;
+            }
             a.pause = 0;
         }
         if warning {
-            self.notify(if target.species == Species::Chamois {
-                "reward.chamois_warning"
-            } else {
-                "reward.warning"
-            });
+            self.notify(target.species.warning());
         } else if damage >= target.hp && !self.stats.creative {
             let xp = self.stats.practice(
                 crate::game::Discipline::Combat,
@@ -213,21 +212,21 @@ mod tests {
         wildlife
             .animals
             .push(Animal::new(Species::Chamois, 1, p, 0));
-        assert!(!wildlife.challenge(&w, eye, false));
+        assert!(wildlife.challenge(&w, eye, false).is_none());
         wildlife.animals.push(Animal::new(Species::Boar, 2, p, 0));
-        assert!(!wildlife.challenge(&w, eye, true));
-        assert!(!wildlife.challenge(&w, eye + 5. * Vec3::Z, false));
+        assert!(wildlife.challenge(&w, eye, true).is_none());
+        assert!(wildlife.challenge(&w, eye + 5. * Vec3::Z, false).is_none());
         let wall = p + IVec3::Z;
         w.set(wall, Some(Block::Bricks));
         w.set(wall + IVec3::Y, Some(Block::Bricks));
-        assert!(!wildlife.challenge(&w, eye, false));
+        assert!(wildlife.challenge(&w, eye, false).is_none());
         w.set(wall, None);
         w.set(wall + IVec3::Y, None);
-        assert!(wildlife.challenge(&w, eye, false));
-        assert!(!wildlife.challenge(&w, eye, false));
+        assert_eq!(wildlife.challenge(&w, eye, false), Some("reward.warning"));
+        assert!(wildlife.challenge(&w, eye, false).is_none());
         assert_eq!(wildlife.animals[1].charge, WINDUP_TICKS + RUSH_TICKS);
         wildlife.animals[1].charge = 0;
-        assert!(!wildlife.challenge(&w, eye, false));
+        assert!(wildlife.challenge(&w, eye, false).is_none());
     }
 
     #[test]
@@ -409,7 +408,11 @@ mod tests {
             assert_eq!(s.encounter.wildlife.animals.len(), 1, "{species:?}");
             assert_eq!(s.stats.xp, 0);
             let reward = species.profile().combat_xp;
-            assert!((1..=8).contains(&reward));
+            assert!((1..=26).contains(&reward));
+            assert_eq!(
+                reward > Species::Boar.profile().combat_xp,
+                species.predator()
+            );
             let hits = species.profile().hp.div_ceil(4);
             for _ in 1..hits {
                 swing(&mut s, &w, &cam);
@@ -462,6 +465,8 @@ mod tests {
                 Species::Pheasant => (PheasantMeat, Feather),
                 Species::Hare => (HareMeat, HarePelt),
                 Species::Boar => (BoarMeat, BoarHide),
+                Species::Wolf => (WolfMeat, WolfPelt),
+                Species::Bear => (BearMeat, BearHide),
                 Species::Chamois => (ChamoisMeat, ChamoisHide),
                 Species::Deer => (Venison, DeerHide),
                 Species::Perch => (RawPerch, Scales),
