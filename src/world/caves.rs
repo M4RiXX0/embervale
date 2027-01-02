@@ -14,7 +14,6 @@ pub(super) type Air = [u64; WORDS];
 
 #[derive(Default)]
 pub(super) struct Caves {
-    pub has_bedrock: bool,
     pub air: Air,
 }
 impl Caves {
@@ -143,10 +142,6 @@ impl World {
     }
 
     pub(super) fn carve(&self, c: &mut Column, seed: u32, p: IVec2) {
-        if !self.generator.highlands() {
-            return;
-        }
-        c.caves.has_bedrock = true;
         let h = c.height.unwrap();
         // Keep water beds sealed and preserve foundations in the starting meadow.
         let roof = h - if h < 1 || p.as_vec2().length_squared() <= 55. * 55. {
@@ -164,7 +159,13 @@ impl World {
         }
         // Each layer has its own winding fault, broken up by side chambers.
         // Overlapping runs form junctions with the descending galleries.
+        let ceiling = roof.min(h - 5);
         for (i, bed) in BEDS.into_iter().enumerate() {
+            // At most 12 blocks of vertical displacement plus a 3.17-block
+            // arch. Skip whole layers above the deep ocean floor.
+            if bed - 16 >= ceiling {
+                continue;
+            }
             let salt = 5110 + i as u32 * 37;
             let fault = self.noise(seed, p, 37, salt).abs();
             if fault > 0.17 {
@@ -179,7 +180,7 @@ impl World {
             let level = bed as f32 + 10. * self.noise(seed, p, 42, salt + 2) + 2. * room;
             let bottom = (level - arch).round() as i32;
             let top = (level + arch * 1.85 + 1.).round() as i32;
-            c.caves.open(bottom, top.min(roof.min(h - 5)));
+            c.caves.open(bottom, top.min(ceiling));
         }
     }
 }

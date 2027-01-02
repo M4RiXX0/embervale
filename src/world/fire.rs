@@ -1,23 +1,10 @@
 //! Cold fire pits are part of the ordinary terrain mesh, including when
 //! dropped or held. Their inventory icons use the same cuts of stone and wood.
-use super::{Block, Hitbox, Tile};
+use super::{Block, Tile};
+#[cfg(test)]
 use bevy::prelude::*;
 
-pub(crate) struct Part {
-    pub bounds: Hitbox,
-    pub tile: Tile,
-    pub tint: [u8; 3],
-    end: Option<usize>,
-}
-impl Part {
-    pub fn face(&self, axis: usize) -> Tile {
-        if self.end == Some(axis) {
-            Tile::LogTop
-        } else {
-            self.tile
-        }
-    }
-}
+use super::pieces::Part;
 
 pub fn height(fire: Block) -> f32 {
     if fire == Block::Campfire {
@@ -30,16 +17,7 @@ pub fn height(fire: Block) -> f32 {
 pub fn pieces(fire: Block, mut emit: impl FnMut(Part)) {
     use Tile::*;
     let mut add = |min: [u8; 3], max: [u8; 3], tile, tint, end| {
-        let local = |p: [u8; 3]| Vec3::from_array(p.map(|n| n as f32 / 32.));
-        emit(Part {
-            bounds: Hitbox {
-                min: local(min),
-                max: local(max),
-            },
-            tile,
-            tint,
-            end,
-        });
+        emit(Part::grid::<32>(min, max, tile, tint, end));
     };
     let white = [255; 3];
     let iron = [110, 110, 125];

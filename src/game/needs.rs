@@ -137,9 +137,6 @@ impl Stats {
         }
         let mp = self.mana.0;
         self.regenerate(dt);
-        if self.legacy_terrain {
-            return;
-        }
         let b = balance();
         let recovered = (self.mana.0 - mp).max(0.);
         let max_hp = self.pools().hp;

@@ -1,0 +1,8 @@
+// Sunrise in game minutes from midnight at the beginning of each season.
+// Foliage is a linear RGB multiplier for the green channel, followed by frost.
+(
+    spring: (sunrise: 360, growth: 1.0, foliage: (0.16, 0.79, 0.085, 0.0)),
+    summer: (sunrise: 300, growth: 1.2, foliage: (0.09, 0.65, 0.07, 0.0)),
+    autumn: (sunrise: 360, growth: 0.9, foliage: (0.78, 0.41, 0.055, 0.0)),
+    winter: (sunrise: 420, growth: 0.6, foliage: (0.27, 0.51, 0.37, 0.90)),
+)

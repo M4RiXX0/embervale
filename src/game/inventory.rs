@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     i18n::Locale,
-    pack::{LIMIT, SLOTS, Stack, WIDTH},
+    pack::{CHEST_START, Chest, LIMIT, Stack, WIDTH},
     world::Block,
 };
 use bevy::prelude::*;
@@ -26,7 +26,7 @@ pub(crate) enum Order {
 /// Use the same reach and canonical cell on the client and the authority.
 pub(crate) fn focused(world: &crate::world::World, tf: &Transform) -> Option<(IVec3, Block)> {
     let (pos, _, block) = world.target(tf.translation, *tf.forward(), 6.)?;
-    Some((world.settings.canonical(pos)?, block))
+    Some((world.fixture_root(pos, block)?, block))
 }
 
 impl Order {
@@ -38,13 +38,18 @@ impl Order {
         locale: &Locale,
     ) {
         let target = focused(world, tf);
-        let chest = target.and_then(|(p, b)| (b == Block::Chest).then_some(p));
+        let chest = target.filter(|(_, b)| b.chest());
         match self {
             Self::Item(i, right, quick, picked, pos) => {
-                let valid =
-                    |id: usize| id < EQUIP + 8 && (!(SLOTS..EQUIP).contains(&id) || pos.is_some());
+                let container = chest.filter(|(p, _)| Some(*p) == pos);
+                let chest_size = container.map_or(0, |(_, b)| Chest::new(b).capacity());
+                let valid = |id: usize| {
+                    id < s.stats.pack.capacity()
+                        || (CHEST_START..CHEST_START + chest_size).contains(&id)
+                        || (EQUIP..EQUIP + 9).contains(&id)
+                };
                 if !valid(i)
-                    || pos.is_some() && pos != chest
+                    || pos.is_some() && container.is_none()
                     || match picked {
                         Some(Pick::Catalog(b)) => !s.stats.creative || !b.catalog(),
                         Some(Pick::Source(from, n)) => !valid(from) || n == 0 || n > LIMIT,
@@ -53,11 +58,17 @@ impl Order {
                 {
                     return;
                 }
+                if let Some((p, b)) = container {
+                    s.chests.entry(p).or_insert_with(|| Chest::new(b));
+                }
                 let mut menu = Selection { picked, chest: pos };
                 menu.item(s, i, right, quick);
             }
-            Self::Chest(p, op) if chest == Some(p) => {
-                let c = s.chests.entry(p).or_default();
+            Self::Chest(p, op) => {
+                let Some((_, b)) = chest.filter(|(hit, _)| *hit == p) else {
+                    return;
+                };
+                let c = s.chests.entry(p).or_insert_with(|| Chest::new(b));
                 if let Some(deposit) = op {
                     c.store(&mut s.stats.pack, deposit)
                 } else {
@@ -120,7 +131,7 @@ impl Order {
 }
 
 // Equipment occupies virtual cells outside both pack and chest ranges.
-pub(crate) const EQUIP: usize = SLOTS + 3 * WIDTH;
+pub(crate) const EQUIP: usize = CHEST_START * 2;
 
 #[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Pick {
@@ -134,12 +145,12 @@ pub(crate) struct Selection {
 }
 impl Selection {
     pub(crate) fn stack(&self, s: &Session, i: usize) -> Option<Stack> {
-        if i < SLOTS {
+        if i < CHEST_START {
             return s.stats.pack.get(i);
         }
         if i >= EQUIP {
             return Some(Stack {
-                block: s.stats.gear.equipped(i - EQUIP)?,
+                block: s.stats.equipped(i - EQUIP)?,
                 count: 1,
                 condition: None,
             });
@@ -148,7 +159,7 @@ impl Selection {
             .get(&self.chest?)?
             .0
             .as_flattened()
-            .get(i - SLOTS)
+            .get(i - CHEST_START)
             .copied()
             .flatten()
     }
@@ -158,9 +169,11 @@ impl Selection {
         if i >= EQUIP {
             let slot = i - EQUIP;
             let result = match self.picked.take() {
-                Some(Pick::Source(from, _)) if from < SLOTS => s.stats.equip(slot, Some(from)),
+                Some(Pick::Source(from, _)) if from < CHEST_START => {
+                    s.stats.equip(slot, Some(from))
+                }
                 None if quick || right => s.stats.equip(slot, None),
-                None if s.stats.gear.equipped(slot).is_some() => {
+                None if s.stats.equipped(slot).is_some() => {
                     self.picked = Some(Pick::Source(i, 1));
                     Ok(())
                 }
@@ -176,7 +189,7 @@ impl Selection {
             && from >= EQUIP
         {
             self.picked = None;
-            if i < SLOTS
+            if i < CHEST_START
                 && let Err(key) = s.stats.equip(from - EQUIP, Some(i))
             {
                 s.notify(key);
@@ -188,8 +201,8 @@ impl Selection {
             if let Some(pos) = self.chest {
                 s.chests.entry(pos).or_default().quick(&mut s.stats.pack, i);
             } else {
-                if let Some((l, k)) = s.stats.at(i).and_then(Block::garment) {
-                    if let Err(key) = s.stats.equip(l.slot(k), Some(i)) {
+                if let Some(slot) = s.stats.at(i).and_then(Block::equipment_slot) {
+                    if let Err(key) = s.stats.equip(slot, Some(i)) {
                         s.notify(key);
                     }
                 } else {
@@ -215,12 +228,16 @@ impl Selection {
                     ));
                 }
             }
-            Some(Pick::Catalog(block)) if s.stats.creative && i < SLOTS => s.stats.pack.set(
+            Some(Pick::Catalog(block)) if s.stats.creative && i < CHEST_START => s.stats.pack.set(
                 i,
                 Some(Stack {
                     condition: None,
                     block,
-                    count: if right { 1 } else { LIMIT },
+                    count: if right || !block.stackable() {
+                        1
+                    } else {
+                        LIMIT
+                    },
                 }),
             ),
             Some(Pick::Catalog(_)) => {}
@@ -298,7 +315,7 @@ mod tests {
             assert_eq!(s.stats.at(0), Some(b));
             assert!(s.stats.pack.valid());
         }
-        assert_eq!(count, 51);
+        assert_eq!(count, 60);
     }
     #[test]
     fn survival_cannot_spawn_catalog_items() {

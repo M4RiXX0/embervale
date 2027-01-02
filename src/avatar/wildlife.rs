@@ -2,29 +2,31 @@
 //! the muzzle faces +Z. One mesh per animal, including markings and hooves.
 use super::*;
 use crate::life::{Pose, Species};
+mod paint;
 mod predators;
+use paint::{Paint, Painted};
 
 pub(crate) fn firefly() -> Mesh {
-    let mut m = Model::default();
-    m.add(0xffed56, [0., 0., -0.027], [0.051, 0.048, 0.065]);
-    m.add(0x513b36, [0., 0., 0.023], [0.037, 0.038, 0.044]);
+    let mut m = Painted::default();
+    m.add(Paint::Glow, [0., 0., -0.027], [0.051, 0.048, 0.065]);
+    m.add(Paint::Shell, [0., 0., 0.023], [0.037, 0.038, 0.044]);
     for s in [-1., 1.] {
-        m.add(0xafffe3, [s * 0.034, 0.019, 0.01], [0.047, 0.009, 0.033]);
+        m.add(Paint::Wing, [s * 0.034, 0.019, 0.01], [0.047, 0.009, 0.033]);
     }
-    m.mesh.unwrap()
+    m.finish()
 }
 
 fn fish(perch: bool, frame: Pose) -> Mesh {
-    let mut m = Model::default();
+    let mut m = Painted::default();
     let (back, side, fin) = if perch {
-        (0x324831, 0xa9b54d, 0xf16c29)
+        (Paint::PerchBack, Paint::Coat, Paint::Fin)
     } else {
-        (0x1d526e, 0x93d9ed, 0x4ea2c7)
+        (Paint::SeaBack, Paint::Coat, Paint::SeaFin)
     };
     let flick = frame.phase().sin();
     m.add(side, [0., 0.5, 0.], [0.14, 0.15, 0.42]);
     m.add(back, [0., 0.575, 0.], [0.125, 0.05, 0.41]);
-    m.add(0xffedc5, [0., 0.432, 0.], [0.12, 0.033, 0.35]);
+    m.add(Paint::Belly, [0., 0.432, 0.], [0.12, 0.033, 0.35]);
     m.add(side, [0., 0.51, 0.226], [0.11, 0.104, 0.071]);
     // Stepped dorsal rays, lateral line and two lobes of the caudal fin.
     for (i, h) in [0.03, 0.06, 0.08, 0.09, 0.05].into_iter().enumerate() {
@@ -35,7 +37,7 @@ fn fish(perch: bool, frame: Pose) -> Mesh {
             [0.02, h, 0.034],
         );
     }
-    m.add(0x273342, [0., 0.479, 0.264], [0.086, 0.016, 0.016]);
+    m.add(Paint::Gill, [0., 0.479, 0.264], [0.086, 0.016, 0.016]);
     m.add(side, [0.025 * flick, 0.5, -0.249], [0.074, 0.095, 0.13]);
     for s in [-1., 1.] {
         m.add(
@@ -44,11 +46,30 @@ fn fish(perch: bool, frame: Pose) -> Mesh {
             [0.04, 0.082, 0.082],
         );
         m.add(fin, [0.081 * s, 0.454, 0.07], [0.044, 0.034, 0.076]);
-        m.add(0xffde81, [s * 0.072, 0.525, 0.16], [0.012, 0.055, 0.052]);
-        m.add(0x101e29, [s * 0.078, 0.525, 0.164], [0.01, 0.033, 0.031]);
-        m.add(0xd0e6c6, [s * 0.071, 0.474, -0.044], [0.014, 0.016, 0.30]);
+        m.add(
+            Paint::EyeRing,
+            [s * 0.072, 0.525, 0.16],
+            [0.012, 0.055, 0.052],
+        );
+        m.add(
+            Paint::FishEye,
+            [s * 0.078, 0.525, 0.164],
+            [0.01, 0.033, 0.031],
+        );
+        m.add(
+            Paint::Stripe,
+            [s * 0.071, 0.474, -0.044],
+            [0.014, 0.016, 0.30],
+        );
         m.add(back, [s * 0.072, 0.511, 0.103], [0.016, 0.092, 0.019]);
-        m.add(0xffffcc, [s * 0.087, 0.538, 0.17], [0.01, 0.014, 0.014]);
+        // Flared gill covers with a narrow reflective edge.
+        m.add(side, [s * 0.075, 0.506, 0.112], [0.023, 0.115, 0.072]);
+        m.add(
+            Paint::Stripe,
+            [s * 0.086, 0.502, 0.095],
+            [0.015, 0.082, 0.015],
+        );
+        m.add(Paint::Shine, [s * 0.087, 0.538, 0.17], [0.01, 0.014, 0.014]);
         m.add(
             fin,
             [flick * 0.074, 0.5 + s * 0.085, -0.38],
@@ -60,11 +81,11 @@ fn fish(perch: bool, frame: Pose) -> Mesh {
             }
         }
     }
-    m.mesh.unwrap()
+    m.finish()
 }
 
 fn pheasant(frame: Pose) -> Mesh {
-    let mut m = Model::default();
+    let mut m = Painted::default();
     let body = Species::Pheasant.body(frame).unwrap();
     let phase = frame.phase();
     let spread = if matches!(frame, Pose::Flutter(_)) {
@@ -75,41 +96,44 @@ fn pheasant(frame: Pose) -> Mesh {
     let chest = body.belly + body.depth * 0.5;
     let neck = Vec3::new(0., chest, 0.12);
     let face = body.face;
-    let green = 0x126258;
-    let copper = 0xb85121;
-    let gold = 0xefab4a;
-    let ink = 0x331f2f;
+    let green = Paint::Emerald;
+    let copper = Paint::Coat;
+    let gold = Paint::Gold;
+    let ink = Paint::Ink;
     m.add(
         copper,
         [0., chest, 0.],
         [body.width, body.depth * 0.8, body.length],
     );
-    m.add(0x743338, [0., chest, -0.01], [0.2, body.depth, 0.32]);
-    m.add(0xf28639, [0., chest, 0.17], [0.19, 0.17, 0.11]);
+    m.add(Paint::Chest, [0., chest, -0.01], [0.2, body.depth, 0.32]);
+    m.add(Paint::Breast, [0., chest, 0.17], [0.19, 0.17, 0.11]);
     // The white collar follows the neck down when the bird pecks.
-    for (i, c) in [copper, 0xffefd4, green, green].into_iter().enumerate() {
+    for (i, c) in [copper, Paint::Collar, green, green]
+        .into_iter()
+        .enumerate()
+    {
         let p = neck.lerp(face, (i as f32 + 0.5) * 0.25);
         m.add(c, p.to_array(), [0.128, 0.095, 0.13]);
     }
     m.add(green, face.to_array(), [body.head, 0.16, 0.18]);
     m.add(
-        0xe4b972,
+        Paint::Beak,
         [0., face.y - 0.024, face.z + 0.11],
         [0.085, 0.055, 0.08],
     );
     m.add(
-        0xffda8b,
+        Paint::Tip,
         [0., face.y - 0.034, face.z + 0.158],
         [0.05, 0.031, 0.045],
     );
     for s in [-1., 1.] {
         m.add(
-            0xc5202d,
+            Paint::Wattle,
             [s * 0.082, face.y, face.z + 0.018],
             [0.035, 0.092, 0.132],
         );
         m.add(
-            0xc5202d,
+            Paint::Wattle,
             [s * 0.060, face.y, face.z + 0.09],
             [0.066, 0.09, 0.02],
         );
@@ -119,19 +143,19 @@ fn pheasant(frame: Pose) -> Mesh {
             [0.04, 0.051, 0.049],
         );
         m.add(
-            0xffedb5,
+            Paint::Iris,
             [s * 0.105, face.y + 0.026, face.z + 0.084],
             [0.015, 0.015, 0.015],
         );
         m.add(
-            0x15353f,
+            Paint::Pupil,
             [s * 0.063, face.y + 0.079, face.z - 0.06],
             [0.038, 0.072, 0.073],
         );
         let step = s * phase.sin();
         let lift = 0.065 * step.max(0.);
         m.add(
-            0xcd8138,
+            Paint::Leg,
             [s * 0.065, 0.12 + lift * 0.5, step * 0.032],
             [0.03, 0.20 - lift, 0.034],
         );
@@ -142,7 +166,7 @@ fn pheasant(frame: Pose) -> Mesh {
         );
         let joint = Vec3::new(s * 0.115, chest + 0.07, 0.063);
         let turn = Quat::from_rotation_z(s * spread * 1.98);
-        for (i, c) in [gold, 0xcb7034, 0x904537, 0x522733, ink]
+        for (i, c) in [gold, Paint::Amber, Paint::Rust, Paint::Umber, ink]
             .into_iter()
             .enumerate()
         {
@@ -151,7 +175,6 @@ fn pheasant(frame: Pose) -> Mesh {
                 c,
                 [s * 0.025, -0.025 - t * 0.039, -0.072 - t * 0.029],
                 [0.056, 0.057, 0.26 - t * 0.016],
-                None,
             );
             m.merge(feather.transformed_by(Transform::from_translation(joint).with_rotation(turn)));
         }
@@ -159,26 +182,26 @@ fn pheasant(frame: Pose) -> Mesh {
     for i in 0..10 {
         let t = i as f32;
         m.add(
-            if i % 3 == 1 { ink } else { 0xb07344 },
+            if i % 3 == 1 { ink } else { Paint::Quill },
             [0., chest + 0.066 + t * 0.013, -0.17 - t * 0.046],
             [0.128 - t * 0.009, 0.047, 0.055],
         );
     }
-    m.mesh.unwrap()
+    m.finish()
 }
 
 pub(crate) fn animal(species: Species, frame: Pose) -> Mesh {
     use Species::*;
-    let mut m = Model::default();
+    let mut m = Painted::default();
     let (coat, dark, light) = match species {
         Wolf | Bear => return predators::model(species, frame),
         Pheasant => return pheasant(frame),
         Perch | Herring => return fish(species == Perch, frame),
-        Fox => (0xd35b22, 0x462b31, 0xffe6bc),
-        Boar => (0x795044, 0x3e2d32, 0xc79172),
-        Hare => (0xaf8060, 0x694736, 0xffeed2),
-        Deer => (0xb26b37, 0x543225, 0xffe2b2),
-        Chamois => (0x92704a, 0x382a29, 0xffe1ad),
+        Fox => (Paint::Coat, Paint::DarkFox, Paint::Cream),
+        Boar => (Paint::Coat, Paint::DarkBoar, Paint::Bristle),
+        Hare => (Paint::Coat, Paint::DarkHare, Paint::White),
+        Deer => (Paint::Coat, Paint::DarkDeer, Paint::Pale),
+        Chamois => (Paint::Coat, Paint::DarkChamois, Paint::Buff),
     };
     let long_neck = matches!(species, Deer | Chamois);
     let body = species.body(frame).expect("quadruped body");
@@ -237,7 +260,7 @@ pub(crate) fn animal(species: Species, frame: Pose) -> Mesh {
                     [0.016, 0.032, 0.048],
                 );
                 m.add(
-                    0xd58b4c,
+                    Paint::Spot,
                     [side * width * 0.5, y + rise - 0.09, z + 0.03],
                     [0.016, 0.033, 0.03],
                 );
@@ -247,7 +270,7 @@ pub(crate) fn animal(species: Species, frame: Pose) -> Mesh {
             for i in 0..5 {
                 let z = i as f32 * 0.08 - 0.38;
                 m.add(
-                    0x593838,
+                    Paint::Mane,
                     [side * 0.277, y + 0.15 - (i % 3) as f32 * 0.03, z],
                     [0.02, 0.085, 0.03],
                 );
@@ -289,7 +312,7 @@ pub(crate) fn animal(species: Species, frame: Pose) -> Mesh {
             if long_neck || species == Boar {
                 for toe in [-1., 1.] {
                     m.add(
-                        0x302327,
+                        Paint::Hoof,
                         [x + toe * size * 0.27, lift + 0.03125, foot_z],
                         [size * 0.46, 0.0625, size * 1.35],
                     );
@@ -321,7 +344,7 @@ pub(crate) fn animal(species: Species, frame: Pose) -> Mesh {
                 );
                 if i < 5 {
                     m.add(
-                        0x9b3b22,
+                        Paint::Brush,
                         [x, h - width * 0.44, z],
                         [width * 0.76, 0.048, 0.10],
                     );
@@ -357,12 +380,7 @@ pub(crate) fn animal(species: Species, frame: Pose) -> Mesh {
         let base = body.shoulder;
         let axis = face - base;
         let joint = m
-            .make_cube(
-                coat,
-                [0.; 3],
-                [head * 0.76, head * 0.77, axis.length()],
-                None,
-            )
+            .make_cube(coat, [0.; 3], [head * 0.76, head * 0.77, axis.length()])
             .transformed_by(
                 Transform::from_translation(base + axis * 0.5)
                     .with_rotation(Quat::from_rotation_arc(Vec3::Z, axis.normalize())),
@@ -388,7 +406,11 @@ pub(crate) fn animal(species: Species, frame: Pose) -> Mesh {
         detail(light, 0., -0.28, 0.18, 1.08, 0.27, 0.63);
     }
     detail(
-        if species == Boar { 0xbf8073 } else { 0x30242c },
+        if species == Boar {
+            Paint::Snout
+        } else {
+            Paint::Nose
+        },
         0.,
         -0.13 - snout,
         0.75,
@@ -397,7 +419,7 @@ pub(crate) fn animal(species: Species, frame: Pose) -> Mesh {
         0.14,
     );
     if species == Hare {
-        detail(0xe59a88, 0., -0.10, 0.82, 0.20, 0.12, 0.08);
+        detail(Paint::Pink, 0., -0.10, 0.82, 0.20, 0.12, 0.08);
     }
     for s in [-1., 1.] {
         if long_neck || species == Fox {
@@ -405,6 +427,20 @@ pub(crate) fn animal(species: Species, frame: Pose) -> Mesh {
         }
         if species == Boar {
             detail(dark, s * 0.38, 0.22, 0.48, 0.27, 0.09, 0.08);
+        }
+        if species == Fox {
+            for i in 0..3 {
+                detail(
+                    light,
+                    s * (0.47 + i as f32 * 0.055),
+                    -0.09 - i as f32 * 0.078,
+                    0.28,
+                    0.21,
+                    0.11,
+                    0.30,
+                );
+            }
+            detail(dark, s * 0.205, -0.06, 0.55, 0.075, 0.16, 0.055);
         }
         if species == Deer {
             // Branched beams sit behind the ears, clear of the muzzle while grazing.
@@ -418,29 +454,46 @@ pub(crate) fn animal(species: Species, frame: Pose) -> Mesh {
             .into_iter()
             .enumerate()
             {
-                let bone = if i < 3 { 0x835437 } else { 0xc5925e };
+                let bone = if i < 3 { Paint::Antler } else { Paint::Beam };
                 detail(bone, s * x, y, z, 0.17, 0.26, 0.15);
                 if i == 1 || i == 3 {
-                    detail(0xcd9d69, s * x, y + 0.15, z + 0.08, 0.10, 0.32, 0.10);
-                    detail(0xffdf9f, s * x, y + 0.31, z + 0.15, 0.075, 0.14, 0.09);
+                    detail(Paint::Branch, s * x, y + 0.15, z + 0.08, 0.10, 0.32, 0.10);
+                    detail(Paint::Point, s * x, y + 0.31, z + 0.15, 0.075, 0.14, 0.09);
                 }
             }
         }
         if species == Hare {
             detail(light, s * 0.22, -0.18, 0.58, 0.35, 0.30, 0.29);
             for offset in [-0.08, 0.08] {
-                detail(0x795044, s * 0.47, -0.17 + offset, 0.60, 0.40, 0.06, 0.06);
+                detail(
+                    Paint::Coat,
+                    s * 0.47,
+                    -0.17 + offset,
+                    0.60,
+                    0.40,
+                    0.06,
+                    0.06,
+                );
             }
         }
         if species == Chamois {
+            detail(dark, s * 0.24, 1.02, -0.32, 0.11, 0.21, 0.12);
             detail(light, s * 0.31, 0.12, 0.46, 0.26, 0.55, 0.04);
             detail(dark, s * 0.25, 0.75, -0.05, 0.13, 0.76, 0.15);
             detail(dark, s * 0.25, 1.10, -0.18, 0.13, 0.15, 0.29);
         }
         if species == Boar {
-            detail(0xdab788, s * 0.36, -0.21 - snout, 0.64, 0.18, 0.16, 0.19);
-            detail(0xffebc6, s * 0.42, -0.09 - snout, 0.70, 0.12, 0.21, 0.13);
-            detail(0xfff4d2, s * 0.46, 0.045 - snout, 0.75, 0.07, 0.16, 0.08);
+            detail(
+                Paint::Ivory,
+                s * 0.36,
+                -0.21 - snout,
+                0.64,
+                0.18,
+                0.16,
+                0.19,
+            );
+            detail(Paint::Tusk, s * 0.42, -0.09 - snout, 0.70, 0.12, 0.21, 0.13);
+            detail(Paint::Edge, s * 0.46, 0.045 - snout, 0.75, 0.07, 0.16, 0.08);
             detail(dark, s * 0.14, -0.13 - snout, 0.83, 0.10, 0.11, 0.03);
         }
         let ear = match species {
@@ -454,7 +507,7 @@ pub(crate) fn animal(species: Species, frame: Pose) -> Mesh {
             detail(dark, s * ex, 0.38 + ear, -0.13, 0.15, 0.12, 0.17);
         }
         detail(
-            if species == Hare { 0xe5a38c } else { coat },
+            if species == Hare { Paint::Ear } else { coat },
             s * ex,
             0.32 + ear * 0.5,
             0.,
@@ -462,12 +515,16 @@ pub(crate) fn animal(species: Species, frame: Pose) -> Mesh {
             ear * 0.73,
             0.05,
         );
-        let iris = if species == Fox { 0xe78c2b } else { 0x814231 };
+        let iris = if species == Fox {
+            Paint::Orange
+        } else {
+            Paint::Brown
+        };
         detail(iris, s * 0.34, 0.027, 0.494, 0.18, 0.14, 0.075);
-        detail(0x201c2b, s * 0.34, 0.08, 0.47, 0.16, 0.19, 0.09);
-        detail(0xfff8d8, s * 0.36, 0.13, 0.52, 0.05, 0.06, 0.02);
+        detail(Paint::Black, s * 0.34, 0.08, 0.47, 0.16, 0.19, 0.09);
+        detail(Paint::Glint, s * 0.36, 0.13, 0.52, 0.05, 0.06, 0.02);
     }
-    m.mesh.unwrap()
+    m.finish()
 }
 
 #[test]
@@ -490,7 +547,8 @@ fn each_pose_uses_64_texels_per_block_even_on_rotated_necks() {
             for (points, tex) in xyz.as_chunks::<4>().0.iter().zip(uv.as_chunks::<4>().0) {
                 for i in 1..4 {
                     let d = Vec3::from(points[0]).distance(points[i].into());
-                    let t = Vec2::from(tex[0]).distance(tex[i].into());
+                    let t =
+                        ((Vec2::from(tex[0]) - Vec2::from(tex[i])) * Vec2::new(2., 1.)).length();
                     assert!((d - t).abs() < 0.00001, "{species:?} {frame:?}");
                 }
             }

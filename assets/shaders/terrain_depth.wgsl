@@ -16,11 +16,11 @@ fn fragment(v: prepass_io::VertexOutput) -> prepass_io::FragmentOutput {
 #else
 fn fragment(v: prepass_io::VertexOutput) {
 #endif
-    // Dirt through LogTop are fully opaque. Keep derivatives uniform across
+    // Dirt through LogSide are fully opaque. Keep derivatives uniform across
     // quad lanes even when the texture access is skipped for solid terrain.
     let dx = dpdx(v.uv);
     let dy = dpdy(v.uv);
-    if v.uv.y >= 1.0 / 11.0 || v.uv.x >= 6.0 / 10.0 {
+    if v.uv.y >= 1.0 / 12.0 || v.uv.x >= 5.0 / 10.0 {
 #ifdef SUN_DEPTH
         let alpha = textureSampleGrad(base_color_texture, linear_filter, v.uv, dx, dy).a;
 #else

@@ -6,6 +6,8 @@
         (output: TrailMeal, ingredients: [(Roast, 1), (Raspberry, 1), (Leaves, 1)]),
         (output: TrailMeal, ingredients: [(GrilledFish, 1), (Blueberry, 1), (Leaves, 1)]),
         (output: Hearth, ingredients: [(Campfire, 1), (Bricks, 6), (Planks, 2)]),
+        (output: SmallBackpack, ingredients: [(Hide, 2), (Rope, 2)]),
+        (output: LargeBackpack, ingredients: [(Hide, 4), (Rope, 4), (Stick, 2)]),
     ],
     stations: (
         (output: ToolBench, ingredients: [(Planks, 6), (Pebble, 2), (Rope, 1)]),

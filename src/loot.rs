@@ -130,11 +130,6 @@ pub fn scatter(stats: &mut Stats, world: &World, mut p: Vec3, items: &[(Block, u
     }
     true
 }
-fn delta(s: Settings, eye: Vec3, pos: [f32; 3]) -> Vec3 {
-    let mut d = Vec3::from_array(pos) - eye;
-    s.cross(&mut d);
-    d
-}
 fn merge(drops: &mut Vec<DropItem>, world: &World) {
     for i in 1..drops.len() {
         let (before, tail) = drops.split_at_mut(i);
@@ -150,7 +145,7 @@ fn merge(drops: &mut Vec<DropItem>, world: &World) {
                 && d.item.count < crate::pack::LIMIT
         }) {
             let p = Vec3::from_array(dst.pos);
-            let offset = delta(world.settings, p, src.pos);
+            let offset = world.settings.delta(p, Vec3::from_array(src.pos));
             if offset.length_squared() > 0.65 * 0.65 || world.obstructed(p, offset) {
                 continue;
             }
@@ -175,7 +170,7 @@ fn collect(stats: &mut Stats, w: &World, eye: Vec3, dt: f32, mut picked: impl Fn
         if dt > 0. {
             d.advance(w, dt);
         }
-        let offset = delta(w.settings, eye, d.pos);
+        let offset = w.settings.delta(eye, Vec3::from_array(d.pos));
         if d.delay == 0.
             && offset.xz().length_squared() < 1.25 * 1.25
             && (-2.0..1.).contains(&offset.y)
@@ -272,7 +267,23 @@ pub fn models(
                 images.get(&icons.0[b as usize]).unwrap(),
             ));
         }
+        if b.hinged() {
+            return meshes.add(crate::world::panel_mesh(b, false, true));
+        }
         let mut map = World::default();
+        if b == Block::LargeChest {
+            map.place_fixture(IVec3::ZERO, b, default(), |_, _| false)
+                .unwrap();
+            let mut mesh = map.mesh(IVec2::ZERO);
+            if let Some(bevy::mesh::VertexAttributeValues::Float32x3(points)) =
+                mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+            {
+                for p in points {
+                    *p = (Vec3::from_array(*p) * 0.55 + Vec3::new(-0.05, 0.225, 0.225)).to_array();
+                }
+            }
+            return meshes.add(mesh);
+        }
         map.set(IVec3::ZERO, Some(b));
         meshes.add(map.mesh(IVec2::ZERO))
     }))
@@ -301,7 +312,9 @@ pub fn display(
     let mut iter = existing.iter_mut();
     if !session.menu {
         for (i, d) in session.stats.drops.iter().enumerate() {
-            let offset = delta(world.settings, camera.translation, d.pos);
+            let offset = world
+                .settings
+                .delta(camera.translation, Vec3::from_array(d.pos));
             if offset.length_squared() > 64. * 64. {
                 continue;
             }
@@ -374,6 +387,7 @@ mod tests {
         app.insert_resource(World::generate(0, default()))
             .insert_resource(session)
             .insert_resource(time)
+            .init_resource::<crate::lighting::SolarTime>()
             .init_resource::<crate::game::server::Nearby>()
             .add_systems(Update, (life::population, life::tick).chain());
         let cam =

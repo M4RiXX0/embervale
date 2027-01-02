@@ -91,8 +91,7 @@ impl DownTree {
             .take_while(|(p, b)| p.xz() == IVec2::ZERO && b.log())
             .count();
         let mid = rotation * Vec3::Y * (self.parts[0].0.y as f32 + trunk as f32 * 0.5);
-        let mut offset = pivot + mid - eye;
-        settings.cross(&mut offset);
+        let offset = settings.delta(eye, pivot + mid);
         Transform {
             translation: eye + offset - mid - rotation * CENTER,
             rotation,

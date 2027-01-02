@@ -3,8 +3,10 @@
 use super::*;
 use std::net::{Ipv4Addr, TcpListener, UdpSocket};
 const PORTS: std::ops::Range<u16> = 42740..42744;
-const QUERY: &[u8] = b"Embervale LAN 3?";
-const PREFIX: &str = "Embervale LAN 3!";
+static QUERY: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| format!("Embervale LAN {VERSION}?"));
+static PREFIX: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| format!("Embervale LAN {VERSION}!"));
 
 pub fn local(addr: SocketAddr) -> bool {
     matches!(addr.ip(),std::net::IpAddr::V4(ip) if ip.is_private()||ip.is_link_local()||ip.is_loopback())
@@ -40,9 +42,9 @@ impl Listener {
             let Ok((n, addr)) = self.socket.recv_from(&mut bytes) else {
                 break;
             };
-            if local(addr) && &bytes[..n] == QUERY {
+            if local(addr) && &bytes[..n] == QUERY.as_bytes() {
                 let _ = self.socket.send_to(
-                    format!("{PREFIX}{} {title}", self.instance).as_bytes(),
+                    format!("{}{} {title}", *PREFIX, self.instance).as_bytes(),
                     addr,
                 );
             }
@@ -74,7 +76,7 @@ impl Browser {
         {
             self.last = Some(now);
             for port in PORTS {
-                let _ = socket.send_to(QUERY, (Ipv4Addr::BROADCAST, port));
+                let _ = socket.send_to(QUERY.as_bytes(), (Ipv4Addr::BROADCAST, port));
             }
         }
         let mut buf = [0; 512];
@@ -85,7 +87,9 @@ impl Browser {
             if local(addr)
                 && PORTS.contains(&addr.port())
                 && let Ok(msg) = std::str::from_utf8(&buf[..n])
-                && let Some((id, title)) = msg.strip_prefix(PREFIX).and_then(|s| s.split_once(' '))
+                && let Some((id, title)) = msg
+                    .strip_prefix(PREFIX.as_str())
+                    .and_then(|s| s.split_once(' '))
                 && let Ok(instance) = id.parse()
                 && !title.trim().is_empty()
                 && title.chars().count() <= 64

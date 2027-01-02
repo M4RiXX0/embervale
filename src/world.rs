@@ -2,6 +2,10 @@ use crate::textures::Tile;
 mod biomes;
 mod caves;
 pub(crate) mod fire;
+pub(crate) mod fixtures;
+pub(crate) mod pieces;
+mod relief;
+pub(crate) use mesh::panel_mesh;
 mod hit;
 mod mesh;
 pub(crate) use hit::Hitbox;
@@ -23,6 +27,7 @@ pub const MAX_Y: i32 = 512;
 pub const SEA: i32 = 0;
 pub const MAX_RADIUS: i32 = 65_536;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Settings {
     pub radius: i32,
     pub wrap: bool,
@@ -52,6 +57,22 @@ impl Settings {
         }
         Some(p)
     }
+    /// Editable voxel, excluding the permanent floor and the outer barrier.
+    pub(crate) fn editable_cell(self, p: IVec3) -> Option<IVec3> {
+        if (MIN_Y + 1..=MAX_Y).contains(&p.y) {
+            self.canonical(p)
+        } else {
+            None
+        }
+    }
+
+    /// Shortest offset between two positions, including across a world seam.
+    pub(crate) fn delta(self, from: Vec3, to: Vec3) -> Vec3 {
+        let mut offset = to - from;
+        self.cross(&mut offset);
+        offset
+    }
+
     pub fn cross(self, eye: &mut Vec3) -> bool {
         if !self.wrap {
             return false;
@@ -123,13 +144,10 @@ pub enum Block {
     Waterweed,
     Heather,
     Edelweiss,
-    RawMeat,
     Hide,
     Bone,
-    Fur,
     Tusk,
     Horn,
-    RawFish,
     Scales,
     FoxMeat,
     BoarMeat,
@@ -159,7 +177,16 @@ pub enum Block {
     BearMeat,
     Armorer,
     Campfire,
+    BirchPlanks,
+    SprucePlanks,
+    LargeChest,
+    OakDoor,
+    BirchDoor,
+    SpruceDoor,
+    StickWindow,
     Bedrock,
+    SmallBackpack,
+    LargeBackpack,
     Pickaxe,
     Axe,
     Shovel,
@@ -193,6 +220,25 @@ impl Block {
     pub fn garment(self) -> Option<(crate::game::Layer, usize)> {
         let n = (self as usize).checked_sub(Self::Cap as usize)?;
         Some((crate::game::Layer::ALL[n / 4], n % 4))
+    }
+    pub fn equipment_slot(self) -> Option<usize> {
+        if self.backpack() {
+            Some(8)
+        } else {
+            self.garment().map(|(l, k)| l.slot(k))
+        }
+    }
+    pub fn leather(self) -> bool {
+        matches!(
+            self,
+            Self::BoarHide
+                | Self::DeerHide
+                | Self::ChamoisHide
+                | Self::BearHide
+                | Self::WolfPelt
+                | Self::FoxPelt
+                | Self::HarePelt
+        )
     }
     pub fn stackable(self) -> bool {
         (self as usize) < Self::Bedrock as usize
@@ -248,13 +294,10 @@ impl Block {
         Self::Waterweed,
         Self::Heather,
         Self::Edelweiss,
-        Self::RawMeat,
         Self::Hide,
         Self::Bone,
-        Self::Fur,
         Self::Tusk,
         Self::Horn,
-        Self::RawFish,
         Self::Scales,
         Self::FoxMeat,
         Self::BoarMeat,
@@ -284,7 +327,16 @@ impl Block {
         Self::BearMeat,
         Self::Armorer,
         Self::Campfire,
+        Self::BirchPlanks,
+        Self::SprucePlanks,
+        Self::LargeChest,
+        Self::OakDoor,
+        Self::BirchDoor,
+        Self::SpruceDoor,
+        Self::StickWindow,
         Self::Bedrock,
+        Self::SmallBackpack,
+        Self::LargeBackpack,
         Self::Pickaxe,
         Self::Axe,
         Self::Shovel,
@@ -329,13 +381,35 @@ impl Block {
                     | Self::Campfire
                     | Self::ToolBench
                     | Self::Armorer
+                    | Self::LargeChest
+                    | Self::BirchPlanks
+                    | Self::SprucePlanks
             )
+            || self.hinged()
             || self.log()
             || self.leaf()
             || self.fallen()
     }
     pub fn fire(self) -> bool {
         matches!(self, Self::Campfire | Self::Hearth)
+    }
+    pub fn chest(self) -> bool {
+        matches!(self, Self::Chest | Self::LargeChest)
+    }
+    pub fn planks(self) -> bool {
+        matches!(self, Self::Planks | Self::BirchPlanks | Self::SprucePlanks)
+    }
+    pub fn door(self) -> bool {
+        matches!(self, Self::OakDoor | Self::BirchDoor | Self::SpruceDoor)
+    }
+    pub fn hinged(self) -> bool {
+        self.door() || self == Self::StickWindow
+    }
+    pub fn backpack(self) -> bool {
+        matches!(self, Self::SmallBackpack | Self::LargeBackpack)
+    }
+    pub fn timber(self) -> bool {
+        self.log() || self.fallen() || self.planks() || self.chest() || self.hinged()
     }
     pub fn log(self) -> bool {
         matches!(self, Self::Wood | Self::Birch | Self::Spruce)
@@ -353,7 +427,7 @@ impl Block {
         )
     }
     pub fn catalog(self) -> bool {
-        self.placeable() || self.gather() || self.food() || self.waterskin()
+        self.placeable() || self.gather() || self.food() || self.waterskin() || self.backpack()
     }
     pub fn gather(self) -> bool {
         self.sapling()
@@ -452,6 +526,15 @@ impl Block {
             Self::Planks => "item.planks",
             Self::Bricks => "item.bricks",
             Self::Chest => "item.chest",
+            Self::LargeChest => "item.large_chest",
+            Self::SmallBackpack => "item.small_backpack",
+            Self::LargeBackpack => "item.large_backpack",
+            Self::BirchPlanks => "item.birch_planks",
+            Self::SprucePlanks => "item.spruce_planks",
+            Self::OakDoor => "item.oak_door",
+            Self::BirchDoor => "item.birch_door",
+            Self::SpruceDoor => "item.spruce_door",
+            Self::StickWindow => "item.stick_window",
             Self::Stick => "item.stick",
             Self::Pebble => "item.pebble",
             Self::Flint => "item.flint",
@@ -466,13 +549,10 @@ impl Block {
             Self::SpruceSapling => "item.spruce_sapling",
             Self::FallenX => "item.fallen_x",
             Self::FallenZ => "item.fallen_z",
-            Self::RawMeat => "item.raw_meat",
             Self::Hide => "item.hide",
             Self::Bone => "item.bone",
-            Self::Fur => "item.fur",
             Self::Tusk => "item.tusk",
             Self::Horn => "item.horn",
-            Self::RawFish => "item.raw_fish",
             Self::Scales => "item.scales",
             Self::FoxMeat => "item.fox_meat",
             Self::BoarMeat => "item.boar_meat",
@@ -560,10 +640,18 @@ impl Block {
             Self::Wood if normal.y != 0 => Tile::LogTop,
             Self::Wood => Tile::LogSide,
             Self::Leaves => Tile::Leaves,
-            Self::Planks => Tile::Planks,
+            Self::Planks | Self::OakDoor => Tile::Planks,
+            Self::BirchPlanks | Self::BirchDoor => Tile::BirchPlanks,
+            Self::SprucePlanks | Self::SpruceDoor => Tile::SprucePlanks,
+            Self::StickWindow => Tile::LogSide,
+            Self::SmallBackpack | Self::LargeBackpack => Tile::Hide,
             Self::Bricks => Tile::Bricks,
-            Self::Chest if normal.y != 0 => Tile::Planks,
-            Self::Chest => Tile::Chest,
+            Self::Chest if normal.y != 0 => Tile::ChestTop,
+            Self::Chest if normal.z > 0 => Tile::ChestFront,
+            Self::LargeChest if normal.y != 0 => Tile::LargeChestTop,
+            Self::LargeChest if normal.z > 0 => Tile::LargeChestFront,
+            Self::LargeChest if normal.z < 0 => Tile::LargeChestBack,
+            Self::Chest | Self::LargeChest => Tile::ChestSide,
             Self::Stick | Self::Branch => Tile::Stick,
             Self::Flint => Tile::Stone,
             Self::Pebble => Tile::Pebble,
@@ -579,13 +667,10 @@ impl Block {
             Self::OakSapling => Tile::OakSapling,
             Self::BirchSapling => Tile::BirchSapling,
             Self::SpruceSapling => Tile::SpruceSapling,
-            Self::RawMeat => Tile::RawMeat,
             Self::Hide => Tile::Hide,
             Self::Bone => Tile::Bone,
-            Self::Fur => Tile::Fur,
             Self::Tusk => Tile::Tusk,
             Self::Horn => Tile::Horn,
-            Self::RawFish => Tile::RawFish,
             Self::Scales => Tile::Scales,
             Self::FoxMeat => Tile::FoxMeat,
             Self::BoarMeat => Tile::BoarMeat,
@@ -636,44 +721,17 @@ impl Block {
     }
 }
 
-#[derive(Default, Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) enum Generator {
-    #[default]
-    Legacy,
-    Biomes,
-    Ranges,
-    Highlands,
-    BroadOriginal,
-    Broad,
-    Wild,
-}
-impl Generator {
-    pub(crate) fn ranges(self) -> bool {
-        self == Self::Ranges || self.highlands()
-    }
-    pub(crate) fn highlands(self) -> bool {
-        self == Self::Highlands || self.wide_biomes()
-    }
-    pub(crate) fn wide_biomes(self) -> bool {
-        self == Self::BroadOriginal || self.lush_meadows()
-    }
-    pub(crate) fn lush_meadows(self) -> bool {
-        matches!(self, Self::Broad | Self::Wild)
-    }
-    fn climate_scale(self) -> i32 {
-        if self.wide_biomes() { 64 } else { 46 }
-    }
-}
-
 #[derive(Resource, Default)]
 pub struct World {
     pub settings: Settings,
     seed: Option<u32>,
-    pub(crate) generator: Generator,
     // Only edited columns persist, including explicit air in excavations.
     pub edits: HashMap<IVec2, std::collections::BTreeMap<i32, Option<Block>>>,
+    pub(crate) fixtures: HashMap<IVec3, fixtures::Fixture>,
     pub dirty: HashSet<IVec2>,
     pub replica_changes: Option<HashSet<IVec2>>,
+    pub(crate) fixture_changes: HashSet<IVec3>,
+    pub(crate) fixture_revision: u64,
     pub map_dirty: HashSet<IVec2>,
     pub forest: Forest,
     pub depleted: HashSet<IVec3>,
@@ -683,7 +741,7 @@ pub fn chunk_of(p: IVec3) -> IVec2 {
     p.xz().div_euclid(IVec2::splat(CHUNK))
 }
 
-#[derive(Clone, Copy)]
+#[derive(Default, Clone, Copy)]
 struct Strata {
     shift: i16,
     intrusion: f32,
@@ -694,44 +752,34 @@ struct Strata {
 struct Column {
     caves: caves::Caves,
     rocky: bool,
-    strata: Option<Strata>,
+    strata: Strata,
     biome: Biome,
     height: Option<i32>,
     features: Vec<(i32, Block)>,
 }
 impl Column {
-    // Gently folded beds cut across slopes instead of following the surface.
     fn rock_at(&self, y: i32) -> Block {
-        let Some(bed) = self.strata else {
-            return Block::Stone;
-        };
+        let bed = self.strata;
+        // Folded seams are limited to the deeper mine levels.
+        if y < -28 {
+            let depth = -y + i32::from(bed.shift) / 3;
+            return match depth.rem_euclid(59) {
+                5..=9 => Block::Slate,
+                31..=34 if depth < 128 => Block::Limestone,
+                31..=34 => Block::Granite,
+                46..=51 if bed.intrusion < 18. => Block::Basalt,
+                _ => Block::Stone,
+            };
+        }
         if y < -4 {
-            // Narrow folded layers break up long underground walls. Keep
-            // the old generators and the first iron-bearing levels intact.
-            if self.caves.has_bedrock && y < -28 {
-                let depth = -y + i32::from(bed.shift) / 3;
-                return match depth.rem_euclid(59) {
-                    5..=9 => Block::Slate,
-                    31..=34 if depth < 128 => Block::Limestone,
-                    31..=34 => Block::Granite,
-                    46..=51 if bed.intrusion < 18. => Block::Basalt,
-                    _ => Block::Stone,
-                };
-            }
             return Block::Stone;
         }
-        // Below the high massif, sedimentary beds follow folded strata.
-        // Higher up, inclined dykes cross the granite and weathered grey rock.
-        let level = y + i32::from(bed.shift);
-        let seam = bed.intrusion + (y as f32 * 0.26);
-        match level {
-            _ if (38.0..=49.).contains(&seam) => Block::Basalt,
-            ..=0 => Block::Stone,
-            1..=24 => Block::Limestone,
-            25..=41 | 63..=75 => Block::Slate,
-            42..=62 => Block::Granite,
-            _ if seam < 5. => Block::Granite,
-            _ if seam > 68. => Block::Slate,
+        // Exposed outcrops follow the local rock body, not horizontal beds.
+        match bed.intrusion {
+            v if v < -48. => Block::Basalt,
+            v if v < -22. => Block::Slate,
+            v if v > 49. => Block::Limestone,
+            v if v > 19. => Block::Granite,
             _ => Block::Stone,
         }
     }
@@ -739,7 +787,7 @@ impl Column {
         if let Some(h) = self.height
             && y <= h
         {
-            if self.caves.has_bedrock && y == MIN_Y {
+            if y == MIN_Y {
                 return Some(Block::Bedrock);
             }
             if self.caves.contains(y) {
@@ -755,9 +803,7 @@ impl Column {
                 Block::Sand
             } else if self.biome.sandy() && y >= h - 5 {
                 Block::Sandstone
-            } else if self.biome == Biome::Peaks
-                && h - y < self.strata.map_or(1, |bed| i32::from(bed.snow))
-            {
+            } else if self.biome == Biome::Peaks && h - y < i32::from(self.strata.snow) {
                 Block::Snow
             } else if self.rocky {
                 self.rock_at(y)
@@ -785,7 +831,6 @@ pub(crate) fn hash(seed: u32, x: i32, z: i32) -> u32 {
 // Cache only generated terrain. Each worker has a bounded, direct-mapped table;
 // the key includes generation settings, so switching worlds needs no flush.
 struct CachedColumn {
-    generator: Generator,
     seed: u32,
     settings: Settings,
     pos: IVec2,
@@ -800,17 +845,15 @@ const TREE_SIZE: usize = 128;
 // Independent scales for the surface and cave networks share this cache.
 const NOISE_SIZE: usize = 128;
 struct CachedGround {
-    generator: Generator,
     seed: u32,
     settings: Settings,
     pos: IVec2,
     height: i32,
     rocky: bool,
-    strata: Option<Strata>,
+    strata: Strata,
     biome: Biome,
 }
 struct CachedTree {
-    generator: Generator,
     seed: u32,
     settings: Settings,
     pos: IVec2,
@@ -855,21 +898,10 @@ impl World {
             && self.block(p) == Some(Block::Stone)
     }
 
-    /// Reproduce the same terrain when comparing old and new renderers.
-    /// Used only by the smoke scenes and ignored performance tests.
-    pub(crate) fn benchmark(seed: u32, settings: Settings) -> Self {
-        let mut world = Self::generate(seed, settings);
-        if std::env::var_os("EMBERVALE_BENCH_HIGHLANDS").is_some() {
-            world.generator = Generator::Highlands;
-        }
-        world
-    }
-
     pub fn generate(seed: u32, settings: Settings) -> Self {
         assert!(settings.valid());
         Self {
             seed: Some(seed),
-            generator: Generator::Wild,
             settings,
             ..default()
         }
@@ -880,6 +912,12 @@ impl World {
 
         let n = (width / scale).max(2);
         let q = (p + IVec2::splat(self.settings.radius)).as_vec2() * (n as f32 / width as f32);
+        Self::interpolate(seed, salt, q, n)
+    }
+
+    /// Interpolate wrapped lattice samples, including continuous projected
+    /// coordinates for the coastline and radial erosion channels.
+    fn interpolate(seed: u32, salt: u32, q: Vec2, n: i32) -> f32 {
         let cell = q.floor().as_ivec2();
         let f = q.fract();
         let t = f * f * (Vec2::splat(3.) - 2. * f);
@@ -901,21 +939,7 @@ impl World {
         a.lerp(b, t.x).lerp(c.lerp(d, t.x), t.y)
     }
     fn height(&self, seed: u32, p: IVec2) -> i32 {
-        let noise = |size, salt| self.noise(seed, p, size, salt);
-        if self.generator != Generator::Legacy {
-            return self.relief(seed, p).elevation.round() as i32;
-        }
-        let land = noise(96, 123);
-        let ridges = land.max(0.).powi(2);
-        let folds = noise(28, 456);
-        let erosion = noise(10, 789);
-        let valley = (1. - land.abs() * 4.).max(0.);
-        SEA + (land * 4.
-            + folds * (1.55 + 5. * ridges)
-            + erosion * (0.46 + 1.4 * ridges)
-            + ridges * 29.
-            - valley * 2.)
-            .round() as i32
+        self.relief(seed, p).elevation.round() as i32
     }
     fn column(&self, p: IVec2) -> Column {
         let mut c = self.landscape(p);
@@ -943,28 +967,11 @@ impl World {
         }
         c
     }
-    fn ground(&self, seed: u32, p: IVec2) -> Column {
-        if self.generator != Generator::Legacy {
-            return self.landform(seed, p);
-        }
-        let h = self.height(seed, p);
-        Column {
-            caves: default(),
-            biome: Biome::Legacy,
-            strata: None,
-            rocky: h > 16
-                && p.abs().max_element() > 5
-                && h > 20 + (self.noise(seed, p, 7, 991) * 5.) as i32,
-            height: Some(h),
-            features: Vec::new(),
-        }
-    }
     fn cached_ground(&self, seed: u32, p: IVec2) -> Column {
         let index = ground_index(p);
         GROUND_COLUMNS.with_borrow_mut(|table| {
             let slot = &mut table[index];
             if let Some(entry) = slot
-                && entry.generator == self.generator
                 && entry.seed == seed
                 && entry.settings == self.settings
                 && entry.pos == p
@@ -979,7 +986,6 @@ impl World {
             }
             let column = self.ground(seed, p);
             *slot = Some(CachedGround {
-                generator: self.generator,
                 biome: column.biome,
                 seed,
                 settings: self.settings,
@@ -1002,7 +1008,6 @@ impl World {
         TREE_ROOTS.with_borrow_mut(|table| {
             let slot = &mut table[index];
             if let Some(entry) = slot
-                && entry.generator == self.generator
                 && entry.seed == seed
                 && entry.settings == self.settings
                 && entry.pos == root
@@ -1011,7 +1016,6 @@ impl World {
             }
             let tree = self.tree_candidate(seed, root);
             *slot = Some(CachedTree {
-                generator: self.generator,
                 seed,
                 settings: self.settings,
                 pos: root,
@@ -1025,7 +1029,6 @@ impl World {
 
         let ground = self.cached_ground(seed, root);
         let mut density = match ground.biome {
-            Biome::Legacy => (0.53 + self.noise(seed, root, 38, 772) * 1.25).clamp(0.045, 0.98),
             Biome::Meadow => 0.045,
             Biome::Hollow => 0.58,
             Biome::Marsh => 0.13,
@@ -1033,26 +1036,13 @@ impl World {
             Biome::Forest | Biome::Taiga => 0.89,
             _ => return None,
         };
-        if self.generator.ranges() {
-            let stand = self.noise(seed, root, 16, 3166);
-            density *= (0.78 + stand * 0.68).clamp(0.12, 1.15);
-            let clearing = if self.generator.highlands() && self.settings.radius >= 64 {
-                16
-            } else {
-                10
-            };
-            if self.generator != Generator::Wild
-                && root.abs().max_element() < clearing
-                && self.settings.radius >= 32
-            {
-                return None;
-            }
-        }
+        let stand = self.noise(seed, root, 16, 3166);
+        density *= (0.78 + stand * 0.68).clamp(0.12, 1.15);
         if (variant & 255) as f32 >= density * 256. {
             return None;
         }
         let h = ground.height.unwrap();
-        if (!self.generator.ranges() && h >= 19) || ground.rocky {
+        if ground.rocky {
             return None;
         }
         let v = variant >> 8;
@@ -1074,10 +1064,7 @@ impl World {
                     .settings
                     .canonical(IVec3::new(root.x + x, 0, root.y + z))
                 {
-                    if self.generator.ranges()
-                        && h > 10
-                        && (self.cached_ground(seed, q.xz()).height.unwrap() - h).abs() > 2
-                    {
+                    if h > 10 && (self.cached_ground(seed, q.xz()).height.unwrap() - h).abs() > 2 {
                         return None;
                     }
                     let other = hash(seed ^ 9845, q.x, q.z);
@@ -1087,7 +1074,7 @@ impl World {
                 }
             }
         }
-        let climate = self.noise(seed, root, self.generator.climate_scale(), 903);
+        let climate = self.noise(seed, root, biomes::CLIMATE_SCALE, 903);
         let species = if ground.biome == Biome::Hollow {
             if v.is_multiple_of(3) { 2 } else { 1 }
         } else if matches!(ground.biome, Biome::Grove | Biome::Marsh) {
@@ -1113,7 +1100,6 @@ impl World {
     fn plant_size(&self, pos: IVec3, block: Block) -> Vec3 {
         let mut size = block.bounds();
         if block == Block::Tuft
-            && self.generator == Generator::Wild
             && let Some(p) = self.settings.canonical(pos)
             && p.xz().abs().max_element() > 3
             && !self
@@ -1131,25 +1117,13 @@ impl World {
         size
     }
 
-    fn starter_clearing(&self, p: IVec2) -> bool {
-        // Leave an oval of open turf behind the two starter kits. A 17x11
-        // foundation fits without harvesting flowers or picking up stones.
-        self.generator.highlands()
-            && self.settings.radius >= 64
-            && p.y > 0
-            && ((p.as_vec2() - Vec2::new(0., 6.)) / Vec2::new(12., 7.)).length_squared() <= 1.
-    }
     fn scatter(&self, c: &mut Column, seed: u32, p: IVec2) {
-        if self.generator != Generator::Wild && self.starter_clearing(p) {
-            return;
-        }
         let y = c.height.unwrap() + 1;
         if c.block(y).is_none() {
-            if self.generator != Generator::Legacy && p.abs().max_element() > 3 {
+            if p.abs().max_element() > 3 {
                 if let Some(b) = self.vegetation(seed, p, c) {
                     c.features.push((y, b));
-                } else if self.generator == Generator::Wild && c.block(y - 1) == Some(Block::Grass)
-                {
+                } else if c.block(y - 1) == Some(Block::Grass) {
                     // Low grass is real ground cover. Clearing one tuft records
                     // an air edit just like picking a flowering plant.
                     let density = match c.biome {
@@ -1168,8 +1142,8 @@ impl World {
             let find = match (p.x.abs(), p.y) {
                 (0, 0) => None,
                 (1, -1) => Some(Block::Stick),
-                (2, -1) if self.generator == Generator::Wild => Some(Block::Flint),
-                (2, -1..=0) => Some(Block::Pebble),
+                (2, -1) => Some(Block::Flint),
+                (2, 0) => Some(Block::Pebble),
                 (1..=3, -2) => Some(Block::Tuft),
                 _ => {
                     let roll = hash(seed ^ 0x3d87, p.x, p.y) % 128;
@@ -1256,7 +1230,6 @@ impl World {
         COLUMNS.with_borrow_mut(|table| {
             let slot = &mut table[index];
             if let Some(entry) = slot
-                && entry.generator == self.generator
                 && entry.seed == seed
                 && entry.settings == self.settings
                 && entry.pos == pos
@@ -1266,7 +1239,6 @@ impl World {
             let column = self.column(pos);
             let result = column.block(p.y);
             *slot = Some(CachedColumn {
-                generator: self.generator,
                 seed,
                 settings: self.settings,
                 pos,
@@ -1282,9 +1254,21 @@ impl World {
         self.solid(p - IVec3::Y) && self.submerged(p.as_vec3()) == (item == Block::Waterweed)
     }
     pub fn editable(&self, p: IVec3) -> bool {
-        (MIN_Y + 1..=MAX_Y).contains(&p.y) && self.settings.canonical(p).is_some()
+        self.settings.editable_cell(p).is_some()
     }
     pub fn set(&mut self, p: IVec3, block: Option<Block>) {
+        if !self.fixtures.is_empty()
+            && block != Some(Block::Bedrock)
+            && let Some(cell) = self.settings.canonical(p)
+            && let Some(Some(&old)) = self
+                .edits
+                .get(&cell.xz())
+                .and_then(|col| col.get(&cell.y))
+                .map(Option::as_ref)
+            && (old.chest() || old.hinged())
+        {
+            self.detach_fixture(cell, old);
+        }
         self.set_block(p, block, true);
     }
     fn set_block(&mut self, p: IVec3, block: Option<Block>, prune_twigs: bool) {
@@ -1378,7 +1362,7 @@ mod tests;
 #[ignore = "manual timing; run with --ignored --nocapture"]
 fn compare_sizes() {
     fn run<const N: i32>(seed: u32) -> (usize, u128, u128) {
-        let mut world = World::benchmark(
+        let mut world = World::generate(
             seed,
             Settings {
                 radius: 10000,

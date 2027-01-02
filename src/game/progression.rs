@@ -44,10 +44,6 @@ impl Stats {
         let n = u64::from(self.level() - 1);
         (self.xp - Self::xp_floor(n), 100 + 25 * n)
     }
-    pub(super) fn migrate_flat_xp(old: u32) -> u64 {
-        let n = u64::from(old / 100);
-        Self::xp_floor(n) + u64::from(old % 100) * (100 + 25 * n) / 100
-    }
     pub(super) fn adapt(&mut self, race: Race) {
         if self.race == race {
             return;

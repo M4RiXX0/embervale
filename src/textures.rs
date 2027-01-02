@@ -1,3 +1,4 @@
+mod objects;
 use bevy::{
     asset::RenderAssetUsages,
     image::ImageSampler,
@@ -7,6 +8,14 @@ use bevy::{
 
 const SIZE: usize = 32;
 pub(crate) const SPRITE: usize = 64;
+
+fn source_size(name: &str) -> [usize; 2] {
+    if name.starts_with("textures/blocks/large_chest_") {
+        [2 * SIZE, SIZE]
+    } else {
+        [resolution(name); 2]
+    }
+}
 
 fn resolution(name: &str) -> usize {
     if name.starts_with("textures/blocks/") {
@@ -22,7 +31,7 @@ pub(crate) const REPEAT: usize = 4;
 const PAD: usize = 8;
 const STRIDE: usize = SIZE * REPEAT + 2 * PAD;
 const MIPS: u32 = 5;
-const COUNT: usize = Tile::Bedrock as usize + 1;
+const COUNT: usize = Tile::SprucePlanks as usize + 1;
 // Square-ish grid keeps both dimensions below the GPU texture limit.
 const COLS: usize = 10;
 const ROWS: usize = COUNT.div_ceil(COLS);
@@ -35,14 +44,14 @@ const GRASS_OVERLAY: &str = "textures/blocks/grass_block_side_overlay";
 const FILES: [&str; COUNT + 1] = [
     "textures/blocks/dirt",
     "textures/blocks/grass_block_top",
-    "textures/blocks/grass_block_side",
+    "textures/blocks/dirt",
     "textures/blocks/stone",
     "textures/blocks/oak_log",
     "textures/blocks/oak_log_top",
     "textures/blocks/oak_leaves",
     "textures/blocks/planks",
     "textures/blocks/bricks",
-    "textures/blocks/chest",
+    "textures/blocks/chest_front",
     "textures/field/stick",
     "textures/field/pebble",
     "textures/field/tuft",
@@ -96,13 +105,10 @@ const FILES: [&str; COUNT + 1] = [
     "textures/field/waterweed",
     "textures/field/heather",
     "textures/field/edelweiss",
-    "textures/items/raw_meat",
     "textures/items/hide",
     "textures/items/bone",
-    "textures/items/fur",
     "textures/items/tusk",
     "textures/items/horn",
-    "textures/items/raw_fish",
     "textures/items/scales",
     "textures/items/fox_meat",
     "textures/items/boar_meat",
@@ -143,6 +149,13 @@ const FILES: [&str; COUNT + 1] = [
     "textures/items/wear14",
     "textures/items/wear15",
     "textures/blocks/bedrock",
+    "textures/blocks/chest_top",
+    "textures/blocks/chest_side",
+    "textures/blocks/large_chest_front",
+    "textures/blocks/large_chest_back",
+    "textures/blocks/large_chest_top",
+    "textures/blocks/planks",
+    "textures/blocks/planks",
     GRASS_OVERLAY,
 ];
 const GRASS: [u8; 3] = [244, 237, 248];
@@ -160,7 +173,7 @@ pub enum Tile {
     Leaves,
     Planks,
     Bricks,
-    Chest,
+    ChestFront,
     Stick,
     Pebble,
     Tuft,
@@ -214,13 +227,10 @@ pub enum Tile {
     Waterweed,
     Heather,
     Edelweiss,
-    RawMeat,
     Hide,
     Bone,
-    Fur,
     Tusk,
     Horn,
-    RawFish,
     Scales,
     FoxMeat,
     BoarMeat,
@@ -261,6 +271,13 @@ pub enum Tile {
     Wear14,
     Wear15,
     Bedrock,
+    ChestTop,
+    ChestSide,
+    LargeChestFront,
+    LargeChestBack,
+    LargeChestTop,
+    BirchPlanks,
+    SprucePlanks,
 }
 pub const WEAR: [Tile; 16] = [
     Tile::Wear0,
@@ -289,7 +306,7 @@ impl Tile {
         // physical axes on the sprite grid regardless of source aspect ratio.
         static EXTENTS: std::sync::OnceLock<[[usize; 2]; COUNT]> = std::sync::OnceLock::new();
         EXTENTS.get_or_init(|| {
-            let mut sizes = std::array::from_fn(|i| [resolution(FILES[i]); 2]);
+            let mut sizes = std::array::from_fn(|i| source_size(FILES[i]));
             for b in crate::world::Block::ALL {
                 if b.flora() || b.sapling() || b == crate::world::Block::Tuft {
                     let size = b.bounds();
@@ -318,6 +335,10 @@ impl Tile {
     pub fn project(self, u: f32, v: f32) -> [f32; 2] {
         let side = resolution(FILES[self as usize]) as f32;
         self.coords((0.5 + u) * side, (0.5 - v) * side)
+    }
+    pub(crate) fn at(self, u: f32, v: f32) -> [f32; 2] {
+        let [w, h] = self.extent();
+        self.coords(u * w as f32, v * h as f32)
     }
     fn region(self, corner: usize, width: usize, height: usize) -> [f32; 2] {
         let [u, v] = [[0., 1.], [0., 0.], [1., 0.], [1., 1.]][corner];
@@ -392,24 +413,28 @@ pub(crate) fn png(
     reader.decode()
 }
 fn decode(bytes: &[u8], name: &str) -> Vec<u8> {
-    let size = resolution(name);
+    let [width, height] = source_size(name);
     match png(bytes, 512, 512) {
-        Ok(img) if img.width() == img.height() && (8..=512).contains(&img.width()) => img
-            .resize_exact(
-                size as u32,
-                size as u32,
+        Ok(img)
+            if img.width() * height as u32 == img.height() * width as u32
+                && (8..=512).contains(&img.height()) =>
+        {
+            img.resize_exact(
+                width as u32,
+                height as u32,
                 image::imageops::FilterType::Nearest,
             )
             .into_rgba8()
-            .into_raw(),
+            .into_raw()
+        }
         _ => {
-            warn!("assets/{name}.png: brak lub zly PNG (kwadrat 8-512 px)");
+            warn!("assets/{name}.png: brak lub zły PNG (oczekiwano proporcji {width} × {height})");
             if name == GRASS_OVERLAY {
-                return vec![0; size * size * 4];
+                return vec![0; width * height * 4];
             }
-            (0..size * size)
+            (0..width * height)
                 .flat_map(|i| {
-                    if (i / size / 8 + i % size / 8).is_multiple_of(2) {
+                    if (i / width / 8 + i % width / 8).is_multiple_of(2) {
                         [255, 0, 255, 255]
                     } else {
                         [0, 0, 0, 255]
@@ -471,6 +496,19 @@ fn build(files: &[Vec<u8>]) -> Vec<u8> {
         .collect();
     let mut layer = tiles.pop().unwrap();
     tint(&mut layer, GRASS);
+    // Share the author's plank grain. Map its lightness into species palettes
+    // once when baking the atlas, preserving dark seams between boards.
+    for (tile, dark, light) in [
+        (Tile::BirchPlanks, [72, 51, 31], [255, 240, 186]),
+        (Tile::SprucePlanks, [23, 13, 16], [139, 99, 69]),
+    ] {
+        for pixel in tiles[tile as usize].as_chunks_mut::<4>().0 {
+            let t = ((pixel[0] as f32 - 56.) / 151.).clamp(0., 1.);
+            for i in 0..3 {
+                pixel[i] = (dark[i] as f32 + (light[i] - dark[i]) as f32 * t).round() as u8;
+            }
+        }
+    }
     tint(&mut tiles[Tile::GrassTop as usize], GRASS);
     overlay(&mut tiles[Tile::GrassSide as usize], &layer);
     tint(&mut tiles[Tile::Leaves as usize], FOLIAGE);
@@ -558,7 +596,7 @@ pub fn atlas() -> Image {
     let data = crate::paths::baked_pixels(
         &crate::paths::data().join(".cache/atlas.rgba"),
         (
-            10u8,
+            11u8,
             FILES,
             Tile::extents(),
             GRASS,
@@ -634,6 +672,12 @@ pub fn icon(atlas: &Image, block: crate::world::Block) -> Image {
     // Gatherables can have a separate inventory/hand sprite while their world
     // cutout and targeting mask share the same field texture.
     use crate::world::Block;
+    if block.chest() || block.hinged() {
+        return objects::model(atlas, block);
+    }
+    if block.backpack() {
+        return objects::backpack(block == Block::LargeBackpack);
+    }
     if block.fire() {
         return fire_icon(atlas, block);
     }
@@ -725,10 +769,43 @@ pub fn iron_icon() -> Image {
     sprite_image(rgba)
 }
 
+/// Keep both tiles at native resolution. Reuse the grain across species.
+pub(crate) fn coat_image(species: crate::life::Species) -> Image {
+    use crate::life::Species;
+    use std::sync::OnceLock;
+    static GRAIN: OnceLock<[Vec<u8>; 3]> = OnceLock::new();
+    let grain = GRAIN.get_or_init(|| {
+        ["fur", "plumage", "scales"]
+            .map(|name| sprite(&format!("textures/mobs/{name}")).data.unwrap())
+    });
+    let detail = &grain[match species {
+        Species::Pheasant => 1,
+        Species::Herring | Species::Perch => 2,
+        _ => 0,
+    }];
+    let name = species.key().strip_prefix("mob.").unwrap();
+    let coat = sprite(&format!("textures/mobs/{name}")).data.unwrap();
+    let mut pixels = Vec::with_capacity(coat.len() * 2);
+    for (a, b) in coat
+        .as_chunks::<{ SPRITE * 4 }>()
+        .0
+        .iter()
+        .zip(detail.as_chunks::<{ SPRITE * 4 }>().0.iter())
+    {
+        pixels.extend_from_slice(a);
+        pixels.extend_from_slice(b);
+    }
+    pixel_image(pixels, 2 * SPRITE)
+}
+
 fn sprite_image(rgba: Vec<u8>) -> Image {
+    pixel_image(rgba, SPRITE)
+}
+
+fn pixel_image(rgba: Vec<u8>, width: usize) -> Image {
     let mut image = Image::new(
         Extent3d {
-            width: SPRITE as u32,
+            width: width as u32,
             height: SPRITE as u32,
             depth_or_array_layers: 1,
         },
@@ -810,14 +887,30 @@ mod tests {
                 if path.extension().is_some_and(|ext| ext == "png") {
                     assert_eq!(
                         image::image_dimensions(&path).unwrap(),
-                        (side, side),
+                        if dir == "blocks"
+                            && path
+                                .file_stem()
+                                .unwrap()
+                                .to_string_lossy()
+                                .starts_with("large_chest_")
+                        {
+                            (64, 32)
+                        } else {
+                            (side, side)
+                        },
                         "{}",
                         path.display()
                     );
                 }
             }
         }
+        for species in crate::life::Species::ALL {
+            let name = species.key().strip_prefix("mob.").unwrap();
+            assert!(!read_texture(&format!("textures/mobs/{name}")).is_empty());
+            assert_eq!(coat_image(species).size(), UVec2::new(128, 64));
+        }
         for name in [
+            "textures/mobs/markings",
             "textures/mobs/scales",
             "textures/mobs/plumage",
             "textures/mobs/fur",
@@ -835,7 +928,10 @@ mod tests {
         };
         for block in crate::world::Block::ALL {
             let name = FILES[block.tile(IVec3::Y) as usize];
-            if name.starts_with("textures/items/") && block.tool_index().is_none() {
+            if name.starts_with("textures/items/")
+                && block.tool_index().is_none()
+                && !block.backpack()
+            {
                 let original = png(&read_texture(name), 64, 64).unwrap().into_rgba8();
                 assert_eq!(
                     icon(&atlas, block).data.unwrap(),
@@ -858,10 +954,10 @@ mod tests {
     #[test]
     fn shadow_fast_path_covers_only_opaque_tiles() {
         // Keep the UV cutoff in terrain_depth.wgsl in sync with the atlas.
-        assert_eq!((Tile::Leaves as usize, COLS, ROWS, COUNT), (6, 10, 11, 110));
+        assert_eq!((Tile::LogTop as usize, COLS, ROWS, COUNT), (5, 10, 12, 114));
         for row in &pixels().as_chunks::<{ WIDTH * 4 }>().0[..STRIDE] {
             assert!(
-                row[..6 * STRIDE * 4]
+                row[..Tile::LogTop as usize * STRIDE * 4]
                     .as_chunks::<4>()
                     .0
                     .iter()

@@ -18,11 +18,12 @@ struct Trial {
     step: u8,
     frames: u32,
     press: Option<Action>,
+    restore_unfocused: bool,
 }
 pub fn install(app: &mut App) {
-    let Some(role) = std::env::args().find(|a| {
+    let Some(role) = super::args().find(|&a| {
         matches!(
-            a.as_str(),
+            a,
             "--lan-trial-host" | "--lan-trial-guest" | "--lan-trial-solo"
         )
     }) else {
@@ -38,6 +39,7 @@ pub fn install(app: &mut App) {
         step: 0,
         frames: 0,
         press: None,
+        restore_unfocused: false,
     })
     .add_systems(
         Update,
@@ -53,8 +55,18 @@ pub fn install(app: &mut App) {
     );
 }
 // Exercise the real rendered buttons and the normal input dispatch.
-fn press(mut trial: ResMut<Trial>, mut buttons: Query<(&Action, &mut Interaction)>) {
+fn press(
+    mut trial: ResMut<Trial>,
+    mut buttons: Query<(&Action, &mut Interaction)>,
+    mut window: Single<&mut Window>,
+) {
     if let Some(target) = trial.press.take() {
+        // The guest may own OS focus. Simulate it for just the host's
+        // dropdown click, otherwise input dismisses the list on focus loss.
+        if matches!(target, Action::Mode(_)) && !window.focused {
+            trial.restore_unfocused = true;
+            window.bypass_change_detection().focused = true;
+        }
         let (_, mut state) = buttons
             .iter_mut()
             .find(|(action, _)| **action == target)
@@ -67,12 +79,17 @@ fn drive(
     mut menu: ResMut<Menu>,
     mut s: ResMut<Session>,
     sun: Res<crate::lighting::SolarTime>,
-    mut cursor: Single<&mut bevy::window::CursorOptions>,
+    window: Single<(&mut bevy::window::CursorOptions, &mut Window)>,
     mut commands: Commands,
     server: Option<Res<crate::game::server::Server>>,
 ) {
+    let (mut cursor, mut window) = window.into_inner();
+    if std::mem::take(&mut trial.restore_unfocused) {
+        window.bypass_change_detection().focused = false;
+    }
     trial.frames += 1;
-    if trial.frames < 25 && (trial.host || trial.step != 6 || !s.menu) {
+    let dropdown = trial.host && trial.step == 3 && menu.select.is_some();
+    if trial.frames < 12 && !dropdown && (trial.host || trial.step != 6 || !s.menu) {
         return;
     }
     let mut shot = |label: &str| {
@@ -213,6 +230,7 @@ fn drive(
         }
         _ => return,
     }
+    debug!("LAN trial step {} completed", trial.step);
     trial.step += 1;
     trial.frames = 0;
 }

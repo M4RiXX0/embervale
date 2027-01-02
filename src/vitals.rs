@@ -265,11 +265,7 @@ pub fn needs(
     mut last: Local<Option<[u32; 2]>>,
 ) {
     let stats = &session.stats;
-    let values = (!menu.hide_hud
-        && !session.menu
-        && !cursor.visible
-        && !stats.creative
-        && !stats.legacy_terrain)
+    let values = (!menu.hide_hud && !session.menu && !cursor.visible && !stats.creative)
         .then(|| [stats.needs.satiety, stats.needs.hydration].map(Needs::percent));
     if *last == values {
         return;

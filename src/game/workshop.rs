@@ -35,6 +35,23 @@ pub enum Job {
 }
 
 impl Job {
+    /// Keep crafting the same species after the shortcut selects its output.
+    /// With no matching selection prefer the first available recipe in RON.
+    pub fn boards(stats: &Stats) -> Result<Self, &'static str> {
+        let selected = stats.at(stats.selected);
+        recipes()
+            .iter()
+            .enumerate()
+            .filter(|(_, (input, n, out, _))| {
+                out.planks() && stats.pack.count(*input) >= u32::from(*n)
+            })
+            .min_by_key(|(_, (input, _, out, _))| {
+                selected != Some(*input) && selected != Some(*out)
+            })
+            .map(|(i, _)| Self::Material(i))
+            .ok_or("error.materials")
+    }
+
     pub fn station(self) -> Option<Station> {
         match self {
             Self::Forge(_, false) => Some(Station::Tools),
@@ -103,6 +120,21 @@ impl Job {
 mod tests {
     use super::*;
     use Block::*;
+    #[test]
+    fn boards_shortcut_matches_the_selected_species_then_uses_remaining_logs() {
+        let mut stats = Stats::default();
+        for b in [Wood, Birch, Spruce, Spruce] {
+            stats.pack.insert(b, 1);
+        }
+        stats.pick(Spruce);
+        for expected in [SprucePlanks, SprucePlanks, Planks, BirchPlanks] {
+            let job = Job::boards(&stats).unwrap();
+            assert_eq!(job.make(&mut stats, None), Ok((expected, 4)));
+            stats.pick(expected);
+        }
+        assert_eq!(Job::boards(&stats), Err("error.materials"));
+    }
+
     #[test]
     fn stations_are_buildable_by_hand_and_unlock_only_their_own_recipes() {
         let mut stats = Stats::default();

@@ -94,7 +94,7 @@ impl Style<'_> {
                     for i in offset..offset+4 {
                         let idx=EQUIP+i;
                         let worn=s.gear.equipped(i);
-                        let active=matches!(m.picked,Some(Pick::Source(j,_)) if j==idx || (j<SLOTS && s.at(j).and_then(Block::garment).is_some_and(|(l,k)|l.slot(k)==i)));
+                        let active=matches!(m.picked,Some(Pick::Source(j,_)) if j==idx || (j<s.pack.capacity() && s.at(j).and_then(Block::equipment_slot)==Some(i)));
                         col.spawn((Button,Action::Belt(idx),Accent(active),cell(active,54.,54.))).with_children(|slot|{
                             let b=worn.unwrap_or_else(|| if offset==0 {Layer::Cloth.item(i)}else{Layer::Iron.item(i-4)});
                             let mut icon=ImageNode::new(icons.item(b,false));
@@ -103,6 +103,49 @@ impl Style<'_> {
                         });
                     }
                 });
+            }
+        });
+        let bag = s.pack.backpack();
+        let idx = EQUIP + 8;
+        let active = matches!(m.picked, Some(Pick::Source(j,_)) if j == idx || s.at(j).is_some_and(Block::backpack));
+        p.spawn(Node {
+            width: percent(100),
+            justify_content: JustifyContent::Center,
+            ..row()
+        })
+        .with_children(|q| {
+            q.spawn((
+                Button,
+                Action::Belt(idx),
+                Accent(active),
+                cell(active, 54., 50.),
+            ))
+            .with_children(|slot| {
+                let mut icon =
+                    ImageNode::new(icons.item(bag.unwrap_or(Block::SmallBackpack), false));
+                if bag.is_none() {
+                    icon.color = Color::srgba(0.75, 0.86, 1., 0.35);
+                }
+                slot.spawn((icon, crate::hud::square(42.), FocusPolicy::Pass));
+            });
+            self.text(
+                q,
+                self.locale
+                    .text(bag.map_or("gear.backpack", Block::name_key)),
+                17.,
+                if bag.is_some() {
+                    GOLD
+                } else {
+                    crate::theme::MUTED
+                },
+            );
+            if bag.is_some() {
+                self.text(
+                    q,
+                    format!("+{}", s.pack.capacity() - crate::pack::SLOTS),
+                    17.,
+                    crate::theme::FOCUS,
+                );
             }
         });
         p.spawn((

@@ -132,6 +132,15 @@ fn wrap_crosses_both_axes_without_losing_fraction() {
     assert!(settings.cross(&mut eye));
     assert_eq!(eye, Vec3::new(-9999.75, -42., 9999.875));
     assert!(!settings.cross(&mut eye));
+    let across = Vec3::new(9999.75, -36., -9999.625);
+    let offset = Vec3::new(-0.5, 6., 0.5);
+    assert_eq!(settings.delta(eye, across), offset);
+    assert_eq!(settings.delta(across, eye), -offset);
+    let bounded = Settings {
+        wrap: false,
+        ..settings
+    };
+    assert_eq!(bounded.delta(eye, across), across - eye);
 }
 #[test]
 fn wrapped_edit_updates_both_meshes_and_raycast() {
@@ -339,7 +348,7 @@ fn replacing_deep_stone_cannot_replenish_iron() {
 #[test]
 #[ignore = "manual release benchmark: repeated local block reads"]
 fn local_read_benchmark() {
-    let mut world = World::benchmark(123, default());
+    let mut world = World::generate(123, default());
     world.set(IVec3::new(1, 1, 1), Some(Block::Bricks));
     for _ in 0..5 {
         let t = std::time::Instant::now();
@@ -663,41 +672,39 @@ fn a_pickup_is_targetable_but_does_not_block_sight() {
 }
 
 #[test]
-fn exposed_strata_touch_the_surface_on_steep_terrain() {
-    // Look at the actual cliff faces in the "cliffs" smoke scene.
+fn exposed_rock_is_coherent_above_ground() {
     let w = World::generate(0, default());
-    let mut rocks = Vec::new();
-    let mut max_drop = 0;
-    for x in -406..=-374 {
-        for z in -610..=-586 {
-            let p = IVec2::new(x, z);
-            let col = w.ground(0, p);
-            let high = col.height.unwrap();
-            let low = w.height(0, p + IVec2::Y);
-            max_drop = max_drop.max(high - low);
-            if high >= 16 && high - low >= 5 {
-                assert!(col.block(high).is_some_and(Block::rock));
+    let mut rocks = HashSet::new();
+    let mut grass = 0;
+    let mut snow = 0;
+    for x in (-960..0).step_by(5) {
+        for z in (-380..540).step_by(5) {
+            let col = w.ground(0, IVec2::new(x, z));
+            let h = col.height.unwrap();
+            if h < 115 {
+                continue;
             }
-            for y in low + 1..=high {
-                let b = col.block(y).unwrap();
-                if b.rock() && !rocks.contains(&b) {
-                    rocks.push(b);
-                }
+            let top = col.block(h).unwrap();
+            grass += usize::from(top == Block::Grass);
+            snow += usize::from(top == Block::Snow);
+            if top.rock() {
+                rocks.insert(top as u32);
+                assert_eq!(col.block(h - 30), Some(top));
             }
         }
     }
-    assert!(max_drop >= 8);
-    assert!(rocks.len() >= 3, "{rocks:?}");
+    assert!(rocks.len() >= 3 && grass > 500 && snow > 500);
 }
 
 #[test]
-fn ranges_leave_building_space_and_form_tall_cliffs() {
+fn mountain_ranges_have_walkable_slopes_and_snowy_summits() {
     let mut rocks = [false; 4];
     for seed in [0, 42, 789, u32::MAX] {
         let w = World::generate(seed, default());
         let mut summit = (0, IVec2::ZERO);
         let mut deepest = 0;
         let (mut land, mut gentle, mut cliffs) = (0, 0, 0);
+        let (mut upland, mut walkable) = (0, 0);
         for x in (-1536..1536).step_by(9) {
             for z in (-1536..1536).step_by(9) {
                 let p = IVec2::new(x, z);
@@ -714,7 +721,12 @@ fn ranges_leave_building_space_and_form_tall_cliffs() {
                 }
                 let slope = (h - w.height(seed, p + IVec2::X)).abs();
                 cliffs += usize::from(slope >= 5);
-                gentle += usize::from(slope <= 1 && (h - w.height(seed, p + IVec2::Y)).abs() <= 1);
+                let can_walk = slope <= 1 && (h - w.height(seed, p + IVec2::Y)).abs() <= 1;
+                gentle += usize::from(can_walk);
+                if h >= 112 {
+                    upland += 1;
+                    walkable += usize::from(can_walk);
+                }
                 for (i, b) in [
                     Block::Granite,
                     Block::Basalt,
@@ -729,10 +741,11 @@ fn ranges_leave_building_space_and_form_tall_cliffs() {
             }
         }
         println!(
-            "seed {seed}: summit {summit:?}, bed {deepest}, land {land}, gentle {gentle}, cliffs {cliffs}"
+            "seed {seed}: summit {summit:?}, bed {deepest}, land {land}, gentle {gentle}, cliffs {cliffs}, upland {walkable}/{upland}"
         );
-        assert!(summit.0 > 250 && deepest < -30);
-        assert!(gentle * 4 > land * 3 && cliffs > 80);
+        assert!((400..=450).contains(&summit.0) && deepest < -90);
+        assert!(gentle * 10 > land * 9 && cliffs * 100 < land);
+        assert!(upland > 1_000 && walkable * 5 > upland * 4);
         // The small starter kits stay on dry terrain, the rest is natural.
         for x in -3..=3 {
             for z in -3..=3 {
@@ -746,7 +759,7 @@ fn ranges_leave_building_space_and_form_tall_cliffs() {
 #[test]
 fn alpine_snapshots_match_map_blocks_and_both_lods() {
     let w = World::generate(0, default());
-    let p = IVec2::new(-825, 156);
+    let p = IVec2::new(-564, 66);
     let (h, b) = w.habitat(p).unwrap();
     assert!(h > 300 && b == Biome::Peaks);
     let top = IVec3::new(p.x, h, p.y);
@@ -808,34 +821,6 @@ fn terrain_beyond_the_start_has_building_plots() {
         println!("seed {seed}: {plots} gentle 11x11 meadow plots");
         assert!(plots >= 12);
     }
-}
-
-#[test]
-fn previous_highlands_preserve_the_level_home_site_and_new_mountains_reach_400() {
-    for seed in [0, 1, 42, 123, 789, u32::MAX] {
-        for radius in [64, MAX_RADIUS] {
-            let mut w = World::generate(seed, Settings { radius, wrap: true });
-            w.generator = Generator::Broad;
-            for x in -11..=11 {
-                for z in -11..=11 {
-                    let p = IVec2::new(x, z);
-                    assert_eq!(w.map_surface(p), Some((3, Block::Grass, Biome::Meadow)));
-                    assert_eq!(w.water_depth(p), 0);
-                    if x.abs() <= 8 && (1..=11).contains(&z) {
-                        assert!(w.block(IVec3::new(x, 4, z)).is_none());
-                    }
-                    for y in -2..=3 {
-                        assert!(w.solid(IVec3::new(x, y, z)));
-                    }
-                }
-            }
-        }
-    }
-    let w = World::generate(0, default());
-    let peak = IVec2::new(-825, 147);
-    assert_eq!(w.habitat(peak), Some((400, Biome::Peaks)));
-    assert!(w.solid(IVec3::new(peak.x, 400, peak.y)));
-    assert!(!w.solid(IVec3::new(peak.x, 401, peak.y)));
 }
 
 #[test]

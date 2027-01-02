@@ -152,7 +152,7 @@ pub fn update_hud(
     if !perf.welcome_checked && !menu.wait_release && s.message.is_empty() {
         perf.welcome_checked = true;
         let first = if s.slot == 0 {
-            std::env::args().any(|a| a == "--welcome-view")
+            crate::smoke::flag("--welcome-view")
         } else {
             first_entry(crate::paths::data())
         };

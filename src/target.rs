@@ -20,17 +20,23 @@ pub struct Gauge;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hint {
-    Chest(usize),
+    Chest(usize, usize),
     Hearth(crate::game::camp::State),
     Timber(u8),
     Crop(u8),
     Block,
 }
-fn hint(session: &Session, settings: Settings, hit: IVec3, block: Block) -> Hint {
+fn hint(
+    session: &Session,
+    settings: Settings,
+    sun: &crate::lighting::SolarTime,
+    hit: IVec3,
+    block: Block,
+) -> Hint {
     if block == Block::Tuft
         && let Some(n) = settings
             .canonical(hit)
-            .and_then(|p| session.stats.remaining(p))
+            .and_then(|p| session.stats.remaining(p, sun))
     {
         return Hint::Crop(n);
     }
@@ -42,12 +48,12 @@ fn hint(session: &Session, settings: Settings, hit: IVec3, block: Block) -> Hint
             .unwrap_or_default();
         return Hint::Hearth(hearth.state(block));
     }
-    if block == Block::Chest {
+    if block.chest() {
         let used = settings
             .canonical(hit)
             .and_then(|pos| session.chests.get(&pos))
             .map_or(0, |c| c.used());
-        return Hint::Chest(used);
+        return Hint::Chest(used, crate::pack::Chest::new(block).capacity());
     }
     Hint::Block
 }
@@ -146,7 +152,12 @@ pub struct Progress;
 pub fn update(
     locale: Res<crate::i18n::Locale>,
     menu: Res<crate::menu::Menu>,
-    state: (Res<Session>, Res<World>, Res<Aim>),
+    state: (
+        Res<Session>,
+        Res<World>,
+        Res<Aim>,
+        Res<crate::lighting::SolarTime>,
+    ),
     cursor: Single<&CursorOptions>,
     keys: Res<crate::Controls>,
     input: Res<ButtonInput<KeyCode>>,
@@ -160,7 +171,7 @@ pub fn update(
     mut header: Single<(&mut Node, &mut Visibility), HeaderFilter>,
     (window, graphics): (Single<&Window>, Res<crate::graphics::Graphics>),
 ) {
-    let (session, world, aim) = state;
+    let (session, world, aim, sun) = state;
     // Keep the whole card clear of the meters.
     let width = window.width() / graphics.hud_scale(window.size());
     let offset = if session.stats.creative {
@@ -188,7 +199,13 @@ pub fn update(
             {
                 Hint::Timber(n)
             } else {
-                hint(&session, world.settings, p, b)
+                hint(
+                    &session,
+                    world.settings,
+                    &sun,
+                    world.fixture_root(p, b).unwrap_or(p),
+                    b,
+                )
             };
             (status, b)
         })
@@ -223,7 +240,7 @@ pub fn update(
                     }
                 }
             }
-            Some(Hint::Chest(n)) => locale.format("hint.chest", &[("n", &(n))]),
+            Some(Hint::Chest(n, max)) => locale.format("hint.chest", &[("n", &n), ("max", &max)]),
             _ => String::new(),
         };
         detail.0 = if info.is_empty() {
@@ -258,8 +275,14 @@ mod tests {
             count: 18,
         });
         assert_eq!(
-            hint(&s, settings, IVec3::new(16, 2, -17), Block::Chest),
-            Hint::Chest(1)
+            hint(
+                &s,
+                settings,
+                &default(),
+                IVec3::new(16, 2, -17),
+                Block::Chest
+            ),
+            Hint::Chest(1, 27)
         );
     }
 }

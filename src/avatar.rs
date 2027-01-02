@@ -25,7 +25,7 @@ mod head;
 mod wildlife;
 pub(crate) use wildlife::{animal, firefly};
 mod surface;
-use crate::game::Layer;
+use crate::{game::Layer, world::Block};
 pub use head::FEATURES;
 pub(crate) use surface::{SkinAtlas, Surface};
 
@@ -191,10 +191,25 @@ struct Model<'a> {
     mesh: Option<Mesh>,
     atlas: Option<&'a mut SkinAtlas>,
 }
-#[derive(Component, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Arm {
     Left,
     Right,
+}
+/// The elbow is just behind the centre of the sleeve. The outside edge
+/// stays closed on flexion and the grip stays fixed in the palm.
+pub const ELBOW: Vec3 = Vec3::new(0., -4., -1.65);
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub enum Segment {
+    Upper(Arm),
+    Forearm(Arm),
+}
+impl Segment {
+    pub fn side(self) -> Arm {
+        match self {
+            Self::Upper(a) | Self::Forearm(a) => a,
+        }
+    }
 }
 impl Arm {
     pub fn side(self) -> f32 {
@@ -213,7 +228,7 @@ pub enum Body {
 enum Part {
     Portrait,
     Body(Body),
-    Arm(Arm),
+    Arm(Segment),
 }
 impl Model<'_> {
     fn add(&mut self, c: u32, pos: [f32; 3], size: [f32; 3]) {
@@ -376,11 +391,115 @@ pub fn ears() -> Mesh {
     let mut m = Model::default();
     for (x, z, h) in [(-0.2, 0.05, 0.7), (0., -0.16, 0.87), (0.2, 0.12, 0.61)] {
         m.add(0xb78d32, [x, h / 2., z], [0.044, h, 0.044]);
-        m.add(0xffc146, [x, h, z], [0.13, 0.26, 0.13]);
-        m.add(0xffeb87, [x, h + 0.15, z], [0.07, 0.08, 0.07]);
+        for side in [-1., 1.] {
+            m.add(
+                0x929338,
+                [x + side * 0.055, h * 0.54, z],
+                [0.094, 0.04, 0.056],
+            );
+            m.add(
+                0xb9a538,
+                [x + side * 0.107, h * 0.54 + 0.052, z],
+                [0.042, 0.13, 0.05],
+            );
+            for i in 0..4 {
+                let t = i as f32;
+                let width = 0.074 - t * 0.008;
+                m.add(
+                    if i % 2 == 0 { 0xffc146 } else { 0xe49d2b },
+                    [
+                        x + side * width * 0.43,
+                        h - 0.09 + t * 0.064 + side * 0.013,
+                        z,
+                    ],
+                    [width, 0.079, width * 1.52],
+                );
+            }
+            m.add(
+                0xffe98a,
+                [x + side * 0.041, h + 0.166, z],
+                [0.016, 0.116, 0.021],
+            );
+        }
+        m.add(0xffeb87, [x, h + 0.15, z], [0.045, 0.103, 0.041]);
     }
     m.mesh.unwrap()
 }
+fn backpack(m: &mut Model<'_>, large: bool, leg: f32, w: f32, armored: bool) {
+    let (width, height, depth) = if large {
+        (w + 0.5, 8.5, 4.)
+    } else {
+        (w - 1., 6.5, 3.)
+    };
+    let y = leg + 5.25;
+    let back = if armored { 2.75 } else { 2.5 };
+    let z = -back - depth * 0.5;
+    let flap = if large { 0xc9763e } else { 0xe9994c };
+    let strap = 0x683824;
+    let edge = 0x422935;
+    m.textured(Surface::Weave, 0x985032, [0., y, z], [width, height, depth]);
+    m.add(
+        flap,
+        [0., y + height * 0.32, z - 0.18],
+        [width + 0.25, height * 0.38, depth + 0.25],
+    );
+    m.add(
+        edge,
+        [0., y + height * 0.12, z - depth * 0.5 - 0.25],
+        [width, 0.25, 0.25],
+    );
+    m.add(
+        0xb86737,
+        [0., y - height * 0.22, z - depth * 0.5 - 0.35],
+        [width * 0.64, 2.25, 1.],
+    );
+    m.add(
+        flap,
+        [0., y - height * 0.22 + 0.7, z - depth * 0.5 - 0.44],
+        [width * 0.69, 1., 1.25],
+    );
+    m.add(
+        GOLD,
+        [0., y - height * 0.22 + 0.22, z - depth * 0.5 - 1.10],
+        [0.65, 0.65, 0.25],
+    );
+    if large {
+        m.textured(
+            Surface::Weave,
+            0x4ba292,
+            [0., y + height * 0.5 + 0.7, z],
+            [width + 1.5, 2., 2.75],
+        );
+        for side in [-1., 1.] {
+            m.add(
+                0x235f58,
+                [side * (width * 0.5 + 0.78), y + height * 0.5 + 0.7, z],
+                [0.25, 1.25, 1.75],
+            );
+        }
+    }
+    for side in [-1., 1.] {
+        let x = side * width * 0.30;
+        m.add(
+            strap,
+            [x, y + height * 0.22, z - depth * 0.5 - 0.4],
+            [0.75, height * 0.57, 0.25],
+        );
+        m.add(
+            GOLD,
+            [x, y + height * 0.13, z - depth * 0.5 - 0.64],
+            [1., 0.75, 0.25],
+        );
+        if large {
+            m.add(strap, [x, y + height * 0.5 + 0.65, z], [0.75, 2.25, 3.]);
+        }
+        let x = side * w * 0.31;
+        m.add(strap, [x, leg + 7., back + 0.12], [0.88, 6.75, 0.38]);
+        m.add(strap, [x, leg + 10.20, 0.], [0.88, 0.55, back * 2. + 0.5]);
+        m.add(GOLD, [x, leg + 5.7, back + 0.35], [1., 0.55, 0.25]);
+    }
+}
+
 const TROUSERS: u32 = 0x414563;
 const BOOT: u32 = 0x422c31;
 const IRON: u32 = 0x899bb5;
@@ -399,6 +518,9 @@ impl Look {
     pub fn legs(self) -> f32 {
         self.dimensions().1
     }
+    pub(crate) fn hip_offset(self) -> f32 {
+        (self.dimensions().0 - if self.sex == Sex::Female { 0.5 } else { 0. }) * UNIT * 0.25
+    }
     fn arm_width(self) -> f32 {
         match self.race {
             Dwarf => 4.25,
@@ -415,17 +537,34 @@ impl Look {
             -0.25,
         )
     }
-    pub fn mesh(self, gear: crate::game::Gear, atlas: &mut SkinAtlas) -> Mesh {
-        self.build(gear, Part::Portrait, atlas)
+    pub fn mesh(self, gear: crate::game::Gear, bag: Option<Block>, atlas: &mut SkinAtlas) -> Mesh {
+        self.build(gear, Part::Portrait, bag, atlas)
     }
-    pub fn body(self, gear: crate::game::Gear, part: Body, atlas: &mut SkinAtlas) -> Mesh {
-        self.build(gear, Part::Body(part), atlas)
+    pub fn body(
+        self,
+        gear: crate::game::Gear,
+        part: Body,
+        bag: Option<Block>,
+        atlas: &mut SkinAtlas,
+    ) -> Mesh {
+        self.build(gear, Part::Body(part), bag, atlas)
     }
-    pub fn arm(self, gear: crate::game::Gear, arm: Arm, atlas: &mut SkinAtlas) -> Mesh {
-        self.build(gear, Part::Arm(arm), atlas)
-            .transformed_by(Transform::from_translation(-self.shoulder(arm)))
+    pub fn arm(self, gear: crate::game::Gear, part: Segment, atlas: &mut SkinAtlas) -> Mesh {
+        let pivot = self.shoulder(part.side())
+            + match part {
+                Segment::Upper(_) => Vec3::ZERO,
+                Segment::Forearm(_) => ELBOW,
+            };
+        self.build(gear, Part::Arm(part), None, atlas)
+            .transformed_by(Transform::from_translation(-pivot))
     }
-    fn build(self, gear: crate::game::Gear, part: Part, atlas: &mut SkinAtlas) -> Mesh {
+    fn build(
+        self,
+        gear: crate::game::Gear,
+        part: Part,
+        bag: Option<Block>,
+        atlas: &mut SkinAtlas,
+    ) -> Mesh {
         let palettes = self.palettes();
         let [skin, _, _, cloth] = std::array::from_fn(|i| palettes[i].1[self.colors[i]]);
         let mut m = Model {
@@ -449,33 +588,38 @@ impl Look {
         let shadow = |rgb: u32| ((rgb & 0xfefefe) >> 1) + ((rgb & 0xfcfcfc) >> 2);
         for joint in [Arm::Right, Arm::Left] {
             let side = joint.side();
-            if part == Part::Portrait || part == Part::Arm(joint) {
+            let upper = part == Part::Portrait || part == Part::Arm(Segment::Upper(joint));
+            let forearm = part == Part::Portrait || part == Part::Arm(Segment::Forearm(joint));
+            if upper || forearm {
                 let Vec3 { x, z, .. } = self.shoulder(joint);
                 let y = leg + 1.;
-                let end = 9.;
+                let start: f32 = if forearm { -1. } else { 4. };
+                let end: f32 = if upper { 9. } else { 4. };
                 // End the skin inside the cuff. A second cap at the shoulder
                 // would be coplanar with the sleeve in both projections.
                 let bare_end = if shirt { 3.25 } else { end };
-                // A single straight arm keeps the grip eight units below the shoulder.
-                m.textured(
-                    Surface::Skin,
-                    skin,
-                    [x, y + (bare_end - 1.) / 2., z],
-                    [arm, bare_end + 1., 4.],
-                );
-                if shirt && plate(1).is_none() {
+                if bare_end > start {
+                    m.textured(
+                        Surface::Skin,
+                        skin,
+                        [x, y + (bare_end + start) / 2., z],
+                        [arm, bare_end - start, 4.],
+                    );
+                }
+                if forearm && shirt && plate(1).is_none() {
                     m.add(shadow(cloth), [x, y + 3., z], [arm + 0.5, 0.5, 4.5]);
                     m.add(GOLD, [x, y + 3.375, z], [arm + 0.5, 0.25, 4.5]);
                 }
                 if shirt {
+                    let cuff = start.max(3.);
                     m.textured(
                         Surface::Sleeve,
                         cloth,
-                        [x, y + (end + 3.) / 2., z],
-                        [arm + 0.25, end - 3., 4.25],
+                        [x, y + (end + cuff) / 2., z],
+                        [arm + 0.25, end - cuff, 4.25],
                     );
                 }
-                if let Some(c) = plate(1) {
+                if upper && let Some(c) = plate(1) {
                     m.textured(outfit(1), c, [x, y + 7.5, z], [arm + 0.75, 3.5, 4.75]);
                     m.add(
                         if gear.outer[1] == Some(Layer::Leather) {
@@ -491,10 +635,12 @@ impl Look {
                         [x + side * arm * 0.34, y + 6.5, z + 2.375],
                         [0.42, 0.42, 0.22],
                     );
+                }
+                if forearm && let Some(c) = plate(1) {
                     m.textured(outfit(1), c, [x, y + 2.7, z], [arm + 0.5, 2., 4.5]);
                     m.add(GOLD, [x, y + 2., z], [arm + 0.75, 0.25, 4.75]);
                 }
-                if part == Part::Arm(joint) {
+                if part != Part::Portrait {
                     return m.mesh.unwrap();
                 }
             }
@@ -690,6 +836,15 @@ impl Look {
             m.add(BOOT, [0., leg + 2.375, 0.], [w + 0.75, 1., 5.75]);
             m.add(GOLD, [0., leg + 2.375, 2.875], [1.5, 1., 0.25]);
         }
+        if let Some(b) = bag {
+            backpack(
+                &mut m,
+                b == Block::LargeBackpack,
+                leg,
+                w,
+                plate(1).is_some(),
+            );
+        }
         if part != Part::Portrait {
             return m.mesh.unwrap();
         }
@@ -845,7 +1000,7 @@ mod tests {
                     ..default()
                 };
                 let mut atlas = SkinAtlas::new(look);
-                let torso = look.body(default(), Body::Torso, &mut atlas);
+                let torso = look.body(default(), Body::Torso, None, &mut atlas);
                 let positions = torso
                     .attribute(Mesh::ATTRIBUTE_POSITION)
                     .unwrap()
@@ -867,8 +1022,8 @@ mod tests {
                         assert!(v[1] > look.legs() && v[1] < look.legs() + 4.);
                     }
                 }
-                let left = look.arm(default(), Arm::Left, &mut atlas);
-                let right = look.arm(default(), Arm::Right, &mut atlas);
+                let left = look.arm(default(), Segment::Forearm(Arm::Left), &mut atlas);
+                let right = look.arm(default(), Segment::Forearm(Arm::Right), &mut atlas);
                 let bottom = |mesh: &Mesh| {
                     mesh.attribute(Mesh::ATTRIBUTE_POSITION)
                         .unwrap()
@@ -879,7 +1034,10 @@ mod tests {
                         .fold(f32::INFINITY, f32::min)
                 };
                 for (side, mesh) in [(Arm::Left, &left), (Arm::Right, &right)] {
-                    assert!((bottom(mesh) + look.shoulder(side).y - bottom(&torso)).abs() < 0.001);
+                    assert!(
+                        (bottom(mesh) + look.shoulder(side).y + ELBOW.y - bottom(&torso)).abs()
+                            < 0.001
+                    );
                 }
                 assert_eq!(left.count_vertices(), 24);
                 assert_eq!(left.count_vertices(), right.count_vertices());
@@ -896,7 +1054,7 @@ mod tests {
         };
         for sex in [Sex::Male, Sex::Female] {
             let look = Look { sex, ..default() };
-            let torso = look.body(gear, Body::Torso, &mut SkinAtlas::new(look));
+            let torso = look.body(gear, Body::Torso, None, &mut SkinAtlas::new(look));
             let vertices = torso
                 .attribute(Mesh::ATTRIBUTE_POSITION)
                 .unwrap()
@@ -928,9 +1086,9 @@ mod tests {
                 let mut atlas = SkinAtlas::new(look);
                 for hand in [false, true] {
                     let mesh = if hand {
-                        look.arm(gear, Arm::Right, &mut atlas)
+                        look.arm(gear, Segment::Forearm(Arm::Right), &mut atlas)
                     } else {
-                        look.mesh(gear, &mut atlas)
+                        look.mesh(gear, None, &mut atlas)
                     };
                     let positions = mesh
                         .attribute(Mesh::ATTRIBUTE_POSITION)
@@ -944,7 +1102,7 @@ mod tests {
                             .map(|p| p[1])
                             .fold(f32::NEG_INFINITY, f32::max)
                     };
-                    assert!(end(0) < end(3) - 1.);
+                    assert!(end(0) < end(3) - 0.5);
                     if !hand {
                         assert!(end(5) < end(8) - 1.);
                     }
@@ -975,28 +1133,34 @@ mod tests {
                     },
                 ] {
                     let mut atlas = SkinAtlas::new(look);
-                    let arm = look.arm(armor, Arm::Right, &mut atlas);
-                    let body = look.mesh(armor, &mut atlas);
-                    // The equipped arm is the portrait's right arm, relative to its shoulder.
-                    let vertices = |mesh: &Mesh| {
+                    let body = look.mesh(armor, Some(Block::LargeBackpack), &mut atlas);
+                    let upper = look.arm(armor, Segment::Upper(Arm::Right), &mut atlas);
+                    let lower = look.arm(armor, Segment::Forearm(Arm::Right), &mut atlas);
+                    // In the bind pose there is no gap between the sections.
+                    let extent = |mesh: &Mesh, y: f32| {
                         mesh.attribute(Mesh::ATTRIBUTE_POSITION)
                             .unwrap()
                             .as_float3()
                             .unwrap()
-                            .to_vec()
+                            .iter()
+                            .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| {
+                                (lo.min(p[1] + y), hi.max(p[1] + y))
+                            })
                     };
-                    for (local, world) in vertices(&arm).iter().zip(vertices(&body)) {
-                        assert!(
-                            (Vec3::from(*local) + look.shoulder(Arm::Right))
-                                .abs_diff_eq(world.into(), 0.0001)
-                        );
-                    }
+                    let (lo, seam) = extent(&lower, ELBOW.y);
+                    let (joint, hi) = extent(&upper, 0.);
+                    assert_eq!((lo, seam, joint), (-9., -4., -4.));
+                    assert!((1. ..=1.25).contains(&hi));
                     if armor == crate::game::Gear::default() {
-                        assert_eq!(arm.count_vertices(), 24);
+                        assert_eq!(upper.count_vertices(), 24);
+                        assert_eq!(lower.count_vertices(), 24);
                     } else {
-                        assert!(arm.count_vertices() > 24);
+                        assert!(upper.count_vertices() > 24);
+                        assert!(lower.count_vertices() > 24);
                     }
-                    assert!(body.count_vertices() > arm.count_vertices());
+                    assert!(
+                        body.count_vertices() > upper.count_vertices() + lower.count_vertices()
+                    );
                     assert!(body.contains_attribute(Mesh::ATTRIBUTE_COLOR));
                 }
             }

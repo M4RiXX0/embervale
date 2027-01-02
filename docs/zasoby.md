@@ -107,7 +107,7 @@ uruchamiać skryptów z `tools` – mogą nadpisać Twoje zmiany.
 | `ui/hud/crosshair.png` | Celownik wyświetlany na środku ekranu w rozmiarze 16 × 16 |
 | `ui/hud/heart.png`, `crystal.png`, `bolt.png` | Ikony HP, MP i energii. Paski, portret i napisy powstają w `src/vitals.rs`. |
 | `ui/hud/satiety.png`, `hydration.png` | Sytość i woda. Obie ikony tworzy `tools/hud_icons.py`. |
-| `ui/hud/shield.png`, `ui/hud/lake.png`, `ui/hud/legacy.png` i pozostałe ikony biomów | Ochrona postaci, bieżący biom i symbol dawnego generatora |
+| `ui/hud/shield.png`, `ui/hud/lake.png` i pozostałe ikony biomów | Ochrona postaci i bieżący biom |
 | `ui/hud/sigil0.png`–`sigil3.png`, `wheel0.png`–`wheel4.png`, `medallion.png` | Symbole zaklęć, koło wyboru i medalion |
 | `textures/characters/*.png` | [Tekstury modeli postaci](#modele-postaci) |
 | `ui/menu/dusk.png`, `ui/menu/logo.png` i pozostałe PNG w `ui/menu` | Tło, logo i ikony przycisków |
@@ -118,6 +118,14 @@ uruchamiać skryptów z `tools` – mogą nadpisać Twoje zmiany.
 Chmury wykorzystują pole gęstości 3D generowane przy starcie przez
 `src/clouds.rs`. Dawny plik `textures/environment/clouds.png` pozostaje
 w zasobach i nie wpływa na wygląd nieba.
+
+## Tekstury zwierząt
+
+`tools/coats.py` tworzy tekstury gatunków i paletę szczegółów. Przy uruchomieniu
+gra łączy kolorową teksturę z neutralnym wzorem w atlas 128 × 64 px dla
+każdego gatunku. Lewa połowa pokrywa ciało, prawa dostarcza fakturę dla
+barwionych części. Wszystkie pozy używają tego samego materiału.
+Jeden blok odpowiada 64 pikselom. Małe części wykorzystują środek obrazu.
 
 ## Jak narysować i podmienić teksturę atlasu
 
@@ -139,18 +147,19 @@ w zasobach i nie wpływa na wygląd nieba.
 | `textures/items/blueberry.png`, `raspberry.png` | Owoce |
 | `textures/field/waterweed.png`, `heather.png`, `edelweiss.png` | Roślina wodna, wrzos i szarotka |
 | `textures/blocks/granite.png`, `basalt.png`, `limestone.png`, `slate.png` | Skały i ich ikony w plecaku |
+| `textures/mobs/{fox,boar,wolf,bear,hare,deer,chamois,perch,herring,pheasant}.png` | Kolorowa powierzchnia ciała danego gatunku |
+| `textures/mobs/markings.png` | Próbki 4 × 4 px, po 16 w wierszu, według kolejności `Paint` w `src/avatar/wildlife/paint.rs` |
 | `textures/mobs/fur.png`, `plumage.png`, `scales.png` | Wzór sierści, piór i łusek |
 | `textures/blocks/bedrock.png` | Skała macierzysta na spodzie nowych światów |
 | `textures/blocks/stone.png`, `textures/blocks/dirt.png`, `textures/blocks/planks.png`, `textures/blocks/bricks.png` | Pełny kolor na wszystkich ścianach kamienia, ziemi, desek i cegieł |
 | `textures/blocks/grass_block_top.png` | Kolorowa góra trawy |
-| `textures/blocks/grass_block_side.png` | Kolorowa baza boku. Spód bloku korzysta z ziemi |
 | `textures/blocks/grass_block_side_overlay.png` | Kolorowe źdźbła na przezroczystym tle |
 | `textures/blocks/oak_log.png`, `textures/blocks/oak_log_top.png` | Kora oraz przekrój góra/dół |
 | `textures/blocks/oak_sprigs.png` | Ażurowe gałązki. Nasada na dole tekstury |
 | `textures/blocks/birch_sprigs.png`, `textures/blocks/spruce_sprigs.png` | Wystające gałązki brzozy i świerku. Nasada na dole tekstury |
 | `textures/blocks/birch_leaves.png`, `textures/blocks/spruce_leaves.png` | Liście brzozy i igliwie świerku z przezroczystymi prześwitami |
 | `textures/blocks/oak_leaves.png` | Kolorowe liście, alfa poniżej 128 tworzy otwory |
-| `textures/blocks/chest.png`, `textures/items/rope.png`, `textures/field/stick.png`, `textures/field/pebble.png`, `textures/field/tuft.png` | Skrzynia, lina, patyk, kamyk i kępka trawy |
+| `textures/blocks/chest_front.png`, `chest_side.png`, `chest_top.png`, `textures/items/rope.png`, `textures/field/stick.png`, `textures/field/pebble.png`, `textures/field/tuft.png` | Skrzynia, lina, patyk, kamyk i kępka trawy |
 | `textures/items/pick_head.png`, `textures/items/axe_head.png`, `textures/items/spade_head.png`, `textures/items/sword_blade.png`, `textures/items/knife_blade.png` | Części narzędzi i broni |
 
 4. Uruchom ponownie grę. Nie trzeba kompilować po zmianie PNG. Przy pierwszym
@@ -184,7 +193,9 @@ w atlasie. Trzy wzory trawy na łące (`meadow_grass.png`, `bent_grass.png`
 i `wild_oats.png`) tworzy skrypt `tools/grass.py` w grupie `textures`.
 Każdy obraz źródłowy w `textures/field/` ma 64 × 64 px. Dawna ikona
 `tuft.png` pozostaje w ekwipunku. Otoczak i krzemień pobierają fragmenty `field/rock_chip.png`
-w skali 64 pikseli na blok. Starsze grafiki roślin w `blocks/` mają 32 × 32 px.
+w skali 64 pikseli na blok. Ich bryły oraz bliski model pary borowików powstają
+z części w `src/world/pieces.rs`. Te same bryły obsługują celowanie. Z daleka
+borowiki korzystają z płaskiej grafiki `field/mushroom.png`. Starsze grafiki roślin w `blocks/` mają 32 × 32 px.
 
 ## Generatory
 

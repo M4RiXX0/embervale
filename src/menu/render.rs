@@ -81,6 +81,7 @@ pub fn render(
     let (w, h) = match m.page {
         Page::Death => (940., 670.),
         Page::Inventory if m.chest.is_some() => (1280., 624.),
+        Page::Inventory if s.stats.creative && s.stats.pack.backpack().is_some() => (1160., 762.),
         Page::Inventory => (1160., 624.),
         Page::Worlds => (876., 714.),
         Page::Multiplayer => (748., 742.),

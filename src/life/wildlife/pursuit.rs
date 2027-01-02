@@ -11,6 +11,12 @@ pub(super) struct Pursuit {
     rest: u8,
 }
 
+impl Pursuit {
+    pub(super) fn valid(&self) -> bool {
+        self.last_seen.is_finite() && self.memory <= TRACK_TICKS && self.rest <= 60
+    }
+}
+
 impl Species {
     pub(super) fn warning(self) -> &'static str {
         match self {
@@ -22,19 +28,68 @@ impl Species {
     }
 
     pub(super) fn ready(self) -> u8 {
-        RUSH_TICKS + if self == Self::Bear { 8 } else { WINDUP_TICKS }
+        RUSH_TICKS
+            + self
+                .profile()
+                .hunt
+                .as_ref()
+                .map_or(WINDUP_TICKS, |h| h.windup)
     }
 
     pub(super) fn eye_height(self) -> f32 {
-        match self {
-            Self::Bear => 0.89,
-            Self::Wolf => 0.68,
-            _ => 0.55,
-        }
+        self.body(Pose::Step(0))
+            .map_or(0.5, |b| b.face.y + b.head * 0.15)
     }
 }
 
 impl Animal {
+    /// Vision and proximity use the same test for flight, stalking and
+    /// warning. Crouching muffles movement but cannot hide a visible approach.
+    fn detects(&self, w: &World, d: Vec3, eye: Vec3, quiet: bool) -> bool {
+        let alert = self.species.profile().alert;
+        let distance = d.length_squared();
+        if distance > (2. * alert).powi(2) {
+            return false;
+        }
+        let reach = if self.charge > 0 || self.flee > 0 {
+            alert * 2.
+        } else if self.pursuit.memory > 0 {
+            alert * 1.38
+        } else if quiet && !self.species.swims() {
+            let (x, z) = self.facing[1].sin_cos();
+            let facing = Vec2::new(x, z).dot(d.xz().normalize_or_zero());
+            let peripheral = ((facing + 0.3) / 0.9).clamp(0., 1.);
+            let hearing = if self.pause > 0 { 0.24 } else { 0.32 };
+            alert * (hearing + (1. - hearing) * peripheral)
+        } else {
+            alert
+        };
+        distance <= reach.max(1.9).powi(2) && clear(w, eye, -d)
+    }
+
+    #[cfg(test)]
+    pub(super) fn notices(&self, w: &World, feet: Vec3, eye: Vec3, quiet: bool) -> bool {
+        self.closest(w, feet, eye, quiet, &[]).is_some()
+    }
+
+    pub(super) fn closest(
+        &self,
+        w: &World,
+        feet: Vec3,
+        eye: Vec3,
+        quiet: bool,
+        others: &[crate::game::server::Observer],
+    ) -> Option<(Vec3, Vec3)> {
+        let origin = feet + Vec3::Y * self.species.eye_height();
+        std::iter::once((eye, quiet))
+            .chain(others.iter().map(|o| (o.tf.translation, o.quiet)))
+            .filter_map(|(p, sneak)| {
+                let d = w.settings.delta(origin, p);
+                self.detects(w, d, p, sneak).then_some((p, d))
+            })
+            .min_by_key(|(_, d)| d.length_squared().to_bits())
+    }
+
     pub(super) fn follow(&mut self, eye: Vec3) {
         self.pursuit.last_seen = eye;
         self.pursuit.memory = TRACK_TICKS;
@@ -43,7 +98,7 @@ impl Animal {
     }
 
     pub(super) fn trail(&self, w: &World, pos: Vec3) -> Option<Vec3> {
-        (self.pursuit.memory > 0).then(|| delta(w, pos, self.pursuit.last_seen))
+        (self.pursuit.memory > 0).then(|| w.settings.delta(pos, self.pursuit.last_seen))
     }
 
     pub(super) fn recovering(&self) -> bool {
@@ -51,13 +106,12 @@ impl Animal {
     }
 
     pub(super) fn end_charge(&mut self) {
-        if self.charge > 0 && self.species.predator() {
-            self.pursuit.rest = if self.species == Species::Bear {
-                21
-            } else {
-                13
-            };
+        if self.charge > 0
+            && let Some(hunt) = &self.species.profile().hunt
+        {
+            self.pursuit.rest = hunt.recovery;
         }
+        self.rush_start = None;
         self.charge = 0;
     }
 
@@ -74,54 +128,52 @@ impl Animal {
 }
 
 impl Wildlife {
+    #[cfg(test)]
     pub(crate) fn challenge(
         &mut self,
         w: &World,
         eye: Vec3,
         crouched: bool,
     ) -> Option<&'static str> {
+        self.challenge_group(w, eye, crouched, &[])
+            .map(|(_, warning)| warning)
+    }
+
+    pub(crate) fn challenge_group(
+        &mut self,
+        w: &World,
+        eye: Vec3,
+        crouched: bool,
+        others: &[crate::game::server::Observer],
+    ) -> Option<(Vec3, &'static str)> {
         let mut announcement = None;
         let mut busy = self.animals.iter().any(|a| a.charge > 0 || a.recovering());
         for a in &mut self.animals {
             let species = a.species;
             let predator = species.predator();
-            if a.charge > 0
-                || !predator && (species != Species::Boar || a.flee > 0 || crouched || busy)
-            {
+            if a.charge > 0 || !predator && (species != Species::Boar || a.flee > 0 || busy) {
                 continue;
             }
             let tracking = a.pursuit.memory > 0;
-            let reach = species.profile().alert
-                * if tracking {
-                    1.38
-                } else if crouched {
-                    0.52
-                } else {
-                    1.
-                };
-            let shoulder =
-                a.motion(self.elapsed).position(w, species) + Vec3::Y * species.eye_height();
-            let d = delta(w, eye, shoulder);
-            if d.length_squared() > reach * reach
-                || d.y.abs() > if predator { 3.15 } else { 2.2 }
-                || !clear(w, eye, d)
-            {
+            let feet = a.motion(self.elapsed).position(w, species);
+            let Some((eye, d)) = a.closest(w, feet, eye, crouched, others) else {
+                continue;
+            };
+            if d.y.abs() > if predator { 3.15 } else { 2.2 } {
                 continue;
             }
-            if predator {
+            if let Some(hunt) = &species.profile().hunt {
                 a.follow(eye);
-                let striking_distance = if species == Species::Bear {
-                    3.0_f32
-                } else {
-                    3.55
-                };
-                if busy || d.xz().length_squared() > striking_distance.powi(2) || d.y.abs() > 1.68 {
+                if busy || d.xz().length_squared() > hunt.range.powi(2) || d.y.abs() > 1.68 {
                     if !tracking && !busy {
-                        announcement = Some(if species == Species::Bear {
-                            "reward.bear_track"
-                        } else {
-                            "reward.wolf_track"
-                        });
+                        announcement = Some((
+                            eye,
+                            if species == Species::Bear {
+                                "reward.bear_track"
+                            } else {
+                                "reward.wolf_track"
+                            },
+                        ));
                     }
                     continue;
                 }
@@ -132,7 +184,7 @@ impl Wildlife {
             // Only one animal may announce and deliver a hit at a time.
             a.charge = species.ready();
             busy = true;
-            announcement = Some(species.warning());
+            announcement = Some((eye, species.warning()));
         }
         announcement
     }
@@ -169,7 +221,7 @@ mod tests {
             let eye = position + Vec3::Z * 6.;
             let cam = Transform::from_translation(eye);
             wildlife.animals.push(Animal::new(s, 1, p, 0));
-            assert_eq!(wildlife.challenge(&w, eye, true), None);
+            assert_eq!(wildlife.challenge(&w, position - Vec3::Z * 6., true), None);
             assert!(wildlife.animals[0].trail(&w, center(p)).is_none());
             assert!(wildlife.challenge(&w, eye, false).is_some());
             assert_eq!(wildlife.animals[0].charge, 0);
@@ -257,6 +309,66 @@ mod tests {
                 assert_eq!(wildlife.charge_contact(&w, aside), None);
             }
             assert!(wildlife.animals[0].recovering());
+        }
+    }
+}
+
+#[cfg(test)]
+mod perception_tests {
+    use super::*;
+
+    #[test]
+    fn sight_hearing_and_alert_memory_apply_to_prey_and_predators() {
+        let mut w = World::default();
+        let feet = center(IVec3::ZERO);
+        for species in [
+            Species::Hare,
+            Species::Deer,
+            Species::Boar,
+            Species::Wolf,
+            Species::Bear,
+        ] {
+            let mut a = Animal::new(species, 1, IVec3::ZERO, 0);
+            let eye = feet + Vec3::Y * 1.22;
+            let range = Vec3::Z * (species.profile().alert * 0.75);
+            assert!(a.notices(&w, feet, eye + range, true));
+            assert!(!a.notices(&w, feet, eye - range, true));
+            assert!(a.notices(&w, feet, eye - range, false));
+            assert!(a.notices(&w, feet, eye - Vec3::Z, true));
+            a.flee = 5;
+            assert!(a.notices(&w, feet, eye - range, true));
+            a.flee = 0;
+            a.facing = [std::f32::consts::PI; 2];
+            assert!(!a.notices(&w, feet, eye + range, true));
+            assert!(a.notices(&w, feet, eye - range, true));
+            w.set(IVec3::NEG_Z, Some(Block::Bricks));
+            w.set(IVec3::NEG_Z + IVec3::Y, Some(Block::Bricks));
+            assert!(!a.notices(&w, feet, eye - range, false));
+            w.set(IVec3::NEG_Z, None);
+            w.set(IVec3::NEG_Z + IVec3::Y, None);
+        }
+    }
+
+    #[test]
+    fn blocked_step_and_height_difference_do_not_cancel_a_bite() {
+        let w = World::default();
+        for species in [
+            Species::Bear,
+            Species::Wolf,
+            Species::Boar,
+            Species::Chamois,
+        ] {
+            let mut animals = Wildlife::default();
+            let mut a = Animal::new(species, 1, IVec3::ZERO, 0);
+            a.charge = RUSH_TICKS;
+            animals.animals.push(a);
+            let eye = center(IVec3::Z) + Vec3::Y * 2.62;
+            animals.decide(&w, 0, eye, false, 0);
+            assert_eq!(
+                animals.charge_contact(&w, eye),
+                Some(species.profile().damage)
+            );
+            assert_eq!(animals.charge_contact(&w, eye), None);
         }
     }
 }

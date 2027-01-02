@@ -55,12 +55,17 @@ pub fn falling_trees(
 }
 
 pub fn grow_trees(
+    solar: Res<crate::lighting::SolarTime>,
     nearby: Res<game::server::Nearby>,
     mut world: ResMut<World>,
     camera: Single<&Transform, With<player::Player>>,
     time: Res<Time>,
 ) {
-    world.advance_around(time.delta_secs(), camera.translation, &nearby.0);
+    world.advance_around(
+        time.delta_secs() * solar.plant_growth(),
+        camera.translation,
+        &nearby.0,
+    );
     for tree in &mut world.forest.down {
         tree.advance(time.delta_secs());
     }
@@ -230,7 +235,7 @@ pub fn edit_blocks(
             .rem_euclid(game::DIGITS.len() as i32) as usize;
     }
     if !s.stats.creative {
-        if !s.stats.legacy_terrain && controls.tap(&keys, Key::Drink) {
+        if controls.tap(&keys, Key::Drink) {
             let msg = if world.can_drink(camera.0) {
                 s.stats.drink()
             } else {
@@ -243,9 +248,15 @@ pub fn edit_blocks(
         {
             s.notify(msg);
         }
-        for (i, key) in [Key::Boards, Key::Bricks].into_iter().enumerate() {
+        for key in [Key::Boards, Key::Bricks] {
             if controls.tap(&keys, key) {
-                match game::workshop::Job::Material(i).make(&mut s.stats, None) {
+                use game::workshop::Job;
+                let job = if key == Key::Boards {
+                    Job::boards(&s.stats)
+                } else {
+                    Ok(Job::Material(1))
+                };
+                match job.and_then(|job| job.make(&mut s.stats, None)) {
                     Ok((b, _)) => {
                         s.stats.pick(b);
                         s.notify("play.crafted");
@@ -411,7 +422,7 @@ pub fn edit_blocks(
     }
     if !s.stats.creative
         && mouse.just_pressed(MouseButton::Right)
-        && !ray.is_some_and(|(_, _, block)| block == Block::Chest || block.fire())
+        && !ray.is_some_and(|(_, _, block)| block.chest() || block.fire() || block.hinged())
         && let Some(held) = s.stats.at(s.stats.selected)
     {
         if held.waterskin() {
@@ -436,8 +447,23 @@ pub fn edit_blocks(
         s.stats.pick(block);
     }
     if mouse.just_pressed(MouseButton::Right) {
-        if block == Block::Chest && !controls.down(&keys, Key::Crouch) {
-            if let Some(pos) = world.settings.canonical(hit) {
+        let settings = world.settings;
+        let crouch = controls.down(&keys, Key::Crouch);
+        let occupied = |bounds: Hitbox| {
+            bounds.touches_player(settings, camera.translation, player.lowering())
+                || nearby.overlaps(settings, bounds)
+        };
+        if block.hinged() && !crouch {
+            if !world.toggle_fixture(hit, occupied) {
+                s.notify("play.hinge_blocked");
+            }
+            return;
+        }
+        if block.chest() && !crouch {
+            if let Some(pos) = world.fixture_root(hit, block) {
+                s.chests
+                    .entry(pos)
+                    .or_insert_with(|| crate::pack::Chest::new(block));
                 response.0 = Some(game::server::Open::Chest(pos));
                 s.message.clear();
             }
@@ -472,13 +498,29 @@ pub fn edit_blocks(
                 s.notify("camp.above");
                 return;
             }
-            if player::body_at(camera.translation, player.lowering())
-                .overlaps(Hitbox::placed(empty, item))
-                || nearby.overlaps(world.settings, empty, item)
-            {
+            if item.chest() || item.hinged() {
+                use crate::world::fixtures::{Facing, Fixture};
+                let normal = empty - hit;
+                let flat = item == Block::StickWindow && crouch && normal.y != 0;
+                let direction =
+                    if item == Block::StickWindow && normal.y == 0 && normal != IVec3::ZERO {
+                        normal.as_vec3()
+                    } else {
+                        -*camera.forward()
+                    };
+                let pose = Fixture::new(Facing::from_direction(direction), flat);
+                let Some(cells) = world.place_fixture(empty, item, pose, |at, bounds| {
+                    occupied(bounds) || s.hearths.contains_key(&(at - IVec3::Y))
+                }) else {
+                    s.notify("play.no_room");
+                    return;
+                };
+                for p in cells.into_iter().flatten() {
+                    s.stats.uproot(p);
+                }
+            } else if occupied(Hitbox::placed(empty, item)) {
                 return;
-            }
-            if item.sapling() {
+            } else if item.sapling() {
                 if let Err(msg) = world.plant_tree(empty, item) {
                     s.notify(msg);
                     return;
@@ -524,14 +566,12 @@ pub fn edit_blocks(
             s.notify("camp.occupied");
             return;
         }
-        if block == Block::Chest
-            && let Some(pos) = world.settings.canonical(hit)
+        if block.chest()
+            && let Some(pos) = world.fixture_root(hit, block)
+            && s.chests.get(&pos).is_some_and(|c| c.used() > 0)
         {
-            if s.chests.get(&pos).is_some_and(|c| c.used() > 0) {
-                s.notify("play.chest_full");
-                return;
-            }
-            s.chests.remove(&pos);
+            s.notify("play.chest_full");
+            return;
         }
         if s.stats.creative {
             if !mouse.just_pressed(MouseButton::Left) {
@@ -567,7 +607,7 @@ pub fn edit_blocks(
                 {
                     1.55
                 }
-                Block::Planks | Block::Chest | Block::ToolBench => 1.05,
+                b if b.timber() || b == Block::ToolBench => 1.05,
                 b if b.leaf() => 0.6,
                 b if b.gather() => game::Needs::gather_seconds(false),
                 _ => 0.52,
@@ -624,7 +664,7 @@ pub fn edit_blocks(
             }
 
             let item = s.stats.mining_drop(&world, canonical, block);
-            if block == Block::Tuft && s.stats.remaining(canonical).is_some() {
+            if block == Block::Tuft && s.stats.crop(canonical).is_some() {
                 match s.stats.harvest(canonical) {
                     Ok(true) => {
                         effects.write(crate::impact::Feedback::picked(hit, block, 3));
@@ -663,8 +703,12 @@ pub fn edit_blocks(
                 }
             }
         }
-        s.stats
-            .uproot(world.settings.canonical(hit).unwrap() + IVec3::Y);
+        for p in world.footprint(hit, block).into_iter().flatten() {
+            s.stats.uproot(p + IVec3::Y);
+            if block.chest() {
+                s.chests.remove(&p);
+            }
+        }
         if block.fire() {
             let p = world.settings.canonical(hit).unwrap();
             s.hearths.remove(&p);

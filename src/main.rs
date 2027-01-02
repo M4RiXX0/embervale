@@ -25,6 +25,7 @@ mod music;
 mod nameplates;
 mod network;
 mod pack;
+mod panels;
 mod paths;
 mod performance;
 mod platform_log;
@@ -74,10 +75,12 @@ enum FramePhase {
 struct TerrainLighting {
     #[uniform(107)]
     orbit: Vec2,
+    #[uniform(109)]
+    season: Vec4,
     #[uniform(108)]
     foliage: Vec4,
     #[uniform(100)]
-    lantern: f32,
+    lanterns: [Vec4; magic::MAX_LIGHTS],
     #[uniform(101)]
     visuals: Vec4,
     #[uniform(102)]
@@ -146,201 +149,14 @@ fn main() {
         }
         return;
     }
-    let smoke = std::env::args().any(|a| a == "--smoke-test");
-    let hud_preview = smoke
-        && std::env::args().any(|a| {
-            matches!(
-                a.as_str(),
-                "--hud-view"
-                    | "--welcome-view"
-                    | "--spellbook-view"
-                    | "--drink-view"
-                    | "--hearth-view"
-                    | "--nightcamp-view"
-            )
-        });
-    let preview = smoke && std::env::args().any(|a| a == "--training-view");
-    let book = smoke && std::env::args().any(|a| a == "--spellbook-view");
+    let smoke = smoke::flag("--smoke-test");
     let mut ui = menu::Menu::start();
     let mut graphics = graphics::Graphics::load();
-    let test_fullscreen = smoke && std::env::args().any(|a| a == "--fullscreen-view");
-    if test_fullscreen {
-        graphics.screen = graphics::Screen::Window;
-    }
-    if smoke {
-        for (flag, tab) in [
-            ("--display-view", menu::GraphicsTab::Display),
-            ("--world-view", menu::GraphicsTab::World),
-            ("--shadows-view", menu::GraphicsTab::Shadows),
-            ("--sky-view", menu::GraphicsTab::Sky),
-            ("--nature-view", menu::GraphicsTab::Nature),
-        ] {
-            if std::env::args().any(|a| a == flag) {
-                ui.page = menu::Page::Graphics;
-                ui.pending = graphics;
-                ui.set_preview_sizes();
-                ui.graphics_tab = tab;
-            }
-        }
-    }
-    if smoke && std::env::args().any(|a| a == "--dropdown-view") {
-        ui.page = menu::Page::Graphics;
-        ui.pending = graphics;
-        ui.set_preview_sizes();
-        ui.select = Some(menu::Select {
-            id: "graphics.fps_limit",
-            focus: 4,
-        });
-    }
-    if smoke && std::env::args().any(|a| a == "--settings-view") {
-        ui.page = menu::Page::Settings;
-    }
-    if smoke && std::env::args().any(|a| a == "--female-view") {
-        ui.look.sex = avatar::Sex::Female;
-    }
-    if smoke
-        && std::env::args().any(|a| {
-            matches!(
-                a.as_str(),
-                "--portrait-view" | "--outfit-view" | "--armor-view"
-            )
-        })
-    {
-        ui.page = menu::Page::Inventory;
-    }
-    if smoke && std::env::args().any(|a| a == "--editor-view") {
-        ui.page = menu::Page::Editor;
-        ui.preview = ui.look;
-        ui.angle = -0.3;
-    }
-    if smoke && std::env::args().any(|a| a == "--features-view") {
-        ui.page = menu::Page::Editor;
-        ui.preview = avatar::Look {
-            race: avatar::Race::Elf,
-            sex: avatar::Sex::Female,
-            styles: [2, 1, 2, 1],
-            colors: [2, 3, 2, 3],
-        };
-        ui.angle = 0.35;
-    }
-    if smoke && std::env::args().any(|a| a == "--styles-view") {
-        ui.page = menu::Page::Editor;
-        ui.preview = ui.look;
-        ui.select = Some(menu::Select {
-            id: "style.hair",
-            focus: 2,
-        });
-    }
-    if smoke && std::env::args().any(|a| a == "--bindings-view") {
-        ui.page = menu::Page::Help;
-    }
-    if smoke
-        && std::env::args().any(|a| {
-            matches!(
-                a.as_str(),
-                "--impact-view"
-                    | "--hunter-view"
-                    | "--behind-view"
-                    | "--front-view"
-                    | "--clean-view"
-                    | "--wall-view"
-            )
-        })
-    {
-        ui.page = menu::Page::Play;
-    }
-    if smoke && std::env::args().any(|a| a == "--map-view") {
-        ui.page = menu::Page::Map;
-    }
-    if smoke && std::env::args().any(|a| a == "--campcraft-view") {
-        ui.page = menu::Page::Inventory;
-        ui.workshop = Some(menu::WorkPage::Camp);
-    }
-    if smoke && std::env::args().any(|a| a == "--weapons-view") {
-        ui.page = menu::Page::Inventory;
-        ui.workshop = Some(menu::WorkPage::Basic);
-    }
-    if smoke && std::env::args().any(|a| a == "--workshop-view") {
-        ui.page = menu::Page::Inventory;
-        ui.workshop = Some(menu::WorkPage::Materials);
-    }
-    if smoke {
-        use game::workshop::Station;
-        for (flag, page, station) in [
-            ("--benches-view", menu::WorkPage::Benches, None),
-            (
-                "--workbench-view",
-                menu::WorkPage::Stone,
-                Some(Station::Tools),
-            ),
-            (
-                "--armorer-view",
-                menu::WorkPage::IronArmor,
-                Some(Station::Armor),
-            ),
-            (
-                "--leather-view",
-                menu::WorkPage::LeatherArmor,
-                Some(Station::Armor),
-            ),
-            (
-                "--parts-view",
-                menu::WorkPage::Components,
-                Some(Station::Tools),
-            ),
-        ] {
-            if std::env::args().any(|a| a == flag) {
-                ui.station = station;
-                ui.page = menu::Page::Inventory;
-                ui.workshop = Some(page);
-            }
-        }
-    }
-    if preview {
-        ui.page = menu::Page::Inventory;
-        ui.training = true;
-    }
     let mut app = App::new();
-    if smoke {
-        for (flag, slot) in [
-            ("--inventory-view", None),
-            ("--tooltip-view", Some(12)),
-            ("--meal-view", Some(8)),
-            ("--chest-view", Some(pack::SLOTS + 11)),
-            ("--cooking-view", None),
-        ] {
-            if std::env::args().any(|a| a == flag) {
-                ui.page = menu::Page::Inventory;
-                if flag == "--chest-view" {
-                    ui.chest = Some(IVec3::ZERO);
-                }
-                if flag == "--cooking-view" {
-                    ui.fire = Some((smoke::HEARTH, Block::Hearth));
-                }
-                if let Some(slot) = slot {
-                    app.insert_resource(smoke::PreviewSlot(slot));
-                }
-            }
-        }
-    }
     #[cfg(debug_assertions)]
     smoke::lan::install(&mut app);
-    if smoke
-        && std::env::args().any(|a| {
-            matches!(
-                a.as_str(),
-                "--hurt-view"
-                    | "--death-view"
-                    | "--return-view"
-                    | "--revival-view"
-                    | "--sprint-view"
-            )
-        })
-    {
-        ui.page = menu::Page::Play;
-        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
-            std::time::Duration::from_secs_f64(1. / 60.),
-        ));
+    if smoke {
+        smoke::configure(&mut app, &mut ui, &mut graphics);
     }
     let locale = i18n::Locale::load();
     if smoke {
@@ -366,40 +182,8 @@ fn main() {
             menu: !smoke,
             slot: usize::from(!smoke),
             stats: game::Stats {
-                creative: !(preview
-                    || book
-                    || (smoke
-                        && std::env::args().any(|a| {
-                            matches!(
-                                a.as_str(),
-                                "--hurt-view"
-                                    | "--death-view"
-                                    | "--return-view"
-                                    | "--revival-view"
-                                    | "--sprint-view"
-                                    | "--energy-view"
-                                    | "--drink-view"
-                                    | "--map-view"
-                                    | "--hud-view"
-                                    | "--welcome-view"
-                                    | "--benches-view"
-                                    | "--workbench-view"
-                                    | "--armorer-view"
-                                    | "--leather-view"
-                                    | "--parts-view"
-                                    | "--workshop-view"
-                                    | "--weapons-view"
-                                    | "--inventory-view"
-                                    | "--chest-view"
-                                    | "--tooltip-view"
-                                    | "--meal-view"
-                                    | "--cooking-view"
-                                    | "--campcraft-view"
-                                    | "--hearth-view"
-                                    | "--nightcamp-view"
-                            )
-                        }))),
-                xp: if preview || book { 640 } else { 0 },
+                creative: !smoke || !smoke::survival(),
+                xp: if smoke && smoke::trained() { 640 } else { 0 },
                 hp: 20,
                 ..default()
             },
@@ -407,7 +191,7 @@ fn main() {
         })
         .init_resource::<ChunkEntities>()
         .insert_resource(streaming::GeometryCache::new(
-            !smoke || std::env::args().any(|arg| arg == "--mesh-cache"),
+            !smoke || smoke::flag("--mesh-cache"),
         ))
         .add_plugins(
             DefaultPlugins
@@ -421,7 +205,7 @@ fn main() {
                     close_when_requested: false,
                     primary_window: Some(Window {
                         title: "Embervale".into(),
-                        visible: !(smoke && std::env::args().any(|a| a == "--hidden")),
+                        visible: !(smoke && smoke::flag("--hidden")),
                         mode: graphics.screen.initial_mode(),
                         resolution: graphics.size.into(),
                         present_mode: PresentMode::AutoVsync,
@@ -453,7 +237,7 @@ fn main() {
         Shader::from_wgsl
     );
     performance::install(&mut app);
-    if test_fullscreen {
+    if smoke && smoke::flag("--fullscreen-view") {
         app.add_systems(
             Update,
             smoke::fullscreen
@@ -461,13 +245,13 @@ fn main() {
                 .in_set(FramePhase::Input),
         );
     }
-    if smoke && std::env::args().any(|a| a == "--profile-render") {
+    if smoke && smoke::flag("--profile-render") {
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
     }
     app.add_message::<impact::Feedback>()
         .add_message::<impact::Footfall>()
         .init_resource::<target::Aim>()
-        .insert_resource(client::Client::new(hud_preview))
+        .insert_resource(client::Client::new(smoke && smoke::freeze_look()))
         .add_systems(First, graphics::limit_fps.before(bevy::time::TimeSystems))
         .add_systems(Update, graphics::pacing.in_set(FramePhase::Presentation))
         .add_systems(
@@ -512,7 +296,7 @@ fn main() {
             )
                 .chain(),
         )
-        .insert_resource(magic::Wheel::new(book))
+        .insert_resource(magic::Wheel::new(smoke && smoke::flag("--spellbook-view")))
         .add_systems(
             Update,
             (menu::input, minimap::route::select, magic::select)
@@ -544,8 +328,10 @@ fn main() {
                 client::display,
                 loot::display,
                 hearth::display,
+                panels::display,
                 life::display,
                 magic::display,
+                magic::lanterns,
                 magic::hud,
                 minimap::update,
                 minimap::route::display,
@@ -664,30 +450,7 @@ fn setup(
     graphics: Res<graphics::Graphics>,
 ) {
     if session.slot == 0 {
-        if std::env::args()
-            .any(|arg| matches!(arg.as_str(), "--spellbook-view" | "--cooldown-view"))
-        {
-            session.stats.xp = session.stats.xp.max(225);
-            session.stats.training.attributes[4..].copy_from_slice(&[2, 2]);
-        }
-        if std::env::args().any(|a| a == "--outfit-view" || a == "--armor-view") {
-            session.stats.gear.clothes = [true; 4];
-            if std::env::args().any(|a| a == "--armor-view") {
-                session.stats.gear.outer = [Some(game::Layer::Iron); 4];
-            }
-        }
-        session.stats.init_hotbar();
-        if std::env::args().any(|a| {
-            matches!(
-                a.as_str(),
-                "--campcraft-view" | "--hearth-view" | "--nightcamp-view" | "--cooking-view"
-            )
-        }) {
-            smoke::camp(&world, &mut session);
-        }
-        if std::env::args().any(|arg| matches!(arg.as_str(), "--lantern-view" | "--bedrock-view")) {
-            session.encounter.magic.light = 45.;
-        }
+        smoke::equip(&world, &mut session);
     }
     let atlas = textures::atlas();
     commands.insert_resource(menu::Icons(
@@ -720,9 +483,10 @@ fn setup(
             base,
             extension: TerrainLighting {
                 orbit: lighting::SolarTime::default().orbit(),
-                lantern: 0.,
+                lanterns: [Vec4::ZERO; magic::MAX_LIGHTS],
                 hearths: [Vec4::ZERO; 4],
                 foliage: graphics.foliage_params(),
+                season: lighting::SolarTime::default().foliage_tint(),
                 visuals: graphics.shader_style.terrain_params(),
                 cloud_settings: graphics.cloud_params(),
                 sky_style: graphics.sky_style(),

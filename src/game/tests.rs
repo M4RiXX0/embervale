@@ -1,5 +1,5 @@
-use super::save::SAVE_VERSION;
 use super::*;
+use crate::library::SAVE_VERSION;
 use crate::world::MIN_Y;
 use std::fs;
 
@@ -26,15 +26,51 @@ fn fixture() -> (Save, World) {
 fn rejects_other_versions_without_rewriting() {
     let path = std::env::temp_dir().join(format!("ev-version-{}.ron", std::process::id()));
     let (mut data, _) = fixture();
-    for version in [0, 1, SAVE_VERSION - 1, SAVE_VERSION + 1] {
-        data.version = version;
+    for version in ["0.9", "1", "1.00", "1.1", "18"] {
+        data.version = version.into();
         data.write(&path).unwrap();
         let before = fs::read(&path).unwrap();
         assert!(Save::read(&path).is_err());
         assert_eq!(fs::read(&path).unwrap(), before);
     }
+    data.version = SAVE_VERSION.into();
+    let encoded = ron::to_string(&data).unwrap();
+    for field in ["version:18", "version:1.0", "version:\"1.0\",biomes:true"] {
+        let invalid = encoded.replace("version:\"1.0\"", field);
+        fs::write(&path, &invalid).unwrap();
+        assert!(Save::read(&path).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), invalid);
+    }
     fs::remove_file(path).unwrap();
 }
+#[test]
+fn calendar_roundtrip_rejects_missing_dates_and_invalid_time_without_rewriting() {
+    let path = std::env::temp_dir().join(format!("ev-calendar-{}.ron", std::process::id()));
+    let (mut data, _) = fixture();
+    data.sun = SolarTime::mid_season(3);
+    data.write(&path).unwrap();
+    let (loaded, _) = Save::read(&path).unwrap();
+    assert_eq!(loaded.sun, data.sun);
+    assert_eq!(loaded.sun.day(), 71);
+    let valid = fs::read_to_string(&path).unwrap();
+    let clock = ron::to_string(&data.sun).unwrap();
+    for invalid in [
+        "(day:0,seconds:0.0,moving:false)",
+        "(day:1,seconds:1440.0,moving:true)",
+        "(day:1,seconds:NaN,moving:false)",
+        "(day:4,seconds:-0.01,moving:true)",
+        "(seconds:4.0,moving:false)",
+        "(angle:0.5,moving:true)",
+    ] {
+        let corrupted = valid.replace(&clock, invalid);
+        assert_ne!(valid, corrupted);
+        fs::write(&path, &corrupted).unwrap();
+        assert!(Save::read(&path).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), corrupted);
+    }
+    fs::remove_file(path).unwrap();
+}
+
 #[test]
 fn tool_catalog_matches_equipment_and_has_valid_durability() {
     assert_eq!(tool_count(), Block::EQUIPMENT_COUNT);
@@ -198,7 +234,12 @@ fn crop_roundtrip() {
     ];
     data.write(&path).unwrap();
     let (restored, _) = Save::read(&path).unwrap();
-    assert_eq!(restored.stats.remaining(IVec3::new(-16, 55, 1)), Some(45));
+    assert_eq!(
+        restored
+            .stats
+            .remaining(IVec3::new(-16, 55, 1), &restored.sun),
+        Some(45)
+    );
     assert_eq!((restored.stats.xp, restored.stats.mana.0), (115, 6.5));
     fs::remove_file(path).unwrap();
 }
@@ -213,7 +254,7 @@ fn wardrobe_and_depleted_iron_roundtrip() {
     data.stats.gear.iron = 4;
     data.stats.equip(4, None).unwrap();
     data.stats.tailor(Layer::Iron, 0).unwrap();
-    let j = (0..SLOTS)
+    let j = (0..data.stats.pack.capacity())
         .find(|&j| data.stats.at(j) == Some(Block::IronHelm))
         .unwrap();
     data.stats.equip(4, Some(j)).unwrap();
@@ -284,15 +325,9 @@ fn save_roundtrip_and_reject_floor_edit() {
         guests: default(),
         forest: default(),
         depleted: vec![],
-        version: SAVE_VERSION,
-        scaling_xp: true,
-        biomes: world.generator != crate::world::Generator::Legacy,
-        ranges: world.generator.ranges(),
-        highlands: world.generator.highlands(),
-        wide_biomes: world.generator.wide_biomes(),
-        lush_meadows: world.generator.lush_meadows(),
-        wild_spawn: world.generator == crate::world::Generator::Wild,
+        version: SAVE_VERSION.into(),
         chests: vec![],
+        fixtures: vec![],
         hearths: vec![],
         navigation: default(),
         explored: default(),
@@ -487,7 +522,7 @@ fn axe_only_works_in_selected_slot_and_survives_storage() {
     c.quick(&mut s.pack, 0);
     assert!(!s.can_mine(Block::Wood));
     c.sort();
-    c.quick(&mut s.pack, SLOTS);
+    c.quick(&mut s.pack, crate::pack::CHEST_START);
     assert_eq!(s.uses(1), 11);
     s.pack.store_item(Stack::tool(1, false, 90));
     s.pack.transfer(0, 1, 1);
@@ -527,7 +562,7 @@ fn outfit_crafting_and_chest_transfer_are_lossless() {
     c.sort();
     assert!(c.valid());
     assert_eq!(c.used(), 2);
-    c.quick(&mut s.pack, SLOTS);
+    c.quick(&mut s.pack, crate::pack::CHEST_START);
     s.equip(0, Some(2)).unwrap();
     assert_eq!(s.gear.equipped(0), Some(Block::Cap));
     assert!(
@@ -697,7 +732,6 @@ fn berry_harvest_persists_regrows_and_restores_needs() {
         .unwrap();
     let (mut loaded, mut w) = Save::read(&path).unwrap();
     fs::remove_file(path).unwrap();
-    assert_eq!(w.generator, crate::world::Generator::Wild);
     assert_eq!(w.block(p), Some(Block::Bush));
     w.advance_forest(1.1, Vec3::ZERO);
     assert_eq!(w.block(p), Some(Block::RaspberryBush));
@@ -716,78 +750,6 @@ fn berry_harvest_persists_regrows_and_restores_needs() {
     w.advance_forest(80., Vec3::ZERO);
     assert_eq!(w.block(p), None);
 }
-#[test]
-fn old_world_without_biome_fields_keeps_its_generator() {
-    let path = std::env::temp_dir().join(format!("ev-oldgen-{}.ron", std::process::id()));
-    let (save, mut w) = fixture();
-    w.generator = crate::world::Generator::Legacy;
-    let s = Session {
-        stats: save.stats,
-        ..default()
-    };
-    let snapshot = s.snapshot(&w, w.spawn(), &Player::default(), &SolarTime::default());
-    let old = ron::to_string(&snapshot)
-        .unwrap()
-        .replace("wide_biomes:false,", "")
-        .replace("lush_meadows:false,", "")
-        .replace("wild_spawn:false,", "")
-        .replace("hearths:[],", "")
-        .replace("navigation:(home:None,flag:None,grave:None),", "")
-        .replace("biomes:false,", "")
-        .replace("highlands:false,", "")
-        .replace("ranges:false,", "")
-        .replace("berries:{},", "");
-    assert!(!old.contains("biomes:"));
-    assert!(!old.contains("hearths:"));
-    assert!(!old.contains("navigation:"));
-    fs::write(&path, old).unwrap();
-    let (mut data, loaded) = Save::read(&path).unwrap();
-    fs::remove_file(path).unwrap();
-    assert!(data.stats.legacy_terrain);
-    data.stats.metabolism(60.);
-    data.stats.sprint(true, 1., 1.);
-    assert_eq!(data.stats.needs, Needs::default());
-    assert_eq!(loaded.generator, crate::world::Generator::Legacy);
-    assert_eq!(loaded.spawn(), w.spawn());
-}
-
-#[test]
-fn biome_save_without_ranges_retains_terrain_and_rejects_conflicting_flags() {
-    use crate::world::Generator;
-    let path = std::env::temp_dir().join(format!("ev-ranges-{}.ron", std::process::id()));
-    let (mut data, _) = fixture();
-    let mut old = World::generate(data.stats.seed, default());
-    old.generator = Generator::Biomes;
-    data.settings = old.settings;
-    data.pos = old.spawn().to_array();
-    data.ranges = false;
-    data.highlands = false;
-    data.wide_biomes = false;
-    data.lush_meadows = false;
-    data.wild_spawn = false;
-    let text = ron::to_string(&data).unwrap().replace("ranges:false,", "");
-    assert!(!text.contains("ranges:"));
-    fs::write(&path, text).unwrap();
-    let (restored, world) = Save::read(&path).unwrap();
-    assert_eq!(world.generator, Generator::Biomes);
-    assert!(!restored.ranges);
-    let new = World::generate(data.stats.seed, default());
-    let mut different = false;
-    for x in (-512..512).step_by(7) {
-        let q = IVec2::new(x, -x);
-        let before = old.map_surface(q);
-        different |= new.map_surface(q) != before;
-        assert_eq!(world.map_surface(q), before);
-        assert_eq!(world.water_depth(q), old.water_depth(q));
-    }
-    assert!(different);
-    data.ranges = true;
-    data.biomes = false;
-    data.write(&path).unwrap();
-    assert!(Save::read(&path).is_err());
-    fs::remove_file(path).unwrap();
-}
-
 #[test]
 fn excavated_lake_bed_stays_wet_after_planting_and_reloading() {
     let path = std::env::temp_dir().join(format!("ev-bed-{}.ron", std::process::id()));
@@ -864,13 +826,9 @@ fn hunting_materials_survive_in_pack_and_as_uncollected_drops() {
     let path = std::env::temp_dir().join(format!("ev-hunt-{}.ron", std::process::id()));
     let (mut data, w) = fixture();
     let items = [
-        RawMeat,
-        Hide,
         Bone,
-        Fur,
         Tusk,
         Horn,
-        RawFish,
         Scales,
         FoxMeat,
         BoarMeat,
@@ -909,44 +867,8 @@ fn hunting_materials_survive_in_pack_and_as_uncollected_drops() {
     for (drop, item) in restored.stats.drops.iter().zip(items) {
         assert_eq!((drop.stack().block, drop.stack().count), (item, 2));
     }
-    data.edits.push(([0, 6, 0], Some(RawMeat)));
+    data.edits.push(([0, 6, 0], Some(FoxMeat)));
     data.write(&path).unwrap();
-    assert!(Save::read(&path).is_err());
-    fs::remove_file(path).unwrap();
-}
-
-#[test]
-fn ranges_save_without_highlands_keeps_solid_underground() {
-    use crate::world::Generator;
-    let path = std::env::temp_dir().join(format!("ev-highlands-{}.ron", std::process::id()));
-    let (mut save, _) = fixture();
-    save.settings = default();
-    save.stats.seed = 0;
-    let mut before = World::generate(0, save.settings);
-    let at = IVec3::new(548, MIN_Y + 1, -400);
-    assert_eq!(before.block(at), None);
-    before.generator = Generator::Ranges;
-    assert_eq!(before.block(at), Some(Block::Stone));
-    save.pos = before.spawn().to_array();
-    save.highlands = false;
-    save.wide_biomes = false;
-    save.lush_meadows = false;
-    save.wild_spawn = false;
-    let text = ron::to_string(&save)
-        .unwrap()
-        .replace("highlands:false,", "");
-    assert!(!text.contains("highlands:"));
-    fs::write(&path, text).unwrap();
-    let (loaded, old) = Save::read(&path).unwrap();
-    assert!(!loaded.highlands);
-    assert_eq!(old.generator, Generator::Ranges);
-    for p in [at, at - IVec3::Y, IVec3::new(-825, 400, 147)] {
-        assert_eq!(old.block(p), before.block(p));
-        assert_eq!(old.map_surface(p.xz()), before.map_surface(p.xz()));
-    }
-    save.highlands = true;
-    save.ranges = false;
-    save.write(&path).unwrap();
     assert!(Save::read(&path).is_err());
     fs::remove_file(path).unwrap();
 }
@@ -1002,17 +924,16 @@ fn bedrock_is_not_a_player_material_or_an_edit() {
 }
 
 #[test]
-fn previous_world_cabin_fits_without_landscaping_and_survives_reload() {
+fn cabin_survives_reload() {
     let path = std::env::temp_dir().join(format!("ev-cabin-{}.ron", std::process::id()));
     let mut w = World::generate(0, default());
-    w.generator = crate::world::Generator::Broad;
     let mut session = Session::default();
     session.stats.seed = 0;
     session.stats.hp = 20;
     let eye = w.spawn();
     crate::smoke::cabin(&mut w);
     assert_eq!(w.edits.len(), 17 * 11);
-    assert!(w.edits.values().all(|edits| edits.keys().all(|&y| y > 3)));
+    assert!(w.edits.values().all(|edits| edits.keys().all(|&y| y >= 3)));
     session
         .snapshot(&w, eye, &Player::default(), &SolarTime::default())
         .write(&path)
@@ -1045,8 +966,7 @@ fn cave_wall_and_placed_floor_roundtrip() {
         .snapshot(&w, eye, &Player::default(), &SolarTime::default())
         .write(&path)
         .unwrap();
-    let (snapshot, loaded) = Save::read(&path).unwrap();
-    assert!(snapshot.highlands && snapshot.wide_biomes);
+    let (_, loaded) = Save::read(&path).unwrap();
     assert_eq!(loaded.edits, w.edits);
     assert_eq!(loaded.block(p), Some(Block::Bricks));
     assert_eq!(loaded.block(wall), None);
@@ -1055,7 +975,7 @@ fn cave_wall_and_placed_floor_roundtrip() {
 }
 
 #[test]
-fn needs_survive_save_accept_older_v18_and_reject_invalid_values() {
+fn needs_survive_save_and_reject_missing_or_invalid_values() {
     let path = std::env::temp_dir().join(format!("ev-needs-{}.ron", std::process::id()));
     let (mut data, _) = fixture();
     data.stats.sprint(true, 1., 1.);
@@ -1071,8 +991,7 @@ fn needs_survive_save_accept_older_v18_and_reject_invalid_values() {
     );
     assert!(!old.contains("needs:"));
     fs::write(&path, old).unwrap();
-    let (older, _) = Save::read(&path).unwrap();
-    assert_eq!(older.stats.needs, Needs::default());
+    assert!(Save::read(&path).is_err());
     for (food, water) in [(0., -1.), (101., 0.), (f64::NAN, 1.), (0., f64::INFINITY)] {
         data.stats.needs.satiety = food;
         data.stats.needs.hydration = water;
@@ -1115,38 +1034,6 @@ fn growing_thresholds_carry_over_xp_and_allow_multiple_levels() {
 }
 
 #[test]
-fn flat_xp_v18_migrates_once_before_training_and_pool_validation() {
-    let path = std::env::temp_dir().join(format!("ev-flat-xp-{}.ron", std::process::id()));
-    let (mut data, _) = fixture();
-    data.stats.xp = 250;
-    data.stats.training.attributes = [0, 0, 0, 0, 2, 2];
-    data.stats.spell = crate::magic::Spell::Heal;
-    data.stats.training.talent = Some(1);
-    data.stats.hp = 24;
-    let old = ron::to_string(&data)
-        .unwrap()
-        .replace("scaling_xp:true,", "");
-    assert!(!old.contains("scaling_xp"));
-    fs::write(&path, old).unwrap();
-    let (converted, _) = Save::read(&path).unwrap();
-    assert_eq!(converted.stats.level(), 3);
-    assert_eq!(converted.stats.xp_progress(), (75, 150));
-    assert_eq!(converted.stats.training, data.stats.training);
-    assert_eq!(converted.stats.hp, 24);
-    converted.write(&path).unwrap();
-    let (reloaded, _) = Save::read(&path).unwrap();
-    assert_eq!(reloaded.stats.xp, 300);
-    fs::remove_file(path).unwrap();
-    for old in [0, 99, 100, 199, 200, 299, u32::MAX] {
-        let s = Stats {
-            xp: Stats::migrate_flat_xp(old),
-            ..default()
-        };
-        assert_eq!(s.level(), old / 100 + 1);
-    }
-}
-
-#[test]
 fn tool_stats_use_strength_talent_dexterity_and_combat_rank() {
     let mut s = Stats {
         xp: 225,
@@ -1164,103 +1051,6 @@ fn tool_stats_use_strength_talent_dexterity_and_combat_rank() {
     assert_eq!(improved.damage, 6);
     assert!((improved.seconds - 0.48 / 1.03).abs() < 0.00001);
     assert_eq!(s.attack(Some((3, false))).damage, 7);
-}
-
-#[test]
-fn old_highlands_preserve_climate_and_caves_across_resave() {
-    use crate::world::Generator;
-    let path = std::env::temp_dir().join(format!("ev-climate-{}.ron", std::process::id()));
-    let (mut data, _) = fixture();
-    data.settings = default();
-    let mut before = World::generate(data.stats.seed, data.settings);
-    before.generator = Generator::Highlands;
-    data.pos = before.spawn().to_array();
-    let old_text = ron::to_string(&data)
-        .unwrap()
-        .replace("wide_biomes:true,", "")
-        .replace("lush_meadows:true,", "")
-        .replace("wild_spawn:true,", "");
-    assert!(!old_text.contains("wide_biomes:"));
-    fs::write(&path, old_text).unwrap();
-    let (saved, world) = Save::read(&path).unwrap();
-    assert_eq!(world.generator, Generator::Highlands);
-    let s = Session {
-        stats: saved.stats,
-        ..default()
-    };
-    let mut save = s.snapshot(
-        &world,
-        world.spawn(),
-        &Player::default(),
-        &SolarTime::default(),
-    );
-    save.write(&path).unwrap();
-    let (_, restored) = Save::read(&path).unwrap();
-    let fresh = World::generate(data.stats.seed, data.settings);
-    let mut changed = 0;
-    for x in (-300..300).step_by(5) {
-        let q = IVec2::new(x, -87);
-        assert_eq!(restored.map_surface(q), before.map_surface(q));
-        assert_eq!(restored.water_depth(q), before.water_depth(q));
-        changed += usize::from(restored.biome_key(q) != fresh.biome_key(q));
-        let p = IVec3::new(q.x, -184, q.y);
-        assert_eq!(restored.block(p), before.block(p));
-    }
-    assert!(changed > 0);
-    save.highlands = false;
-    save.wide_biomes = true;
-    save.write(&path).unwrap();
-    assert!(Save::read(&path).is_err());
-    fs::remove_file(path).unwrap();
-}
-
-#[test]
-fn old_broad_world_keeps_its_herbs_and_harvests_across_resave() {
-    use crate::world::Generator;
-    let path = std::env::temp_dir().join(format!("ev-herbs-{}.ron", std::process::id()));
-    let (mut data, _) = fixture();
-    data.settings = default();
-    let mut before = World::generate(data.stats.seed, data.settings);
-    before.generator = Generator::BroadOriginal;
-    data.pos = before.spawn().to_array();
-    let old_text = ron::to_string(&data)
-        .unwrap()
-        .replace("lush_meadows:true,", "")
-        .replace("wild_spawn:true,", "");
-    assert!(!old_text.contains("lush_meadows:"));
-    fs::write(&path, old_text).unwrap();
-    let (saved, mut world) = Save::read(&path).unwrap();
-    assert_eq!(world.generator, Generator::BroadOriginal);
-    let plant = IVec3::new(1, 50, -9);
-    world.set(plant, Some(Block::BlueberryBush));
-    let session = Session {
-        stats: saved.stats,
-        ..default()
-    };
-    let mut save = session.snapshot(
-        &world,
-        world.spawn(),
-        &Player::default(),
-        &SolarTime::default(),
-    );
-    save.write(&path).unwrap();
-    let (_, restored) = Save::read(&path).unwrap();
-    assert_eq!(restored.block(plant), Some(Block::BlueberryBush));
-    let fresh = World::generate(data.stats.seed, data.settings);
-    let mut changed = 0;
-    for x in -60..60 {
-        for z in (5..45).step_by(4) {
-            let p = IVec3::new(x, before.map_surface(IVec2::new(x, z)).unwrap().0 + 1, z);
-            assert_eq!(restored.block(p), before.block(p));
-            changed += usize::from(restored.block(p) != fresh.block(p));
-        }
-    }
-    assert!(changed > 0);
-    save.wide_biomes = false;
-    save.lush_meadows = true;
-    save.write(&path).unwrap();
-    assert!(Save::read(&path).is_err());
-    fs::remove_file(path).unwrap();
 }
 
 #[test]
@@ -1304,6 +1094,7 @@ fn sleep_is_transactional_and_the_night_survives_reload() {
     assert!(session.stats.needs.satiety < before.satiety);
     assert_eq!(session.stats.training.stamina, session.stats.max_stamina());
     assert_eq!(sun.minutes(), 420);
+    assert_eq!(sun.day(), 2);
     assert!(!sun.moving());
     assert!(session.hearths.is_empty());
     assert!(session.rest_by_fire(&world, p, &mut sun).is_none());
@@ -1432,4 +1223,72 @@ fn mining_soil_hand_tools_and_shrubs_follow_the_selected_slot() {
     }
     s.wear(2);
     assert_eq!(s.mining_drop(&world, p, Grass), Dirt);
+}
+
+#[test]
+fn fixtures_and_bags_survive_reload_but_orphans_and_hidden_storage_are_rejected() {
+    use crate::world::fixtures::{Facing, Fixture};
+    let (data, mut world) = fixture();
+    let mut s = Session {
+        stats: data.stats,
+        ..default()
+    };
+    s.stats.pack.insert(Block::LargeBackpack, 1);
+    s.stats.equip(8, Some(0)).unwrap();
+    s.stats.pack.set(53, Some(Stack::tool(1, true, 3)));
+    let pos = IVec3::new(15, 197, 9);
+    let at = pos - IVec3::Z * 3;
+    for (p, b, flat) in [
+        (pos, Block::LargeChest, false),
+        (at, Block::SpruceDoor, false),
+        (at - IVec3::X, Block::SpruceDoor, false),
+        (at - IVec3::Z, Block::StickWindow, true),
+    ] {
+        world
+            .place_fixture(p, b, Fixture::new(Facing::South, flat), |_, _| false)
+            .unwrap();
+    }
+    assert!(world.toggle_fixture(at + IVec3::Y, |_| false));
+    assert!(world.toggle_fixture(at - IVec3::Z, |_| false));
+    let mut chest = Chest::new(Block::LargeChest);
+    chest.0[5][8] = Some(Stack::tool(2, false, 41));
+    s.chests.insert(pos, chest);
+    let file = std::env::temp_dir().join(format!("embervale-fixtures-{}.ron", std::process::id()));
+    let mut save = s.snapshot(
+        &world,
+        world.spawn(),
+        &Player::default(),
+        &SolarTime::default(),
+    );
+    save.write(&file).unwrap();
+    let (back, w) = Save::read(&file).unwrap();
+    assert_eq!(back.stats.pack, s.stats.pack);
+    assert_eq!(back.chests, save.chests);
+    assert_eq!(w.fixtures, world.fixtures);
+    let second = IVec3::new(-16, pos.y, pos.z);
+    assert_eq!(w.fixture_root(second, Block::LargeChest), Some(pos));
+    let invalid = |save: &Save| {
+        save.write(&file).unwrap();
+        let raw = fs::read(&file).unwrap();
+        assert!(Save::read(&file).is_err());
+        assert_eq!(fs::read(&file).unwrap(), raw);
+    };
+    save.chests[0].0 = second.to_array();
+    invalid(&save);
+    save.chests[0] = (pos.to_array(), Chest::default());
+    invalid(&save);
+    save.chests[0].1 = chest;
+    save.fixtures.push(save.fixtures[0]);
+    invalid(&save);
+    save.fixtures.pop();
+    let door = save
+        .fixtures
+        .iter_mut()
+        .find(|(p, _)| *p == at.to_array())
+        .unwrap();
+    door.1.open = false;
+    invalid(&save);
+    save.fixtures.clear();
+    invalid(&save);
+    fs::remove_file(file).unwrap();
 }

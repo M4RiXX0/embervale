@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     impact::Feedback,
     target::Aim,
-    world::{Forest, Generator, MAX_Y, MIN_Y},
+    world::{Forest, MAX_Y, MIN_Y},
 };
 
 #[derive(Serialize, Deserialize)]
@@ -24,8 +24,12 @@ pub struct Avatar {
     pub player: Player,
     swim: player::Swim,
     pub gear: Gear,
+    pub backpack: Option<Block>,
+    pub lantern: f32,
     pub fallen: bool,
-    pub action: f32,
+    pub held: Option<(Block, bool)>,
+    pub strike: Option<f32>,
+    pub mining: bool,
     pub returning: f32,
 }
 impl Avatar {
@@ -37,14 +41,12 @@ impl Avatar {
             player: player.clone(),
             swim: player.swim,
             gear: s.stats.gear,
+            backpack: s.stats.pack.backpack(),
+            lantern: s.encounter.magic.light,
             fallen: s.death.is_some(),
-            action: if let Some(strike) = s.encounter.strike {
-                (strike.phase * std::f32::consts::PI).sin().max(0.)
-            } else if let Some((_, progress)) = s.mining {
-                0.38 + 0.42 * (progress * std::f32::consts::TAU * 2.).sin().abs()
-            } else {
-                0.
-            },
+            held: s.stats.in_hand(),
+            strike: s.encounter.strike.map(|a| a.phase),
+            mining: s.mining.is_some(),
             returning: s.returning,
         }
     }
@@ -71,8 +73,9 @@ pub struct State {
     pub acknowledged: u64,
     baseline: bool,
     settings: Settings,
-    generator: Generator,
     columns: Vec<(IVec2, Column)>,
+    // Hinges move without sending forest state or rebuilding the terrain.
+    fixtures: Vec<(IVec3, Option<crate::world::fixtures::Fixture>)>,
     // Ownership and ore depletion only change on terrain edits. Timers for
     // fruit and saplings are simulated exclusively on the server.
     terrain: Option<(Vec<IVec3>, Forest)>,
@@ -81,7 +84,7 @@ pub struct State {
     stats: Stats,
     eye: Vec3,
     player: Player,
-    // These drive the wake and animation, but do not belong in a v18 save.
+    // These drive the wake and animation, but do not belong in a save.
     swim: player::Swim,
     sprinting: bool,
     death: Option<Death>,
@@ -89,7 +92,7 @@ pub struct State {
     navigation: navigation::Navigation,
     explored: Option<exploration::Survey>,
     hearths: Vec<(IVec3, camp::Hearth)>,
-    chests: Vec<(IVec3, Chest)>,
+    chest: Option<(IVec3, Chest)>,
     encounter: crate::life::Encounter,
     message: String,
     mining: Option<(IVec3, f32)>,
@@ -118,10 +121,17 @@ impl State {
             acknowledged: g.pawn.input.sequence,
             baseline,
             settings: w.settings,
-            generator: w.generator,
             terrain: (baseline || !columns.is_empty())
                 .then(|| (w.depleted.iter().copied().collect(), w.forest.for_mesh())),
             columns,
+            fixtures: if baseline {
+                w.fixtures.iter().map(|(&p, &f)| (p, Some(f))).collect()
+            } else {
+                g.pending_fixtures
+                    .drain()
+                    .map(|p| (p, w.fixtures.get(&p).copied()))
+                    .collect()
+            },
             falling: w
                 .forest
                 .down
@@ -139,16 +149,15 @@ impl State {
             navigation: s.navigation,
             explored: baseline.then(|| s.exploration.snapshot()),
             hearths: s.hearths.iter().map(|(p, h)| (*p, *h)).collect(),
-            chests: s
-                .chests
-                .iter()
-                .filter(|(p, c)| {
-                    let mut delta = p.as_vec3() + 0.5 - g.tf.translation;
-                    w.settings.cross(&mut delta);
-                    delta.length_squared() < 64. && c.used() > 0
-                })
-                .map(|(p, c)| (*p, *c))
-                .collect(),
+            // Menus and the target hint both require a clear line of sight.
+            // Nearby warehouses must not inflate every 20 Hz snapshot.
+            chest: if s.chests.is_empty() {
+                None
+            } else {
+                inventory::focused(w, &g.tf)
+                    .filter(|(_, b)| b.chest())
+                    .and_then(|(p, _)| Some((p, *s.chests.get(&p)?)))
+            },
             encounter: s.encounter.clone(),
             message: s.message.render(g.pawn.language()),
             mining: s.mining,
@@ -168,7 +177,6 @@ impl State {
         let bad = || io::Error::from(io::ErrorKind::InvalidData);
         let s = &mut *frame.session;
         let w = &mut *frame.world;
-        let r = self.settings.radius as f32;
         let visible = |p: IVec3| {
             p.x.abs_diff(0) <= self.settings.radius.unsigned_abs() + 8
                 && p.z.abs_diff(0) <= self.settings.radius.unsigned_abs() + 8
@@ -188,25 +196,26 @@ impl State {
             || self.mining.is_some_and(|(p, _)| !visible(p))
             || matches!(self.open,Some(Open::Chest(p)) if !visible(p))
             || matches!(self.open, Some(Open::Fire(p,kind)) if !visible(p) || !kind.fire())
-            || !self.player.valid()
+            || !self
+                .player
+                .valid_at(self.settings, self.eye, self.stats.creative)
             || !self.swim.valid()
             || !(0.0..=RETURN_TIME).contains(&self.returning)
             || !self.sun.valid()
             || !self.stats.valid_character()
-            || !self.eye.is_finite()
-            || !(-r..r).contains(&self.eye.x)
-            || !(-r..r).contains(&self.eye.z)
-            || !(MIN_Y as f32..=MAX_Y as f32 + 4.).contains(&self.eye.y)
             || self.avatars.len() > MAX_GUESTS
             || self.avatars.iter().any(|a| {
                 !a.look.valid()
-                    || !(0.0..=1.).contains(&a.action)
+                    || a.strike.is_some_and(|t| !(0.0..=1.).contains(&t))
+                    || a.held.is_some_and(|(b, basic)| {
+                        b == Block::Bedrock || basic && b.tool_index().is_none()
+                    })
                     || !(0.0..=RETURN_TIME).contains(&a.returning)
                     || !a.gear.valid()
-                    || !a.eye.is_finite()
-                    || !a.player.valid()
+                    || a.backpack.is_some_and(|b| !b.backpack())
+                    || !(0.0..=45.).contains(&a.lantern)
+                    || !a.player.valid_at(self.settings, a.eye, self.stats.creative)
                     || !a.swim.valid()
-                    || a.eye.abs().max_element() > r.max(MAX_Y as f32 + 4.)
             })
             || self.stats.drops.len() > crate::loot::MAX_DROPS
             || self.stats.drops.iter().any(|d| !d.valid(self.settings))
@@ -218,17 +227,13 @@ impl State {
                 .any(|(tree, age)| !(0.0..=1.05).contains(age) || !tree.valid(self.settings))
             || !self.encounter.valid_replica(self.settings)
             || s.menu && !self.baseline
-            || !s.menu
-                && (w.settings != self.settings
-                    || w.generator != self.generator
-                    || s.stats.seed != self.stats.seed)
+            || !s.menu && (w.settings != self.settings || s.stats.seed != self.stats.seed)
         {
             return Err(bad());
         }
         if self.baseline {
             let old = std::mem::take(&mut w.edits);
             *w = World::generate(self.stats.seed, self.settings);
-            w.generator = self.generator;
             if !s.menu {
                 for p in old.keys() {
                     w.invalidate(IVec3::new(p.x, 0, p.y));
@@ -236,6 +241,7 @@ impl State {
             }
         }
         let canonical = |p: IVec3| self.settings.canonical(p) == Some(p);
+        let mut check_fixtures = self.baseline || !self.fixtures.is_empty();
         for (p, col) in self.columns {
             let pos = IVec3::new(p.x, 0, p.y);
             if !canonical(pos)
@@ -245,12 +251,31 @@ impl State {
             {
                 return Err(bad());
             }
+            let has_fixture = |c: &Column| c.values().flatten().any(|b| b.chest() || b.hinged());
+            check_fixtures |= has_fixture(&col) || w.edits.get(&p).is_some_and(has_fixture);
             if col.is_empty() {
                 w.edits.remove(&p);
             } else {
                 w.edits.insert(p, col);
             }
             w.invalidate(pos);
+        }
+        if check_fixtures {
+            w.fixture_revision = w.fixture_revision.wrapping_add(1);
+            let mut seen = HashSet::new();
+            for (p, pose) in self.fixtures {
+                if !canonical(p) || !w.editable(p) || !seen.insert(p) {
+                    return Err(bad());
+                }
+                if let Some(f) = pose {
+                    w.fixtures.insert(p, f);
+                } else {
+                    w.fixtures.remove(&p);
+                }
+            }
+            if !w.valid_fixtures() {
+                return Err(bad());
+            }
         }
         if let Some((depleted, forest)) = self.terrain {
             w.depleted = depleted.into_iter().collect();
@@ -271,8 +296,13 @@ impl State {
         self.aim.1 = self.aim.1.filter(|(i, _)| *i < w.forest.down.len());
         if !self.stats.valid_crops(w)
             || !self.navigation.valid(w)
-            || self.chests.iter().any(|(p, c)| {
-                !canonical(*p) || !w.editable(*p) || !c.valid() || w.block(*p) != Some(Block::Chest)
+            || self.chest.as_ref().is_some_and(|(p, c)| {
+                !canonical(*p)
+                    || !w.editable(*p)
+                    || !c.valid()
+                    || !w
+                        .block(*p)
+                        .is_some_and(|b| c.matches(b) && w.fixture_root(*p, b) == Some(*p))
             })
             || self.hearths.len() > camp::MAX_ACTIVE
             || self.hearths.iter().any(|(p, h)| {
@@ -307,9 +337,9 @@ impl State {
         s.paused = false;
         s.stats = self.stats;
         s.stats.sprinting = self.sprinting;
-        s.stats.legacy_terrain = w.generator == Generator::Legacy;
         s.hearths = self.hearths.into_iter().collect();
-        s.chests = self.chests.into_iter().collect();
+        s.chests.clear();
+        s.chests.extend(self.chest);
         s.encounter = self.encounter;
         s.mining = self.mining;
         s.navigation.home = self.navigation.home;

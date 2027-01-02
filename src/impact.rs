@@ -90,9 +90,7 @@ pub fn update(
     tf.translation = pos.as_vec3() + tf.scale * 0.5;
     mat.0 = cracks.0[stage].clone();
     let size = match block {
-        b if b.log() || b.fallen() || matches!(b, Block::Planks | Block::Chest) => {
-            Vec3::new(0.04, 0.13, 0.04)
-        }
+        b if b.timber() => Vec3::new(0.04, 0.13, 0.04),
         b if b.leaf() || b == Block::Grass => Vec3::new(0.09, 0.025, 0.07),
         _ => Vec3::splat(0.07),
     };
@@ -203,7 +201,7 @@ pub fn debris(
             continue;
         }
         let plant = block.gather() || block.leaf();
-        let timber = block.log() || matches!(block, Block::Chest | Block::Planks);
+        let timber = block.timber();
         let size = if timber {
             Vec3::new(0.055, 0.18, 0.045)
         } else if plant {

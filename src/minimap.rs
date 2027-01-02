@@ -206,11 +206,14 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, assets: 
                             ..font.clone()
                         },
                         TextColor(Color::WHITE),
-                        TextLayout::new_with_justify(Justify::Center),
+                        TextLayout::new(Justify::Center, LineBreak::NoWrap),
                         crate::hud::plate(),
                         Node {
                             position_type: PositionType::Absolute,
                             top: px(196),
+                            // Grow to the left for long month names and later years.
+                            right: px(-6),
+                            min_width: px(156),
                             padding: UiRect::axes(px(10), px(4)),
                             border: UiRect::all(px(1)),
                             ..default()
@@ -225,27 +228,23 @@ pub fn clock(
     sun: Res<crate::lighting::SolarTime>,
     locale: Res<crate::i18n::Locale>,
     mut label: Single<(&mut Text, &mut TextColor), With<Clock>>,
-    mut last: Local<Option<(u16, bool)>>,
+    mut last: Local<Option<(u16, bool, u32)>>,
 ) {
-    let now = (sun.minutes(), sun.moving());
+    let now = (sun.minutes(), sun.moving(), sun.day());
     if *last == Some(now) && !locale.is_changed() {
         return;
     }
     *last = Some(now);
-    let (minutes, running) = now;
-    let key = match minutes {
-        330..=419 => "time.dawn",
-        420..=1019 => "time.day",
-        1020..=1109 => "time.dusk",
-        _ => "time.night",
-    };
+    let (minutes, running, _) = now;
+    let key = sun.phase_key();
     let (text, color) = &mut *label;
     text.0 = format!(
-        "{}  {:02}:{:02}{}",
+        "{}  {:02}:{:02}{}\n{}",
         locale.text(key),
         minutes / 60,
         minutes % 60,
-        if running { "" } else { "  II" }
+        if running { "" } else { "  II" },
+        sun.date(&locale)
     );
     color.0 = if sun.night() {
         Color::srgb(0.65, 0.87, 1.)
@@ -281,7 +280,7 @@ fn tint(b: Block, biome: Biome) -> [u8; 3] {
         Block::Stone | Block::Pebble | Block::Flint => [145, 153, 167],
         Block::Planks => [214, 153, 77],
         Block::Bricks => [196, 85, 56],
-        Block::Chest => [255, 201, 57],
+        Block::Chest | Block::LargeChest => [255, 201, 57],
         Block::ToolBench => [210, 140, 71],
         Block::Armorer => [180, 193, 212],
         Block::Hearth | Block::Campfire => [228, 107, 55],
@@ -461,7 +460,9 @@ impl LastMap {
                     color = match depth {
                         1 => [49, 191, 191],
                         2..=4 => [26, 142, 191],
-                        _ => [23, 83, 155],
+                        5..=15 => [23, 83, 155],
+                        16..=63 => [19, 61, 124],
+                        _ => [13, 36, 84],
                     };
                 }
             }
@@ -550,7 +551,7 @@ pub(super) fn update(
     }
     let pos = camera.translation.floor().as_ivec3();
     let center = pos.xz();
-    let yaw = camera.rotation.to_euler(EulerRot::YXZ).0;
+    let yaw = (-camera.right().z).atan2(camera.right().x);
     for mut arrow in &mut arrows {
         arrow.set_if_neq(heading(yaw));
     }
@@ -656,13 +657,13 @@ mod tests {
         map.terrain(&world, &visited(&world), IVec2::ZERO, 1);
         assert_eq!(
             map.samples[at(81, 78)],
-            Some((5, Block::Bricks, Biome::Legacy))
+            Some((5, Block::Bricks, Biome::Meadow))
         );
         world.map_dirty.clear();
         map.terrain(&world, &visited(&world), IVec2::X, 1);
         assert_eq!(
             map.samples[at(80, 78)],
-            Some((5, Block::Bricks, Biome::Legacy))
+            Some((5, Block::Bricks, Biome::Meadow))
         );
         world.set(pos, None);
         map.terrain(&world, &visited(&world), IVec2::X, 1);

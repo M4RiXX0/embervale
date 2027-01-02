@@ -8,6 +8,7 @@ lub pierwsze użycie mechaniki.
 
 | Plik w `assets/data/` | Zawartość | Gdzie sprawdzić reguły |
 | --- | --- | --- |
+| `seasons.ron` | Długość dnia, barwy roślin i tempo wzrostu | `src/lighting/calendar.rs` |
 | `survival.ron` | Sytość, nawodnienie, odpoczynek, jedzenie i picie | `src/game/needs.rs`, `src/game/training.rs` |
 | `camp.ron` | Przepisy obozowe, opał, czas pieczenia | `src/game/camp.rs` |
 | `wildlife.ron` | Gatunki, ruch, siedliska, HP i łupy | `src/life/wildlife.rs`, `src/life/wildlife/hunting.rs` |
@@ -24,7 +25,7 @@ Każdy gatunek występuje w katalogu raz. `speed` określa prędkość ucieczki
 liczby zwierząt w grupie (1–4). `habitats` zawiera niepowtarzające się pary
 biomu i dodatniej wagi. W obrębie biomu szansa wyboru gatunku to jego waga
 podzielona przez sumę wag. Okonie występują wyłącznie w jeziorach, a śledzie w oceanie.
-Plaża, uroczysko i świat sprzed biomów są wyłączone z tej puli. Po losowaniu gra
+Plaża i uroczysko są wyłączone z tej puli. Po losowaniu gra
 sprawdza podłoże, prześwit, możliwość wykonania kroku i odległość od gracza
 i innych grup. W pobliżu gracza może przebywać do 12 zwierząt lądowych
 i do 10 ryb. Świetliki mają osobne miejsca lotu w uroczysku.
@@ -36,16 +37,23 @@ zwierzęcia. Walidator przyjmuje następujące materiały.
 
 | Grupa | Identyfikatory |
 |---|---|
-| Mięso | `FoxMeat`, `BoarMeat`, `HareMeat`, `Venison`, `ChamoisMeat`, `PheasantMeat` |
-| Skóry i futra | `BoarHide`, `DeerHide`, `ChamoisHide`, `FoxPelt`, `HarePelt` |
+| Mięso | `FoxMeat`, `BoarMeat`, `HareMeat`, `Venison`, `ChamoisMeat`, `PheasantMeat`, `WolfMeat`, `BearMeat` |
+| Skóry i futra | `BoarHide`, `DeerHide`, `ChamoisHide`, `FoxPelt`, `HarePelt`, `WolfPelt`, `BearHide` |
 | Ryby | `RawPerch`, `RawHerring`, `Scales` |
 | Pozostałe | `Bone`, `Tusk`, `Horn`, `Antler`, `Feather` |
-| Zachowane dla starszych danych | `RawMeat`, `Hide`, `Fur`, `RawFish` |
 
-Dzik i kozica wymagają `damage` od 1 do 10 oraz `charge_speed` od `speed`
-do 6 bloków/s. U pozostałych gatunków oba te pola są zerowe i można je pominąć.
-Każdy gatunek wymaga `combat_xp` od 1 do 100. Dzik inicjuje szarżę w zasięgu
-`alert`. Oba gatunki mogą odpowiedzieć szarżą na pierwszy cios.
+Dzik, kozica, wilk i niedźwiedź wymagają `damage` od 1 do 10 i `charge_speed`
+od `speed` do 6 bloków/s. Dla pozostałych gatunków oba te pola są zerowe
+i można je pominąć. `alert` określa podstawowy zasięg wykrywania.
+Spokojne zwierzę lądowe wykrywa skradającego się gracza z tyłu z 24% tego
+dystansu w spoczynku lub 32% w ruchu. Z przodu zachowuje pełny zasięg.
+Minimalny promień wynosi 1,9 bloku. Przeszkody przerywają widoczność.
+Wilki i niedźwiedzie przez 3,2 s pamiętają ostatnie widoczne miejsce.
+Oba gatunki wymagają sekcji `hunt`. Pole `range` określa odległość rozpoczęcia
+szarży (od 1,4 do 4 bloków, najwyżej `alert`). `windup` wyznacza czas ostrzeżenia
+(3–15), a `recovery` czas odpoczynku po ataku (5–60). Oba czasy podaje się
+w krokach symulacji po 0,1 s. Pozostałe gatunki pomijają tę sekcję.
+Każdy gatunek wymaga `combat_xp` od 1 do 100.
 Za pokonanie zwierzęcia trening i XP naliczają się raz,
 po udanym rozrzuceniu łupów w przetrwaniu. Sprawdź zmiany przez
 `cargo test --locked life::`.
@@ -70,24 +78,35 @@ zarówno picia ze źródła, jak i z bukłaka.
 
 Współczynnik `sleep_rate` ma zakres 0–1. Wartość 0,18 oznacza, że w czasie
 snu postać zużywa 18% zapasów potrzebnych w tym samym czasie bez ruchu.
-Przy pełnej nocy od 18:00 do 07:00 koszt wynosi 7,8 sytości i 11,7 wody.
-Oba paski muszą pozostać dodatnie. Pole `sun` zapisu v18 pamięta kąt w
-radianach i stan zegara. Nowy świat zaczyna z uruchomionym zegarem.
+Przy śnie od 18:00 do 07:00 koszt wynosi 7,8 sytości i 11,7 wody.
+Oba paski muszą pozostać dodatnie. Pole `sun` przechowuje numer dnia
+`day` od 1, czas `seconds` od północy w przedziale [0, 1440) oraz
+`moving`. Jedna sekunda symulacji odpowiada minucie na zegarze gry.
+Data, pora roku i tempo wzrostu lasu wynikają z dnia. Rok ma 12 miesięcy
+po 7 dni. Pierwszy dzień to 1 marca roku 1.
+
+Plik `seasons.ron` zawiera ustawienia wiosny, lata, jesieni i zimy.
+Pole `sunrise` określa minutę wschodu słońca w pierwszym dniu każdej pory
+roku (240–420). Zachód następuje tyle samo minut przed północą.
+Pole `foliage` zawiera trzy współczynniki barwy roślin w liniowym RGB
+i siłę szronu (wszystkie w przedziale 0–1). Godziny i kolory zmieniają
+się stopniowo. Mnożnik `growth` (0,25–3) działa przez cały sezon na drzewa,
+krzewy owocowe i uprawy. Zmiana mnożnika zachowuje dotychczasowy postęp wzrostu.
 
 ## Obozowisko
 
-W `camp.ron` lista `recipes` zawiera do czterech przepisów po 1–3 składniki.
+W `camp.ron` lista `recipes` zawiera od czterech do ośmiu przepisów po 1–3 składniki.
 Każdy wytwarza jeden przedmiot. Wymaganie `Stone` obejmuje wszystkie skały,
 `Leaves` wszystkie liście, a `Hide` również skóry dzika, jelenia i kozicy.
 Pole `fuel` zawiera pary przedmiotu i czasu palenia w sekundach. Pojemność
 `capacity` może wynosić od 1 do 3600 s. Czas pieczenia i czas palenia
 pojedynczej sztuki opału muszą być dodatnie i mieścić się w pojemności.
 
-Opcjonalne pole `hearths` w zapisie v18 przechowuje tylko paleniska z opałem
+Opcjonalne pole `hearths` w zapisie 1.0 przechowuje tylko paleniska z opałem
 lub jedzeniem, maksymalnie 256. Każde ma unikalną kanoniczną pozycję,
 liczbę sekund opału i opcjonalnie surowy składnik z postępem od 0 do 1.
 Wartość 1 oznacza danie gotowe do odbioru. Zmiana czasu pieczenia nie
-unieważnia wcześniejszych zapisów. Starsze v18 bez tego pola działają nadal.
+unieważnia wcześniejszych zapisów.
 
 ## Zmiana definicji
 
@@ -117,7 +136,13 @@ odczyt do 1 MiB i wymaga UTF-8. Błędy odczytu i składni RON zawierają ście�
 Po deserializacji sprawdź zakresy wartości, kompletność i unikalność wymaganych
 wariantów. Dodaj testy zarówno dla poprawnego katalogu, jak i błędnych danych.
 
-## Zgodność świata v18
+## Format świata 1.0
+
+Pliki w `saves-v1.0` mają pole RON `version: "1.0"`. To identyfikator
+tekstowy. Gra odrzuca inne wersje i nie przelicza ich zawartości.
+Świat zawiera ziarno, ustawienia i zmiany względem jednego generatora.
+Po zmianie rzeźby terenu podnieś również wersję pamięci podręcznej siatek
+w `src/streaming/cache.rs`.
 
 Opcjonalne pole `shared` włącza udostępnianie LAN. Brak pola oznacza prywatny
 świat. Mapa `guests` przechowuje do 128 profili gości, indeksowanych przez
@@ -127,55 +152,26 @@ Listy `drops` i `crops` gościa są puste, bo ich wspólna zawartość występuj
 tylko raz w głównym `stats`. Po zmianie terenu zablokowana pozycja gościa
 powoduje przeniesienie do punktu startowego przy kolejnym wejściu.
 
-Prywatny świat bez profili pomija oba pola. Starsze programy z walidacją
-`deny_unknown_fields` nie odczytają plików zawierających te pola. Zachowaj
-kopię przed otwarciem świata w nowszej wersji. Identyfikator klienta jest
-przechowywany poza światem w pliku `lan-id` w katalogu danych.
+Prywatny świat bez profili pomija oba pola. Identyfikator klienta
+pozostaje w osobnym pliku `lan-id`.
 
-Nowe zapisy mają `scaling_xp: true` i przechowują sumę XP jako `u64`.
-Przy braku flagi gra przelicza dawną sumę XP z progów po 100 punktów.
-Zachowuje poziom oraz udział wypełnienia paska zaokrąglony w dół do pełnego XP.
-Po `n` awansach próg łączny wynosi `25 * n * (n + 7) / 2`. Następny
-awans kosztuje `100 + 25 * n` XP. Gra przelicza postęp przed walidacją
-punktów rozwoju i zaklęć.
+Suma XP jest typu `u64`. Po `n` awansach próg łączny wynosi
+`25 * n * (n + 7) / 2`. Następny awans kosztuje `100 + 25 * n` XP.
+Wymagane pole `stats.needs` zawiera sytość, nawodnienie oraz postępy
+do następnego leczenia i obrażeń z wyczerpania zapasów.
 
-Pole `stats.needs` zawiera sytość, nawodnienie oraz postępy do następnego
-leczenia i obrażeń z wyczerpania zapasów. Brak tego pola w starszym zapisie v18
-oznacza pełne paski. W światach bez biomów mechanika jest wyłączona.
-
-Pominięta flaga generatora ma wartość `false`. Gra akceptuje sześć kombinacji.
-
-| `biomes` | `ranges` | `highlands` | `wide_biomes` | `lush_meadows` | Odtwarzany teren |
-|---|---|---|---|---|---|
-| false | false | false | false | false | Dawny świat bez wody |
-| true | false | false | false | false | Pierwsza wersja biomów |
-| true | true | false | false | false | Pierwsze pasma górskie i pełne podziemia |
-| true | true | true | false | false | Polany, góry do Y = 400, jaskinie i skała macierzysta |
-| true | true | true | true | false | Większe obszary lasów i łąk |
-| true | true | true | true | true | Łany trawy i kwiatów na łąkach, więcej krzewów w lasach |
-
-Nowy świat ma włączonych wszystkich pięć flag. Nie zmieniaj ich ręcznie,
-ponieważ zapis przechowuje tylko różnice względem wygenerowanego terenu.
 `Bedrock` powstaje na Y = −256. Gra odrzuca ten blok w stosach i edycjach.
-Wersja generatora wchodzi do kluczy pamięci podręcznej i kopii dla zadań
-budujących siatki. Spotkania ze zwierzętami są tymczasowe.
-Czas odrastania owoców jest częścią `Forest` w `src/world/trees.rs`. Brak pola `berries` oznacza pustą mapę.
-Opcjonalne pole `navigation` zapisu v18 zawiera współrzędne domu
+Spotkania ze zwierzętami są tymczasowe. Pole `forest.berries` przechowuje
+pozostały czas wzrostu w sekundach przy wiosennym tempie.
+Pole `navigation` zawiera współrzędne domu
 (`home`, XYZ paleniska), flagi (`flag`, XZ) i ostatniej śmierci (`grave`, XYZ).
-Brak pola oznacza puste znaczniki. Współrzędne muszą należeć do podstawowego
+Współrzędne muszą należeć do podstawowego
 obszaru świata. Przy wczytywaniu gra sprawdza też, czy dom wskazuje palenisko.
 Wysokość miejsca śmierci jest ograniczona do zakresu od `MIN_Y` do `MAX_Y + 4`.
 
-Po zmianach w generatorze lub zapisie sprawdź każdy wariant.
+Po zmianach w generatorze lub zapisie uruchom testy obu modułów.
 
 ```sh
-cargo test --locked old_world_without_biome_fields
-cargo test --locked hearth_roundtrip
-cargo test --locked navigation::
-cargo test --locked biome_save_without_ranges
-cargo test --locked ranges_save_without_highlands
-cargo test --locked old_highlands_preserve_climate
-cargo test --locked broad_climate -- --nocapture
-cargo test --locked bedrock
-cargo test --locked berry_harvest_persists
+cargo test --locked game::
+cargo test --locked world::
 ```

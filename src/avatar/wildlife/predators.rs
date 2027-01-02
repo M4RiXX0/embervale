@@ -1,14 +1,11 @@
 //! Land predators use the same metre-to-texel ratio as the rest of the herd.
 //! Model space is centred between the paws. Positive Z faces the prey.
-use super::{Mesh, Model, Pose, Quat, Species, Transform, Vec3};
+use super::{Mesh, Paint, Painted, Pose, Quat, Species, Transform, Vec3};
 
-const INK: u32 = 0x211c29;
-const BONE: u32 = 0xffedc4;
-
-fn limb(m: &mut Model, color: u32, root: Vec3, tip: Vec3, width: f32, depth: f32) {
+fn limb(m: &mut Painted, color: Paint, root: Vec3, tip: Vec3, width: f32, depth: f32) {
     let v = tip - root;
     let cube = m
-        .make_cube(color, [0.; 3], [width, v.length() + 0.045, depth], None)
+        .make_cube(color, [0.; 3], [width, v.length() + 0.045, depth])
         .transformed_by(
             Transform::from_translation((root + tip) * 0.5)
                 .with_rotation(Quat::from_rotation_arc(Vec3::Y, v.normalize())),
@@ -17,15 +14,15 @@ fn limb(m: &mut Model, color: u32, root: Vec3, tip: Vec3, width: f32, depth: f32
 }
 
 pub(super) fn model(species: Species, frame: Pose) -> Mesh {
-    let mut m = Model::default();
+    let mut m = Painted::default();
     let b = species.body(frame).unwrap();
     let bear = species == Species::Bear;
     let rush = matches!(frame, Pose::Charge(_));
     let stride = frame.phase();
     let (coat, dark, ruff, light) = if bear {
-        (0x844732, 0x4b2a29, 0xa8663e, 0xd39866)
+        (Paint::Coat, Paint::DarkBear, Paint::Ruff, Paint::Muzzle)
     } else {
-        (0x8795a1, 0x424759, 0x697486, 0xe5e2cd)
+        (Paint::Coat, Paint::DarkWolf, Paint::Saddle, Paint::Chin)
     };
     let mid = b.belly + b.depth * 0.5;
     let w = b.width;
@@ -181,7 +178,7 @@ pub(super) fn model(species: Species, frame: Pose) -> Mesh {
             if bear {
                 for toe in [-1., 0., 1.] {
                     m.add(
-                        0xf1d3a1,
+                        Paint::Claw,
                         [x + toe * 0.069, lift + 0.04, foot.z + 0.181],
                         [0.03, 0.036, 0.07],
                     );
@@ -204,23 +201,27 @@ pub(super) fn model(species: Species, frame: Pose) -> Mesh {
     head(mane, [0., 0.28, -0.02], [0.86, 0.43, 0.76]);
     head(light, [0., -0.12, 0.313], [0.78, 0.385, 0.263]);
     head(light, [0., -0.09, 0.54], [0.61, 0.29, 0.43]);
-    head(INK, [0., -0.235, 0.607], [0.546, 0.083, 0.359]);
+    head(Paint::Shadow, [0., -0.235, 0.607], [0.546, 0.083, 0.359]);
     head(
         if bear { ruff } else { light },
         [0., if rush { -0.433 } else { -0.32 }, 0.51],
         [0.487, 0.16, 0.44],
     );
-    head(INK, [0., 0.027, 0.756], [0.41, 0.202, 0.149]);
-    head(0x646374, [0., 0.101, 0.825], [0.216, 0.04, 0.045]);
+    head(Paint::Shadow, [0., 0.027, 0.756], [0.41, 0.202, 0.149]);
+    head(Paint::Highlight, [0., 0.101, 0.825], [0.216, 0.04, 0.045]);
     if rush {
-        head(0x632934, [0., -0.31, 0.51], [0.403, 0.20, 0.24]);
-        head(0xe56d71, [0., -0.36, 0.624], [0.27, 0.043, 0.18]);
+        head(Paint::Lip, [0., -0.31, 0.51], [0.403, 0.20, 0.24]);
+        head(Paint::Tongue, [0., -0.36, 0.624], [0.27, 0.043, 0.18]);
     }
     for side in [-1., 1.] {
         if bear {
             head(dark, [side * 0.423, 0.421, -0.12], [0.255, 0.275, 0.24]);
             head(dark, [side * 0.423, 0.55, -0.12], [0.174, 0.133, 0.185]);
-            head(0xbc7b55, [side * 0.421, 0.468, 0.015], [0.15, 0.16, 0.071]);
+            head(
+                Paint::Inner,
+                [side * 0.421, 0.468, 0.015],
+                [0.15, 0.16, 0.071],
+            );
             head(ruff, [side * 0.453, -0.101, -0.012], [0.22, 0.376, 0.62]);
         } else {
             let back = if rush { 0.135 } else { 0. };
@@ -235,7 +236,7 @@ pub(super) fn model(species: Species, frame: Pose) -> Mesh {
                 [0.17, 0.184, 0.197],
             );
             head(
-                0xd69b89,
+                Paint::Tuft,
                 [side * 0.349, 0.501 - back, 0.024 - back],
                 [0.16, 0.28, 0.05],
             );
@@ -245,10 +246,14 @@ pub(super) fn model(species: Species, frame: Pose) -> Mesh {
         }
         let x = 0.309 * side;
         head(dark, [x, 0.201, 0.426], [0.305, 0.206, 0.121]);
-        head(0xfab74e, [x, 0.15, 0.491], [0.175, 0.155, 0.07]);
-        head(INK, [x - side * 0.025, 0.157, 0.531], [0.101, 0.138, 0.049]);
+        head(Paint::Honey, [x, 0.15, 0.491], [0.175, 0.155, 0.07]);
         head(
-            BONE,
+            Paint::Shadow,
+            [x - side * 0.025, 0.157, 0.531],
+            [0.101, 0.138, 0.049],
+        );
+        head(
+            Paint::Bone,
             [x + side * 0.025, 0.212, 0.563],
             [0.059, 0.055, 0.043],
         );
@@ -257,9 +262,31 @@ pub(super) fn model(species: Species, frame: Pose) -> Mesh {
             [x - side * 0.032, 0.291, 0.488],
             [0.255, 0.084, 0.059],
         );
+        // Nose leather, paired nostrils and stepped cheek tufts.
+        head(
+            Paint::Shadow,
+            [side * 0.119, 0.034, 0.841],
+            [0.085, 0.07, 0.042],
+        );
+        for i in 0..3 {
+            let t = i as f32;
+            head(
+                if bear { ruff } else { light },
+                [
+                    side * (0.444 + t * 0.043),
+                    -0.05 - t * 0.093,
+                    0.18 - t * 0.13,
+                ],
+                [0.18, 0.157, 0.34],
+            );
+        }
         if rush {
-            head(BONE, [side * 0.209, -0.263, 0.748], [0.087, 0.198, 0.077]);
+            head(
+                Paint::Bone,
+                [side * 0.209, -0.263, 0.748],
+                [0.087, 0.198, 0.077],
+            );
         }
     }
-    m.mesh.unwrap()
+    m.finish()
 }

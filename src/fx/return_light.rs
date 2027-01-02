@@ -105,8 +105,7 @@ pub fn lights(
     }
     for (entity, h, mut transform) in &mut live {
         if let Some((_, remaining, _, _)) = active.clone().find(|(id, ..)| *id == h.id) {
-            let mut relative = h.base - tf.translation;
-            world.settings.cross(&mut relative);
+            let relative = world.settings.delta(tf.translation, h.base);
             *transform = pose(h.layer, tf.translation + relative, remaining);
         } else {
             commands.entity(entity).despawn();

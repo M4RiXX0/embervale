@@ -49,12 +49,11 @@ wyglądu. Jeśli nie można uruchomić okna, podaj, czego nie zweryfikowano.
   Testuj przez `cargo test --locked i18n`. W zapisie przechowuj identyfikatory.
 - [Definicje RON](docs/game-data.md) trzymają dane balansu. Zachowanie i walidacja
   są w Rust. Sprawdź wpływ zmiany limitów na istniejące światy.
-- Zapis v18 odrzuca inne wersje. Sprawdź razem `src/game/save.rs`, `src/library.rs`
+- Zapis 1.0 odrzuca inne wersje. Sprawdź razem `src/game/save.rs`, `src/library.rs`
   i testy w `src/game/tests.rs`. Testuj odczyt po zapisie oraz odrzucanie
-  uszkodzonych danych na kopiach lub w katalogu tymczasowym. Starszy zapis v18
-  bez pola `biomes` musi zachować stary generator. Test regresji uruchom przez
-  `cargo test --locked old_world_without_biome_fields`.
-- Po zmianie terenu sprawdź `src/world/biomes.rs`, `src/world/water.rs` i
+  uszkodzonych danych na kopiach lub w katalogu tymczasowym. Test odrzucania
+  starszych formatów uruchom przez `cargo test --locked rejects_other_versions`.
+- Po zmianie terenu sprawdź `src/world/relief.rs`, `src/world/biomes.rs`, `src/world/water.rs` i
   `src/minimap.rs`. Aktualizuj siatki terenu i wody razem. Przy dodawaniu
   kafelka sprawdź zgodność `Tile`, `FILES`, `COUNT` oraz progu w
   `assets/shaders/terrain_depth.wgsl`.

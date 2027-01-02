@@ -41,7 +41,7 @@ for name in ["forest","grove","taiga"]:
         pine(8,22,10,"#86dd61" if name=="forest" else "#acfff6",
              "#1c9457" if name=="forest" else "#368ba3")
     save("hud/"+name)
-for name in ["lake","ocean","beach","peaks","legacy","meadow"]:
+for name in ["lake","ocean","beach","peaks","meadow"]:
     canvas()
     if name=="meadow":
         draw.line((12,12,12,22),"#74cb53",2)

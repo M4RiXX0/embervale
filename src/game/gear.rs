@@ -97,6 +97,9 @@ impl Gear {
         !self.outer.contains(&Some(Layer::Cloth))
     }
     pub fn equipped(self, slot: usize) -> Option<Block> {
+        if slot >= 8 {
+            return None;
+        }
         let i = slot % 4;
         if slot < 4 {
             self.clothes[i].then(|| Layer::Cloth.item(i))
@@ -148,7 +151,20 @@ impl Stats {
         Ok((next, iron))
     }
     // Exchange one pack cell with a matching body slot, including at full capacity.
+    pub fn equipped(&self, slot: usize) -> Option<Block> {
+        if slot == 8 {
+            self.pack.backpack()
+        } else {
+            self.gear.equipped(slot)
+        }
+    }
     pub fn equip(&mut self, slot: usize, cell: Option<usize>) -> Result<(), &'static str> {
+        if slot == 8 {
+            return self.pack.equip_backpack(cell);
+        }
+        if slot > 8 || cell.is_some_and(|i| i >= self.pack.capacity()) {
+            return Err("gear.wrong");
+        }
         let old = self.gear.equipped(slot);
         let next = cell.and_then(|j| self.at(j));
         let layer = if let Some(b) = next {

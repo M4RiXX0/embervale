@@ -39,14 +39,24 @@ impl Camp {
                 ) && (1.0..=self.campfire_capacity).contains(&seconds)
                     && self.fuel[..i].iter().all(|&(other, _)| b != other)
             })
-            && (2..=6).contains(&self.recipes.len())
-            && [Block::Campfire, Block::Hearth]
-                .iter()
-                .all(|b| self.recipes.iter().any(|r| r.output == *b))
+            && (4..=8).contains(&self.recipes.len())
+            && [
+                Block::Campfire,
+                Block::Hearth,
+                Block::SmallBackpack,
+                Block::LargeBackpack,
+            ]
+            .iter()
+            .all(|b| self.recipes.iter().any(|r| r.output == *b))
             && self.recipes.iter().all(|r| {
                 matches!(
                     r.output,
-                    Block::Campfire | Block::Hearth | Block::Waterskin | Block::TrailMeal
+                    Block::Campfire
+                        | Block::Hearth
+                        | Block::Waterskin
+                        | Block::TrailMeal
+                        | Block::SmallBackpack
+                        | Block::LargeBackpack
                 )
             })
             && [Block::ToolBench, Block::Armorer]
@@ -93,8 +103,8 @@ pub fn cookable(item: Block) -> Option<Block> {
     use Block::*;
     match item {
         WolfMeat | BearMeat | FoxMeat | BoarMeat | HareMeat | ChamoisMeat | PheasantMeat
-        | Venison | RawMeat => Some(Roast),
-        RawPerch | RawHerring | RawFish => Some(GrilledFish),
+        | Venison => Some(Roast),
+        RawPerch | RawHerring => Some(GrilledFish),
         _ => None,
     }
 }
@@ -128,7 +138,7 @@ pub fn fuel(item: Block) -> Option<f32> {
     balance()
         .fuel
         .iter()
-        .find(|(b, _)| *b == item)
+        .find(|(b, _)| *b == item || (*b == Block::Planks && item.planks()))
         .map(|&(_, seconds)| seconds)
 }
 
@@ -379,7 +389,7 @@ impl Session {
         {
             return None;
         }
-        if !self.stats.creative && !self.stats.legacy_terrain && !self.stats.needs.rest(duration) {
+        if !self.stats.creative && !self.stats.needs.rest(duration) {
             return Some("time.provisions");
         }
         self.stats.training.stamina = self.stats.max_stamina();
@@ -419,7 +429,7 @@ impl Session {
         let msg = match action {
             None => hearth.interact(&mut self.stats, clear, kind),
             Some(Action::Add(item)) => {
-                match (0..crate::pack::SLOTS).find(|&i| self.stats.at(i) == Some(item)) {
+                match (0..self.stats.pack.capacity()).find(|&i| self.stats.at(i) == Some(item)) {
                     Some(slot) => hearth.add(&mut self.stats, slot, clear, kind),
                     None => "error.materials",
                 }
@@ -476,7 +486,6 @@ mod tests {
             HarePelt,
             WolfPelt,
             BearHide,
-            Fur,
         ] {
             let mut p = Pack::default();
             p.insert(hide, 1);
@@ -585,8 +594,6 @@ mod tests {
             ChamoisMeat,
             PheasantMeat,
             Venison,
-            RawMeat,
-            RawFish,
             RawHerring,
             RawPerch,
         ] {
@@ -628,13 +635,13 @@ mod tests {
     fn fuel_covering_exactly_one_meal_works_at_high_frame_rates() {
         for fps in [30, 60, 144, 240] {
             let mut h = super::Hearth {
-                fuel: f64::from(cook_time(RawMeat)),
+                fuel: f64::from(cook_time(FoxMeat)),
                 meal: Some(Meal {
-                    raw: RawMeat,
+                    raw: FoxMeat,
                     progress: 0.,
                 }),
             };
-            for _ in 0..(fps * cook_time(RawMeat) as usize + 1) {
+            for _ in 0..(fps * cook_time(FoxMeat) as usize + 1) {
                 h.advance(1. / fps as f32, Campfire);
             }
             assert_eq!(h.state(Campfire), State::Ready(Roast));
@@ -680,8 +687,8 @@ mod tests {
         }
         for (raw, progress) in [
             (RawPerch, -0.5),
-            (RawFish, 1.01),
-            (RawMeat, f64::NAN),
+            (RawPerch, 1.01),
+            (FoxMeat, f64::NAN),
             (Dirt, 0.),
             (IronHelm, 1.),
             (GrilledFish, 0.),

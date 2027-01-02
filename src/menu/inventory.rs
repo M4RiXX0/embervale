@@ -8,7 +8,7 @@ mod workshop;
 use super::*;
 use crate::{
     game::Stats,
-    pack::{Row, SLOTS, Stack, WIDTH, recipes},
+    pack::{BASE_ROWS, CHEST_START, Row, Stack, WIDTH, recipes},
 };
 
 /// A player can fall out of reach, or another player can remove a block
@@ -29,7 +29,7 @@ pub fn validate_inventory(
         return;
     }
     let valid = crate::game::inventory::focused(&world, *eye).is_some_and(|(p, b)| {
-        (menu.chest == Some(p) && b == Block::Chest)
+        (menu.chest == Some(p) && b.chest())
             || menu.fire == Some((p, b))
             || menu
                 .station
@@ -138,11 +138,11 @@ pub fn drag_icon(
 #[derive(Component)]
 pub struct Bar;
 
-fn panel(width: f32) -> impl Bundle {
+fn panel(width: f32, height: f32) -> impl Bundle {
     (
         Node {
             width: px(width),
-            height: px(510),
+            height: px(height),
             padding: UiRect {
                 top: px(14),
                 ..UiRect::all(px(20))
@@ -240,7 +240,14 @@ impl Style<'_> {
                 let marked = matches!(menu.and_then(|m|m.picked),Some(Pick::Source(j,_)) if j==i);
                 let active = i == s.selected || marked;
                 let size = if menu.is_some() { 58. } else { 55. };
-                let mut slot = q.spawn(cell(active, size, size));
+                let height = if menu.is_some()
+                    && (first >= CHEST_START || s.pack.capacity() > crate::pack::SLOTS)
+                {
+                    49.
+                } else {
+                    size
+                };
+                let mut slot = q.spawn(cell(active, size, height));
                 if menu.is_some() {
                     slot.insert((Button, Action::Belt(i), Accent(active)));
                 }
@@ -251,7 +258,7 @@ impl Style<'_> {
                             icons,
                             stack.block,
                             stack.condition.is_some_and(|c| c.basic),
-                            size - 10.,
+                            height - 8.,
                         );
                         if let Some(c) = stack.condition {
                             let ratio = f32::from(c.left) / f32::from(c.max());
@@ -339,6 +346,11 @@ impl Style<'_> {
         icons: &Icons,
     ) {
         let stats = &s.stats;
+        let height = if stats.creative && stats.pack.backpack().is_some() && m.chest.is_none() {
+            648.
+        } else {
+            510.
+        };
         p.spawn(Node {
             column_gap: px(16),
             ..row()
@@ -346,20 +358,33 @@ impl Style<'_> {
         .with_children(|q| {
             if let Some(pos) = m.chest {
                 let chest = s.chests.get(&pos).copied().unwrap_or_default();
-                q.spawn(panel(606.)).with_children(|r| {
+                q.spawn(panel(606., height)).with_children(|r| {
                     self.pack_heading(
                         r,
-                        self.locale
-                            .format("inventory.chest", &[("count", &chest.used())]),
+                        self.locale.format(
+                            if chest.matches(Block::LargeChest) {
+                                "inventory.large_chest"
+                            } else {
+                                "inventory.chest"
+                            },
+                            &[("count", &chest.used()), ("max", &chest.capacity())],
+                        ),
                         Action::SortChest,
                     );
                     r.spawn(column(5.)).with_children(|grid| {
                         for (row, items) in chest.0.iter().enumerate() {
-                            self.slots(grid, stats, icons, SLOTS + row * WIDTH, Some(m), items);
+                            self.slots(
+                                grid,
+                                stats,
+                                icons,
+                                CHEST_START + row * WIDTH,
+                                Some(m),
+                                items,
+                            );
                         }
                     });
                     r.spawn(Node {
-                        height: px(86),
+                        height: px(62),
                         justify_content: JustifyContent::End,
                         ..column(10.)
                     })
@@ -384,31 +409,75 @@ impl Style<'_> {
                     });
                 });
             } else if let Some((pos, kind)) = m.fire {
-                q.spawn(panel(478.))
+                q.spawn(panel(478., height))
                     .with_children(|r| self.cooking(r, s, pos, kind, icons));
             } else {
-                q.spawn(panel(478.))
+                q.spawn(panel(478., height))
                     .with_children(|r| self.sidebar(r, stats, m, icons));
             }
-            q.spawn(panel(606.)).with_children(|r| {
-                let used = stats.pack.0[1..].iter().flatten().flatten().count();
+            q.spawn(panel(606., height)).with_children(|r| {
+                let used = stats.pack.0[1..BASE_ROWS]
+                    .iter()
+                    .flatten()
+                    .flatten()
+                    .count();
                 self.pack_heading(
                     r,
-                    self.locale.format("inventory.backpack", &[("used", &used)]),
+                    self.locale.format("inventory.main", &[("used", &used)]),
                     Action::Sort,
                 );
                 if m.chest.is_none() && stats.creative {
                     self.catalog(r, m, icons);
                 }
                 r.spawn(column(5.)).with_children(|grid| {
-                    for row in 1..4 {
+                    for row in 1..BASE_ROWS {
                         self.slots(grid, stats, icons, row * WIDTH, Some(m), &stats.pack.0[row]);
                     }
                 });
+                if let Some(bag) = stats.pack.backpack() {
+                    let extra = &stats.pack.0[BASE_ROWS..];
+                    r.spawn(Node {
+                        width: percent(100),
+                        align_items: AlignItems::Start,
+                        ..column(5.)
+                    })
+                    .with_children(|grid| {
+                        grid.spawn(Node {
+                            width: percent(100),
+                            ..row()
+                        })
+                        .with_children(|label| {
+                            self.sprite(label, icons, bag, 22.);
+                            self.text(
+                                label,
+                                self.locale.format(
+                                    "inventory.backpack",
+                                    &[
+                                        ("used", &extra.iter().flatten().flatten().count()),
+                                        ("max", &(extra.len() * WIDTH)),
+                                    ],
+                                ),
+                                16.,
+                                GOLD,
+                            );
+                            label.spawn((
+                                Node {
+                                    flex_grow: 1.,
+                                    height: px(1),
+                                    ..default()
+                                },
+                                BackgroundColor(crate::theme::LINE),
+                            ));
+                        });
+                        for (i, items) in extra.iter().enumerate() {
+                            self.slots(grid, stats, icons, (BASE_ROWS + i) * WIDTH, Some(m), items);
+                        }
+                    });
+                }
                 r.spawn(Node {
                     width: percent(100),
                     align_items: AlignItems::Start,
-                    ..column(8.)
+                    ..column(5.)
                 })
                 .with_children(|bottom| {
                     bottom

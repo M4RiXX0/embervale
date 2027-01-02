@@ -67,6 +67,7 @@ pub(crate) enum WorkPage {
     Basic,
     Camp,
     Benches,
+    Storage,
     Components,
     Stone,
     Clothing,
@@ -84,7 +85,7 @@ impl WorkPage {
     }
     fn station(self) -> Option<Station> {
         match self {
-            Self::Materials | Self::Basic | Self::Camp | Self::Benches => None,
+            Self::Materials | Self::Basic | Self::Camp | Self::Benches | Self::Storage => None,
             Self::Components | Self::Stone => Some(Station::Tools),
             Self::Clothing | Self::WoodenArmor | Self::LeatherArmor | Self::IronArmor => {
                 Some(Station::Armor)
@@ -509,7 +510,7 @@ impl Style<'_> {
     ) {
         use Action::*;
         match m.page {
-            Page::Play | Page::Map | Page::Inventory | Page::Death => return,
+            Page::Play | Page::Map | Page::Inventory | Page::Death => (),
             Page::Loading => {
                 self.heading(
                     p,

@@ -1,6 +1,6 @@
 use crate::{
     TerrainMaterial,
-    avatar::{Arm, Body, Look, item_mesh},
+    avatar::{Arm, Body, Look, Segment, item_mesh},
     game::Session,
     loot::Models,
     menu::{Menu, Page},
@@ -14,12 +14,10 @@ use bevy::{
 pub struct Studio;
 #[derive(Component)]
 pub struct Actor;
+mod swing;
+pub(crate) use swing::{Motion, pose, turn};
 #[derive(Component)]
-pub struct RightArm {
-    pub stride: f32,
-    pub breath: f32,
-    pub stroke: Vec3,
-}
+pub struct RightHand;
 #[derive(Resource)]
 pub struct Stage {
     pub image: Handle<Image>,
@@ -27,12 +25,6 @@ pub struct Stage {
     pub(crate) tools: [Handle<Mesh>; 10],
     pub(crate) plain: Handle<StandardMaterial>,
     blocks: Handle<StandardMaterial>,
-}
-#[derive(Default)]
-pub struct Motion {
-    swing: f32,
-    switch: f32,
-    item: Option<Block>,
 }
 // Only the menu portrait needs a separate render target.
 pub fn setup(
@@ -142,18 +134,26 @@ pub fn setup(
             entity.with_children(|parent| {
                 for side in [Arm::Right, Arm::Left] {
                     let mut arm = parent.spawn((
-                        side,
+                        Segment::Upper(side),
                         Mesh3d::default(),
                         MeshMaterial3d(body.clone()),
                         bevy::light::NotShadowCaster,
                     ));
-                    if side == Arm::Right {
-                        arm.insert(RightArm {
-                            stride: 0.,
-                            breath: 0.,
-                            stroke: Vec3::ZERO,
-                        });
-                    }
+                    arm.with_children(|elbow| {
+                        let mut forearm = elbow.spawn((
+                            Segment::Forearm(side),
+                            Mesh3d::default(),
+                            MeshMaterial3d(body.clone()),
+                            bevy::light::NotShadowCaster,
+                        ));
+                        if side == Arm::Right {
+                            forearm.with_child((
+                                RightHand,
+                                Transform::default(),
+                                Visibility::Inherited,
+                            ));
+                        }
+                    });
                 }
             });
         }
@@ -176,9 +176,10 @@ pub fn setup(
         }),
     });
 }
-type AvatarParts<'a> = (&'a mut Mesh3d, Option<&'a Body>, Option<&'a Arm>);
-type AvatarFilter = Or<(With<Actor>, With<Body>, With<Arm>)>;
+type AvatarParts<'a> = (&'a mut Mesh3d, Option<&'a Body>, Option<&'a Segment>);
+type AvatarFilter = Or<(With<Actor>, With<Body>, With<Segment>)>;
 
+pub type SkinKey = (Look, crate::game::Gear, Option<Block>, bool);
 pub fn refresh_skin(
     session: Res<Session>,
     menu: Res<Menu>,
@@ -186,7 +187,7 @@ pub fn refresh_skin(
     (mut images, mut mats): (ResMut<Assets<Image>>, ResMut<Assets<StandardMaterial>>),
     mut meshes: ResMut<Assets<Mesh>>,
     mut parts: Query<AvatarParts<'_>, AvatarFilter>,
-    mut last: Local<Option<(Look, crate::game::Gear, bool)>>,
+    mut last: Local<Option<SkinKey>>,
 ) {
     let editor = menu.page == Page::Editor;
     let look = if editor {
@@ -212,16 +213,21 @@ pub fn refresh_skin(
             ..session.stats.gear
         }
     };
-    let key = (look, armor, session.menu);
+    let bag = if session.menu || editor {
+        None
+    } else {
+        session.stats.pack.backpack()
+    };
+    let key = (look, armor, bag, session.menu);
     if *last == Some(key) {
         return;
     }
     let mut atlas = crate::avatar::SkinAtlas::new(look);
     for (mut mesh, body, arm) in &mut parts {
         let model = match (body, arm) {
-            (None, None) => look.mesh(armor, &mut atlas),
+            (None, None) => look.mesh(armor, bag, &mut atlas),
             _ if session.menu => continue,
-            (Some(part), _) => look.body(armor, *part, &mut atlas),
+            (Some(part), _) => look.body(armor, *part, bag, &mut atlas),
             (_, Some(side)) => look.arm(armor, *side, &mut atlas),
         };
         mesh.0 = meshes.add(model);
@@ -265,173 +271,128 @@ pub fn portrait(
 pub fn equip(
     mut commands: Commands,
     session: Res<Session>,
-    arm: Single<Entity, With<RightArm>>,
+    hand: Single<Entity, With<RightHand>>,
     assets: (Res<Stage>, Res<Models>),
-    mut held: Local<Option<(Option<Block>, Option<usize>)>>,
+    mut held: Local<Option<(Block, bool)>>,
 ) {
-    let (stage, models) = assets;
-    let item = (!session.menu)
-        .then(|| session.stats.at(session.stats.selected))
-        .flatten();
-    let tool = item
-        .and_then(|_| session.stats.held())
-        .map(|(i, c)| i + 5 * usize::from(c.basic));
-    if *held != Some((item, tool)) {
-        *held = Some((item, tool));
-        let mut root = commands.entity(*arm);
-        root.despawn_related::<Children>();
-        // The hand is eight model units below the shoulder in the bind pose.
-        let grip = Vec3::NEG_Y * 8.;
-        let wrist = Quat::from_rotation_x(1.45) * Quat::from_rotation_y(std::f32::consts::PI);
-        if let Some(i) = tool {
-            let turn = if item == Some(Block::Pickaxe) {
-                0.48
-            } else {
-                0.16
-            };
-            let rotation = wrist * Quat::from_rotation_y(turn) * Quat::from_rotation_z(0.92);
-            let pivot = Vec3::new(-2.125, -2.125, 0.);
-            root.with_child((
-                Mesh3d(stage.tools[i].clone()),
-                MeshMaterial3d(stage.plain.clone()),
-                Transform::from_translation(
-                    grip + wrist * Vec3::new(-1.75, 1.75, 0.) - rotation * pivot,
-                )
-                .with_rotation(rotation),
-                bevy::light::NotShadowCaster,
-            ));
-        } else if let Some(b) = item
-            && !b.placeable()
-        {
-            root.with_child((
-                Mesh3d(models.0[b as usize].clone()),
-                MeshMaterial3d(stage.plain.clone()),
-                Transform::from_translation(grip + wrist * Vec3::new(-1.5, 2.9, -0.6))
-                    .with_rotation(wrist * Quat::from_rotation_y(0.4)),
-                bevy::light::NotShadowCaster,
-            ));
-        } else if let Some(b) = item {
-            let rot = wrist * Quat::from_rotation_y(0.55);
-            root.with_child((
-                Mesh3d(models.0[b as usize].clone()),
-                MeshMaterial3d(stage.blocks.clone()),
-                Transform {
-                    translation: grip + wrist * Vec3::new(-3.1, 0.75, -0.55)
-                        - rot * Vec3::splat(1.35),
-                    rotation: rot,
-                    scale: Vec3::splat(2.7),
-                },
-                bevy::light::NotShadowCaster,
-            ));
-        }
+    let item = (!session.menu).then(|| session.stats.in_hand()).flatten();
+    if *held != item {
+        *held = item;
+        attach(&mut commands, *hand, item, &assets.0, &assets.1);
     }
 }
+
+pub(crate) fn attach(
+    commands: &mut Commands,
+    hand: Entity,
+    held: Option<(Block, bool)>,
+    stage: &Stage,
+    models: &Models,
+) {
+    let mut root = commands.entity(hand);
+    root.despawn_related::<Children>();
+    let Some((item, basic)) = held else { return };
+    let tool = item.tool_index().map(|i| i + 5 * usize::from(basic));
+    let wrist = Quat::from_rotation_x(1.45) * Quat::from_rotation_y(std::f32::consts::PI);
+    if let Some(i) = tool {
+        let turn = if item == Block::Pickaxe { 0.48 } else { 0.16 };
+        let rotation = wrist * Quat::from_rotation_y(turn) * Quat::from_rotation_z(0.92);
+        // The icon contains the whole hilt. Scale about its grip so a
+        // longer blade stays seated in the same hand.
+        let scale = match item {
+            Block::Sword => 1.32,
+            Block::Dagger => 1.02,
+            _ => 1.18,
+        };
+        let pivot = Vec3::new(-2.125, -2.125, 0.) * scale;
+        root.with_child((
+            Mesh3d(stage.tools[i].clone()),
+            MeshMaterial3d(stage.plain.clone()),
+            Transform::from_translation(wrist * Vec3::new(-0.74, 0.96, 0.) - rotation * pivot)
+                .with_rotation(rotation)
+                .with_scale(Vec3::splat(scale)),
+            bevy::light::NotShadowCaster,
+        ));
+    } else if !item.placeable() {
+        root.with_child((
+            Mesh3d(models.0[item as usize].clone()),
+            MeshMaterial3d(stage.plain.clone()),
+            Transform::from_translation(wrist * Vec3::new(-1.5, 2.9, -0.6))
+                .with_rotation(wrist * Quat::from_rotation_y(0.4)),
+            bevy::light::NotShadowCaster,
+        ));
+    } else {
+        let rot = wrist * Quat::from_rotation_y(0.55);
+        root.with_child((
+            Mesh3d(models.0[item as usize].clone()),
+            MeshMaterial3d(stage.blocks.clone()),
+            Transform {
+                translation: wrist * Vec3::new(-3.1, 0.75, -0.55) - rot * Vec3::splat(1.35),
+                rotation: rot,
+                scale: Vec3::splat(2.7),
+            },
+            bevy::light::NotShadowCaster,
+        ));
+    }
+}
+
+type LocalArms = (
+    Or<(With<RightHand>, With<Segment>)>,
+    Without<crate::player::Player>,
+);
 
 pub fn animate(
     session: Res<Session>,
     (time, pulse, gait): (Res<Time>, Res<crate::fx::Pulse>, Res<crate::player::Gait>),
-    (cursor, menu): (Single<&CursorOptions>, Res<Menu>),
+    (cursor, menu, lens): (
+        Single<&CursorOptions>,
+        Res<Menu>,
+        Single<&crate::view::Lens>,
+    ),
     mouse: Res<ButtonInput<MouseButton>>,
     mut motion: Local<Motion>,
-    mut arm: Single<(&RightArm, &mut Transform)>,
-    camera: Single<&Transform, (With<crate::player::Player>, Without<RightArm>)>,
+    mut joints: Query<(&mut Transform, Option<&Segment>), LocalArms>,
+    camera: Single<(&Transform, &crate::player::Player)>,
 ) {
     if session.menu || !session.present() {
         *motion = default();
         return;
     }
-    let playing = !cursor.visible && !menu.wait_release;
+    let playing = !cursor.visible && !menu.wait_release && !session.paused;
     let item = session.stats.at(session.stats.selected);
-    if item != motion.item {
-        motion.item = item;
-        motion.switch = 1.;
-    }
-    let dt = if !session.paused {
+    let dt = if session.paused {
+        0.
+    } else {
         time.delta_secs().min(0.06)
+    };
+    motion.advance(
+        dt,
+        item,
+        session.encounter.strike.map(|a| a.phase),
+        playing && session.mining.is_some(),
+        playing && mouse.any_just_pressed([MouseButton::Left, MouseButton::Right]),
+    );
+    motion.recoil = pulse.recoil();
+    motion.cast = if !session.stats.creative && session.encounter.magic.pulse > 0. {
+        (session.encounter.magic.pulse / 0.6 * std::f32::consts::PI).sin()
     } else {
         0.
     };
-    motion.switch = (motion.switch - 6. * dt).max(0.);
-    motion.swing = (motion.swing - 3.8 * dt).max(0.);
-    if playing
-        && (mouse.any_just_pressed([MouseButton::Left, MouseButton::Right])
-            || (motion.swing == 0. && session.mining.is_some()))
-    {
-        motion.swing = 1.;
-    }
-    let strike = session.encounter.strike;
-    let swing = if strike.is_some() {
-        motion.swing = 0.;
-        0.
-    } else {
-        (motion.swing * std::f32::consts::PI).sin()
+    let (tf, player) = *camera;
+    let look = Look {
+        race: session.stats.race,
+        ..menu.look
     };
-    let pitch = camera.rotation.to_euler(EulerRot::YXZ).1;
-    let (joint, tf) = &mut *arm;
-    // Keep the edge of the tool below the reticle without shrinking the model.
-    let mut lift = match item {
-        Some(Block::Pickaxe | Block::Axe | Block::Shovel) => 1.21 - joint.stride * 0.09,
-        Some(b) if !b.placeable() => 1.32 - joint.stride * 0.09,
-        Some(_) => 1.43 - joint.stride * 0.09,
-        None => 1.65 - joint.stride * 0.16 + 0.22 * pitch.min(0.),
-    };
-    lift += 0.74 * pitch.clamp(-1.54, 0.85) + 0.012 * joint.breath - 0.35 * motion.switch
-        + 0.35 * swing;
-    if menu.perspective != crate::view::Perspective::Eyes && strike.is_none() {
-        let rest = if item.is_some() { 0.72 } else { 0.13 };
-        lift = (rest - 0.53 * joint.stride + 0.018 * joint.breath).lerp(lift, swing);
-    }
-    let mut inward = if item.is_none() { 0.12 } else { -0.035 };
-    inward += 0.5 * swing;
-    if item.is_none() && strike.is_none() {
-        let blend = joint.stroke.x * (1. - swing);
-        lift = lift.lerp(joint.stroke.y, blend);
-        inward = inward.lerp(-joint.stroke.z, blend);
-    } else {
-        // Keep the tool in view and leave room for the player's attack.
-        lift += (joint.stroke.y - 1.) * 0.18 * joint.stroke.x;
-    }
-    let kick = pulse.recoil();
-    lift += kick.x * 6. - session.returning.powi(2) * 0.16;
-    let mut roll = kick.y * 4.;
-    if !session.stats.creative && session.encounter.magic.pulse > 0. {
-        let pulse = (session.encounter.magic.pulse / 0.6 * std::f32::consts::PI).sin();
-        lift += 0.24 * pulse;
-        inward += 0.23 * pulse;
-        roll = 0.34 * pulse;
-    }
-    if let Some(action) = strike {
-        let t = action.phase;
-        let contact = crate::life::Strike::CONTACT;
-        let progress = if t < contact {
-            t / contact
-        } else {
-            (1. - t) / (1. - contact)
+    let first = lens.active == crate::view::Perspective::Eyes;
+    let left = pose(Arm::Left, &gait, player, tf, &motion, first);
+    let right = pose(Arm::Right, &gait, player, tf, &motion, first);
+    for (mut transform, segment) in &mut joints {
+        *transform = match segment {
+            Some(part) if part.side() == Arm::Left => left.segment(*part, look),
+            Some(part) => right.segment(*part, look),
+            None => right.grip(),
         };
-        let thrust = progress * progress * (3. - 2. * progress);
-        let windup = (t / contact * std::f32::consts::PI).sin().max(0.) * f32::from(t < contact);
-        let (sweep, tilt) = match action.weapon.map(|(i, _)| i) {
-            Some(0 | 1) => (0.43, 0.62),
-            Some(2) => (0.36, 0.32),
-            Some(3) => (0.6, 0.86),
-            Some(4) => (0.26, -0.18),
-            _ => (0.32, 0.12),
-        };
-        inward += sweep * thrust - 0.17 * windup;
-        lift += 0.22 * thrust - 0.14 * windup;
-        roll += tilt * thrust - 0.18 * windup;
     }
-    let spread = if menu.perspective != crate::view::Perspective::Eyes {
-        (0.21 + gait.spread) * (1. - swing)
-    } else if item.is_none() {
-        0.21 * (-pitch).clamp(0., 1.)
-    } else {
-        0.
-    };
-    tf.rotation = Quat::from_rotation_z(-spread)
-        * Quat::from_rotation_y(inward)
-        * Quat::from_rotation_x(-lift)
-        * Quat::from_rotation_y(roll);
 }
 
 #[cfg(test)]

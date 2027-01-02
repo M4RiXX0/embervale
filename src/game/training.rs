@@ -99,9 +99,7 @@ impl Stats {
                     1.
                 })
             .max(0.);
-            if !self.legacy_terrain {
-                self.needs.exert(before - self.training.stamina);
-            }
+            self.needs.exert(before - self.training.stamina);
         } else {
             self.training.stamina =
                 (self.training.stamina + (dt - paused) * 1.2 * recovery).min(self.max_stamina());

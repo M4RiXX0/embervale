@@ -8,24 +8,27 @@ use crate::{
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub enum Ingredient {
     Item(Block, u8),
+    Exact(Block, u8),
     Iron(u8),
 }
 impl Ingredient {
     pub fn amount(self, stats: &Stats) -> (u32, u8) {
         match self {
             Self::Item(block, n) => (stats.pack.material_count(block), n),
+            Self::Exact(block, n) => (stats.pack.count(block), n),
             Self::Iron(n) => (stats.gear.iron, n),
         }
     }
     pub fn icon(self, icons: &Icons) -> Handle<Image> {
         match self {
-            Self::Item(block, _) => icons.item(block, false),
+            Self::Item(block, _) | Self::Exact(block, _) => icons.item(block, false),
             Self::Iron(_) => icons.2.clone(),
         }
     }
     pub fn name(self) -> &'static str {
         match self {
-            Self::Item(block, _) => block.name_key(),
+            Self::Item(Block::Planks, _) => "item.any_planks",
+            Self::Item(block, _) | Self::Exact(block, _) => block.name_key(),
             Self::Iron(_) => "gear.iron",
         }
     }
@@ -37,7 +40,15 @@ pub(super) fn recipe(job: Job) -> (Stack, Vec<Ingredient>) {
     let (block, count, parts) = match job {
         Job::Material(i) => {
             let (item, n, out, count) = recipes()[i];
-            (out, count, vec![Item(item, n)])
+            (
+                out,
+                count,
+                vec![if out.planks() || out.door() {
+                    Ingredient::Exact(item, n)
+                } else {
+                    Item(item, n)
+                }],
+            )
         }
         Job::Camp(i) | Job::Station(i) => {
             let source = if matches!(job, Job::Camp(_)) {
@@ -81,6 +92,7 @@ impl WorkPage {
                 (Basic, "craft.basic"),
                 (Camp, "craft.camp"),
                 (Benches, "craft.benches"),
+                (Storage, "craft.storage"),
             ],
             Some(Station::Tools) => {
                 vec![(Components, "inventory.parts"), (Stone, "inventory.stone")]
@@ -100,16 +112,20 @@ impl WorkPage {
             Materials | Components => {
                 let mut jobs: Vec<_> = (0..recipes().len())
                     .map(Job::Material)
-                    .filter(|j| j.station() == self.station())
+                    .filter(|&j| {
+                        let b = recipe(j).0.block;
+                        j.station() == self.station() && !b.hinged() && !b.chest()
+                    })
                     .collect();
                 // Keep recipes in a stable order when stocks change mid-click.
                 jobs.sort_by_key(|&j| match recipe(j).0.block {
                     Block::Stick => 0,
                     Block::Rope => 1,
                     Block::Planks => 2,
-                    Block::Bricks => 3,
-                    Block::Sandstone => 4,
-                    Block::Chest => 5,
+                    Block::BirchPlanks => 3,
+                    Block::SprucePlanks => 4,
+                    Block::Bricks => 5,
+                    Block::Sandstone => 6,
                     b => 6 + b as usize,
                 });
                 jobs
@@ -117,9 +133,28 @@ impl WorkPage {
             Basic | Stone => (0..game::tool_count())
                 .map(|i| Job::Forge(i, self == Basic))
                 .collect(),
-            Benches => (0..camp::stations().len()).map(Job::Station).collect(),
+            Benches => (0..camp::stations().len())
+                .map(Job::Station)
+                .chain(
+                    (0..recipes().len())
+                        .filter(|&i| recipes()[i].2.hinged())
+                        .map(Job::Material),
+                )
+                .collect(),
+            Storage => (0..recipes().len())
+                .filter(|&i| recipes()[i].2.chest())
+                .map(Job::Material)
+                .chain(
+                    (0..camp::recipes().len())
+                        .filter(|&i| camp::recipes()[i].output.backpack())
+                        .map(Job::Camp),
+                )
+                .collect(),
             Camp => {
-                let mut jobs: Vec<_> = (0..camp::recipes().len()).map(Job::Camp).collect();
+                let mut jobs: Vec<_> = (0..camp::recipes().len())
+                    .filter(|&i| !camp::recipes()[i].output.backpack())
+                    .map(Job::Camp)
+                    .collect();
                 jobs.sort_by_key(|&j| match recipe(j).0.block {
                     Block::Campfire => 0,
                     Block::Hearth => 1,
@@ -234,6 +269,11 @@ impl Style<'_> {
         });
         let jobs = page.jobs();
         let compact = jobs.len() >= 6;
+        let entry_height = match jobs.len() {
+            7.. => 42,
+            6 => 49,
+            _ => 57,
+        };
         p.spawn(Node {
             width: percent(100),
             flex_grow: 1.,
@@ -268,7 +308,7 @@ impl Style<'_> {
                     Accent(ready),
                     Node {
                         width: percent(100),
-                        height: px(if compact { 49 } else { 57 }),
+                        height: px(entry_height),
                         border: UiRect::all(px(1)),
                         padding: UiRect::horizontal(px(9)),
                         justify_content: JustifyContent::SpaceBetween,
@@ -341,7 +381,7 @@ mod tests {
                     let mut stats = Stats::default();
                     for part in parts {
                         match part {
-                            Ingredient::Item(b, n) => {
+                            Ingredient::Item(b, n) | Ingredient::Exact(b, n) => {
                                 stats.pack.insert(b, u32::from(n));
                             }
                             Ingredient::Iron(n) => stats.gear.iron = u32::from(n),

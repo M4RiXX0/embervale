@@ -93,13 +93,14 @@ LPM i PPM oznaczają lewy i prawy przycisk myszy. Klawisze zmienisz w menu **Ste
 | macOS | Metal, Rust i Xcode Command Line Tools | `~/Library/Application Support/Embervale` |
 | Linux | Vulkan, X11 lub Wayland, pkg-config i biblioteki okien oraz ALSA | `$XDG_DATA_HOME/Embervale` lub `~/.local/share/Embervale` |
 
-Jeżeli obok `assets` jest `portable.txt`, katalog `saves-v18` lub `Cargo.toml`, dane są
+Jeżeli obok `assets` jest `portable.txt`, katalog `saves-v1.0` lub `Cargo.toml`, dane są
 zapisywane lokalnie obok zasobów. Możesz wymusić inny katalog zmienną `EMBERVALE_DATA`.
 
-Aby przenieść dane, zamknij grę i skopiuj katalog `saves-v18` oraz istniejące
+Aby przenieść dane, zamknij grę i skopiuj katalog `saves-v1.0` oraz istniejące
 pliki `graphics.ron`, `controls.ron`, `character.ron`, `language.ron` i `lan-id`.
-Gra odczytuje światy w formacie v18. Starsze światy v18 zachowują swój generator.
-Utwórz nowy świat, aby znaleźć większe polany pod budowę, szczyty sięgające Y = 400 i jaskinie prowadzące do skały macierzystej na Y = −256. Zachowaj kopię przed zmianą wersji.
+Gra odczytuje wyłącznie format **1.0**. Pliki z wcześniejszych testów pozostają w swoim katalogu.
+W nowym świecie znajdziesz kontynenty oddzielone głębokimi oceanami, góry sięgające
+Y = 400–450 i jaskinie prowadzące do skały macierzystej na Y = −256.
 Nie uruchamiaj dwóch instancji na tych samych zapisach.
 
 ## Instalatory i archiwa przenośne
@@ -131,6 +132,7 @@ Instrukcje dla agentów AI są w pliku `AGENTS.md` w repozytorium.
 | Pełna kontrola jak w CI | `python3 tools/dev.py check` |
 | Zrzuty HUD-u i koła zaklęć | `python3 tools/dev.py smoke hud welcome energy drink spellbook bindings --shot` |
 | Obrażenia, śmierć, odrodzenie i bieg | `python3 tools/dev.py smoke hurt death return revival sprint --shot` |
+| Pory roku nad jeziorem | `python3 tools/dev.py smoke spring summer autumn winter --shot` |
 | Szczyty, odsłonięte skały i uroczysko | `python3 tools/dev.py smoke ranges cliffs hollow --shot` |
 | Statystyki narzędzi i postęp poziomu | `python3 tools/dev.py smoke tooltip meal chest weapons training --shot` |
 | Fauna, pasek zdrowia i łupy | `python3 tools/dev.py smoke hunt charge wildlife flight shoal herring --shot` |

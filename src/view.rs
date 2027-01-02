@@ -52,7 +52,7 @@ const PADDING: Vec3 = Vec3::splat(0.21);
 
 /// Sweep a small box, including the near-plane corners. Clip candidate
 /// cells before looking up blocks, then use real trunk and timber bounds.
-fn clearance(world: &World, origin: Vec3, delta: Vec3) -> f32 {
+pub(crate) fn clearance(world: &World, origin: Vec3, delta: Vec3) -> f32 {
     let end = origin + delta;
     let first = (origin.min(end) - PADDING).floor().as_ivec3();
     let last = (origin.max(end) + PADDING).floor().as_ivec3();
@@ -118,11 +118,43 @@ pub fn follow(
     time: Res<Time>,
     session: Res<crate::game::Session>,
     (gait, pulse): (Res<crate::player::Gait>, Res<crate::fx::Pulse>),
-    eye: Single<&Transform, (With<Player>, Without<Lens>)>,
+    player: Single<(&Transform, &Player), Without<Lens>>,
     mut camera: Single<(&mut Transform, &mut Lens)>,
 ) {
     let (tf, lens) = &mut *camera;
-    let mut pose = lens.place(&world, &eye, menu.perspective, time.delta_secs().min(0.1));
+    let (eye, player) = *player;
+    let dt = time.delta_secs().min(0.1);
+    let mut pose = if player.on_back() && menu.perspective != Perspective::Eyes {
+        // Keep external cameras out of the ground when the gaze is vertical.
+        let mut horizontal = *eye;
+        horizontal.rotation = player.heading();
+        let delta = if menu.perspective == Perspective::Behind {
+            Vec3::new(1.65, 2.1, 3.35)
+        } else {
+            Vec3::new(-1.35, 2.1, -4.6)
+        };
+        let limit = clearance(&world, eye.translation, horizontal.rotation * delta);
+        if limit > 1.1 {
+            lens.active = menu.perspective;
+            lens.requested = menu.perspective;
+            lens.length = limit;
+            let basis = eye.rotation.inverse() * horizontal.rotation;
+            let local = Transform::from_translation(delta.normalize() * limit)
+                .looking_at(Vec3::new(0., -0.18, -0.75), Vec3::Y);
+            Transform::from_rotation(basis).mul_transform(local)
+        } else {
+            lens.active = Perspective::Eyes;
+            Transform::IDENTITY
+        }
+    } else {
+        lens.place(&world, eye, menu.perspective, dt)
+    };
+    if lens.active == Perspective::Eyes && !player.on_back() {
+        let forward = Vec3::Y.cross(*eye.right());
+        let reach = 0.11 + 0.072 * (-eye.forward().y).max(0.);
+        let limit = clearance(&world, eye.translation, forward * reach);
+        pose.translation = eye.rotation.inverse() * forward * limit;
+    }
     if settings.motion_percent > 0 && session.present() {
         let weight = settings.motion_percent as f32 * 0.01;
         let kick = pulse.recoil();
@@ -130,7 +162,7 @@ pub fn follow(
         if lens.active == Perspective::Eyes && menu.perspective == Perspective::Eyes {
             let (mut offset, sway) = gait.camera_offset();
             offset.y -= 0.085 * (session.returning / crate::game::RETURN_TIME).powi(4);
-            pose.translation = offset * weight;
+            pose.translation += offset * weight;
             roll += sway;
         }
         pose.rotation *=
@@ -145,6 +177,7 @@ pub fn reticle(
     lens: Single<(&Lens, &Camera, &Transform)>,
     eye: Single<&Transform, With<Player>>,
     aim: Res<crate::target::Aim>,
+    world: Res<World>,
     mut cross: Single<&mut Node, With<crate::hud::Crosshair>>,
 ) {
     let (lens, camera, tf) = *lens;
@@ -155,7 +188,12 @@ pub fn reticle(
         let distance = aim
             .0
             .and_then(|(p, block)| {
-                Hitbox::placed(p, block).clip(eye.translation, *eye.forward(), 6.)
+                let bounds = if block.hinged() {
+                    world.panel_bounds(p, block)
+                } else {
+                    Hitbox::placed(p, block)
+                };
+                bounds.clip(eye.translation, *eye.forward(), 6.)
             })
             .map_or(3.8, |(near, _, _)| near);
         if let Some(ndc) = camera.world_to_ndc(&GlobalTransform::from(*tf), Vec3::NEG_Z * distance)

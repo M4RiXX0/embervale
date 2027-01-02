@@ -114,7 +114,7 @@ pub fn select(
         return;
     }
     if w.preview {
-        if std::env::args().any(|arg| arg == "--wheel-motion") {
+        if crate::smoke::flag("--wheel-motion") {
             w.offset = if w.open {
                 Vec2::new(-w.offset.y, w.offset.x)
             } else {
@@ -182,7 +182,6 @@ pub struct Status {
     remaining: u32,
     light: u32,
     ward: u32,
-    legacy: bool,
 }
 
 fn sigil(assets: &AssetServer, spell: Spell, bright: bool) -> ImageNode {
@@ -384,7 +383,6 @@ pub fn hud(
             remaining: (m.cooldowns[shown as usize] * 10.).ceil() as u32,
             light: m.light.ceil() as u32,
             ward: m.ward.ceil() as u32,
-            legacy: s.stats.legacy_terrain,
         });
     if *cache == state && !locale.is_changed() {
         return;
@@ -424,11 +422,7 @@ pub fn hud(
             Dial,
             Node {
                 position_type: PositionType::Absolute,
-                left: px(if v.legacy {
-                    18.
-                } else {
-                    18. + vitals::ORB_STEP * 2.
-                }),
+                left: px(18. + vitals::ORB_STEP * 2.),
                 bottom: px(16),
                 ..default()
             },

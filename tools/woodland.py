@@ -47,7 +47,6 @@ for _ in range(25):
     dab(x, y, w-1, 2, soil[r(3, 6)])
 fleck(64, 2, 1, soil[1:6])
 save('dirt')
-save('grass_block_side')
 start(grass[3])
 fleck(80, 5, 3, grass[2:5])
 for _ in range(42):

@@ -17,13 +17,6 @@ import dev
 
 
 class DevTests(unittest.TestCase):
-    def test_legacy_generator_only_applies_to_requested_benchmark(self):
-        flag = "EMBERVALE_BENCH_HIGHLANDS"
-        with patch.dict(os.environ, {flag: "old"}):
-            self.assertEqual(dev.benchmark_env(True)[flag], "1")
-            self.assertNotIn(flag, dev.benchmark_env(False))
-            self.assertEqual(os.environ[flag], "old")
-
     def test_bench_medians_per_seed(self):
         output = io.StringIO()
         with redirect_stdout(output):
@@ -126,12 +119,18 @@ local_reads 110 54""")
 
 class RepositoryTests(unittest.TestCase):
     def test_smoke_view_names_match_game_flags(self):
-        sources = ("src/main.rs", "src/smoke.rs")
+        sources = ("src/main.rs", "src/smoke.rs", "src/smoke/startup.rs")
         flags = set()
         for source in sources:
             flags.update(re.findall(r'"--([a-z]+)-view"', (dev.ROOT / source).read_text("utf-8")))
         # These are modifiers for another scene, not independent camera presets.
         self.assertEqual(set(dev.VIEWS), flags - {"female", "cooldown"})
+
+    def test_lan_test_uses_the_current_world_directory(self):
+        library = (dev.ROOT / "src/library.rs").read_text("utf-8")
+        version = re.search(r'pub const SAVE_VERSION: &str = "([0-9.]+)"', library)
+        self.assertIsNotNone(version)
+        self.assertEqual(dev.SAVE_DIR, f"saves-v{version.group(1)}")
 
     def test_relative_document_links(self):
         for doc in [*dev.ROOT.glob("*.md"), *dev.ROOT.glob("docs/*.md")]:

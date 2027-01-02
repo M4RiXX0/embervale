@@ -95,18 +95,18 @@ używa 8 lub 9 do innej akcji, zachowuje ona pierwszeństwo do zmiany przypisani
 Każdy świat ma własne losowe ziarno, teren, stan gracza, tryb, ekwipunek i słońce.
 U gospodarza **Esc**, potem **M** zapisuje i wraca do wyboru. F6 zapisuje ręcznie przy domyślnych skrótach.
 Gra zapisuje również przy tworzeniu, co 30 s gry, przy Esc i na żądanie zamknięcia okna.
-Nie zamykaj procesu siłą. Gra przechowuje światy w katalogu `saves-v18`.
+Nie zamykaj procesu siłą. Gra przechowuje światy w katalogu `saves-v1.0`.
 Nowe pliki mają format `world-N-HEX.ron`, gdzie HEX to bajty UTF-8 nazwy zapisane
 szesnastkowo. Nie zmieniaj nazw ręcznie. Kosz używa rozszerzenia `.trash`.
 Nie uruchamiaj kilku instancji na tych samych zapisach.
 
 ### Biomy, woda i jaskinie
 
-Wybierz **Nowy świat**, aby zobaczyć większe polany, wysokie góry i jaskinie.
-Wcześniejsze zapisy v18 zachowują dawną rzeźbę terenu, podziemia, drzewa i budowle.
-Nazwa biomu pojawia się pod minimapą i na mapie **M**. Na nowych mapach
-łąki i lasy tworzą większe obszary. Istniejące światy zachowują poprzedni
-układ biomów, drzew i ukształtowanie terenu.
+Gra obsługuje wyłącznie format **1.0**. Światy z wcześniejszych testów pozostają
+w osobnym katalogu. Nazwę biomu zobaczysz pod minimapą i na mapie **M**.
+Na dużych mapach kontynenty mają po kilka tysięcy bloków szerokości.
+Między nimi rozciągają się oceany o głębokości ponad 100 bloków.
+W głębi lądu nawet głębokie zagłębienia z wodą są jeziorami.
 
 - Na polanie dominują trawy. Wśród kęp rosną maki, chabry i stokrotki.
   Wypatruj malin i jagód przede wszystkim w lasach. Zbierzesz wysokie kępy
@@ -114,16 +114,13 @@ układ biomów, drzew i ukształtowanie terenu.
   Las mieszany oraz bór świerkowy mają gęstsze korony, paprocie, borowiki i jagody.
   W gęstych partiach lasu szukaj grzybów, pod świerkami kęp jagód,
   a w podszycie brzeziny paproci i malin.
-- Na mapach o promieniu od 64 kratek wzwyż środek polany ma co najmniej
-  **23 × 23 bloki** równej ziemi bez drzew na Y = 3. Po stronie przeciwnej do
-  jeziora zmieścisz **fundament 17 × 11** bez zbierania roślin i kamieni.
-  Pod kolejne domy szukaj szerokich tarasów w dolinach. W oddali wyrastają
-  pasma z uskokami i ostańcami.
-  Najwyższe szczyty na dużych mapach sięgają **Y = 400**.
+- Miejsce startu ma suche, równe podłoże. Pod dom szukaj szerokich
+  polan w dolinach. W górach łagodne podnóża przechodzą w żleby i granie.
+  Najwyższe szczyty na dużych mapach sięgają około **Y = 400–450**.
   Nad granicą lasu leżą hale, a na grzbietach śnieg przeplata się z odkrytą skałą.
   Na halach wypatruj szarotek i wrzosu. Wrzos rośnie też na prześwitach w borze.
   Małe światy mogą nie pomieścić wszystkich siedlisk.
-- W ścianach klifów widać warstwy wapienia i łupku oraz granit i żyły bazaltu.
+- Na zboczach występują wychodnie wapienia, łupku, granitu i bazaltu.
   Te skały można wydobyć kilofem i wykorzystać do budowania. Warsztat
   przyjmuje je także razem jako kamień do cegieł i części narzędzi. Piaskowiec
   pozostaje oddzielnym materiałem. Żelaza szukaj w zwykłym kamieniu od Y = −5 w dół.
@@ -146,7 +143,7 @@ układ biomów, drzew i ukształtowanie terenu.
   a w oceanie odsłonięty bazalt.
 - W przetrwaniu przytrzymaj **PPM** na dojrzałym krzewie przez 0,8 s bez narzędzia
   w dłoni. Zbierzesz trzy owoce. Kolejny zbiór
-  jest możliwy po 75 sekundach gry. Zapis przechowuje pozostały czas.
+  jest możliwy wiosną po 75 sekundach, latem po 62,5 s, jesienią po ok. 83 s, zimą po 125 s. Zapis przechowuje pozostały czas.
   Wybierz owoce na pasku i naciśnij **PPM** z dala od krzewu i skrzyni.
   Maliny dają 16 punktów sytości i 6 wody, a jagody 10 sytości i 12 wody.
   Cały krzew wytniesz sztyletem, przytrzymując **LPM**. Pozostałe rośliny
@@ -171,23 +168,32 @@ i regeneracja zdrowia oraz many przyspieszają zużycie obu zapasów.
   a energia zacznie wracać o połowę wolniej. Pusty krąg blokuje
   sprint i odbiera 1 HP co 10 sekund, aż zostanie 1 HP.
 
-Po odrodzeniu oba zapasy są pełne. Pauza zatrzymuje zużycie. Tryb kreatywny
-oraz dawne światy bez biomów, owoców i wody pomijają głód i pragnienie.
+Po odrodzeniu oba zapasy są pełne. Pauza zatrzymuje zużycie. W trybie kreatywnym
+głód i pragnienie są wyłączone.
 
 ### Obserwacja zwierząt i polowanie
 
 Wyceluj w zwierzę z odległości do 18 bloków, żeby zobaczyć jego nazwę i zdrowie.
-Skradanie zmniejsza o połowę dystans, z którego spokojne zwierzę zauważa gracza.
+Przytrzymaj **lewy Shift** i podchodź od tyłu. Spokojne zwierzęta lądowe
+wykrywają wtedy ruch dopiero z około ćwierci do jednej trzeciej zwykłej
+odległości. Gdy zwierzę patrzy na ciebie, zachowuje pełny zasięg wykrywania.
+Kucanie tuż obok zwierzęcia lub po spłoszeniu stada nie zapewnia ukrycia.
+Zasłoń się pniem lub ścianą, żeby przerwać kontakt wzrokowy.
 Zbliż się na 3,5 bloku i przytrzymaj **LPM**. Możesz uderzyć pięścią albo
 wybrać na pasku miecz lub sztylet. Utrzymaj celownik na zwierzęciu do momentu
 trafienia. W przetrwaniu możesz też wybrać **Iskrę** i rzucić ją klawiszem **R**.
 Celuj w tułów lub głowę. Kamień i inne stałe przeszkody zatrzymują atak.
 
 **Dzik** może sam zaatakować, gdy podejdziesz do niego na odległość 4,5 bloku.
-Skradaj się w kucki, żeby go nie sprowokować. **Kozica** i **dzik** mogą
+**Kozica** i **dzik** mogą
 odpowiedzieć szarżą na pierwszy cios, jeśli go przeżyją. Reszta grupy ucieka.
 
-Zwierzę kończy krok, obraca się w twoją stronę i przez około pół sekundy
+**Wilk** i **niedźwiedź** tropią gracza do ostatniego miejsca, w którym go
+widziały. Potrafią obejść przeszkodę i pokonać stopień wysokości jednego bloku.
+W LAN wybierają najbliższego widocznego gracza i to on otrzymuje ostrzeżenie.
+Udany atak wilka zabiera 3 HP, a niedźwiedzia 5 HP przed redukcją pancerza.
+
+Podczas szarży dzik lub kozica kończy krok, obraca się w twoją stronę i przez około pół sekundy
 opuszcza głowę. Potem biegnie prosto. Zrób unik w bok, schowaj się za przeszkodą
 lub rzuć **Osłonę**. Szarża trwa do 1,5 s i może zadać jeden cios o sile 2 HP.
 Po ataku zwierzę ucieka. W trybie kreatywnym każde zwierzę
@@ -196,6 +202,8 @@ pada po jednym trafieniu i nie daje XP.
 | Zwierzę | HP | XP | Gdzie go szukać | Łup |
 |---|---:|---:|---|---|
 | Lis | 7 | 3 | Las mieszany, brzezina, bór świerkowy i polana. Ściga zające i bażanty. | 1 mięso lisa, 1 futro lisa, 1 kość |
+| Wilk | 15 | 14 | Lasy, bory, brzeziny i hale | 3 mięsa wilka, 1 futro wilka, 2 kości |
+| Niedźwiedź | 28 | 26 | Lasy, bory i brzeziny | 7 mięs niedźwiedzia, 3 skóry niedźwiedzia, 4 kości |
 | Dzik | 10 | 8 | Las mieszany, brzezina i mokradła. Bywa w małych grupach. | 4 mięsa dzika, 2 skóry dzika, 2 kości, 2 kły |
 | Zając | 5 | 2 | Polana, brzezina, bór świerkowy i hale. Ucieka przed lisem. | 1 mięso zająca, 1 futerko zająca, 1 kość |
 | Kozica | 9 | 5 | Hale i skalne lub zaśnieżone półki w górach. | 2 mięsa kozicy, 1 skóra kozicy, 2 kości, 2 rogi |
@@ -207,8 +215,7 @@ pada po jednym trafieniu i nie daje XP.
 Podejdź do łupów, żeby je zebrać. W wodzie zdobycze wypływają na powierzchnię.
 Jeśli plecak jest pełny, zostaną w świecie. Gdy zabraknie miejsca na kolejne
 stosy na ziemi, zbierz część przedmiotów przed zadaniem ostatniego ciosu.
-Mięso, skóry, futra i ryby różnych gatunków tworzą osobne stosy. Starsze
-zapasy pozostają w plecaku pod dawnymi nazwami. Surowego mięsa i ryb
+Mięso, skóry, futra i ryby różnych gatunków tworzą osobne stosy. Surowego mięsa i ryb
 nie można jeszcze zjeść. Po wczytaniu świata
 populacja odtwarza się na nowo, a niezebrane łupy pozostają w zapisie.
 
@@ -277,7 +284,7 @@ Domyślny promień to 65 536 kratek (4096 chunków) z pętlą. Pełny świat ma 
 
 ### Zapis i odzyskiwanie świata
 
-- Gra obsługuje wyłącznie format v18. Zapis zawiera zmiany względem terenu i lasu generowanych z ziarna.
+- Gra obsługuje wyłącznie format 1.0. Zapis zawiera zmiany względem terenu i lasu generowanych z ziarna.
 - Co 30 sekund aktywnej gry powstaje migawka świata. Serializacja, kopie i zapis
   działają w tle. Zapis ręczny i wyjście czekają na wcześniejszy autozapis, a potem
   zapisują najnowszy stan. Duże światy nadal wymagają czasu na utworzenie migawki.
@@ -389,7 +396,8 @@ kopanie i ścinanie drzew nie dają XP. Doświadczenie zdobywasz wyłącznie w p
 
 - **Warsztat**: złożenie prostego narzędzia +2–10 XP, kamiennego +3–20 XP. Same części nie dają XP.
 - **Uprawa**: wybierz kępę trawy na pasku i kliknij PPM na wierzchu wolnej ziemi lub darni.
-  Po maksymalnie 45 sekundach gry pojawiają się złote kłosy. Zbierz je LPM (+1–6 XP, 3 kępy).
+  Bez premii za rangę złote kłosy dojrzewają wiosną w 45 sekund, latem w 37,5,
+  jesienią w 50, a zimą w 75 sekund. Zbierz je LPM (+1–6 XP, 3 kępy).
   Wcześniejszy zbiór zwraca jedną sadzonkę bez XP. Zniszczenie podłoża niszczy uprawę.
   Możesz mieć do 256 upraw. Wzrost zatrzymuje się w menu, a zapis pamięta wiek roślin.
 - **Walka** daje 1–8 XP za pokonanie zwierzęcia, również za pomocą Iskry.
@@ -399,8 +407,17 @@ kopanie i ścinanie drzew nie dają XP. Doświadczenie zdobywasz wyłącznie w p
 
 ### Dzień, noc i sen
 
-Pod minimapą znajdziesz godzinę i porę dnia. W nowym świecie pełna doba trwa
-24 minuty gry. Słońce wschodzi o 06:00, a o 18:00 pojawia się księżyc.
+Pod minimapą znajdziesz godzinę, numer dnia, datę i porę roku. Zaczynasz
+**1 marca**. Każdy z 12 miesięcy ma 7 dni. Rok trwa 84 doby, czyli
+33 godziny i 36 minut bez snu i ręcznego przewijania czasu. Rok kalendarzowy
+zmienia się 1 stycznia. Wiosna zaczyna się w marcu, lato w czerwcu,
+jesień we wrześniu, a zima w grudniu. Roślinność stopniowo zmienia barwę.
+Zimą na trawie i liściach widać szron. Drzewa, owoce i uprawy rosną
+najszybciej latem, najwolniej zimą.
+
+Pełna doba trwa 24 minuty gry. W dniu startu słońce wschodzi o 06:00
+i zachodzi o 18:00. Długość dnia płynnie zmienia się od 10 godzin
+na początku grudnia do 14 godzin na początku czerwca.
 **T** zatrzymuje lub wznawia ruch nieba. Strzałkami **←** i **→** przesuniesz
 czas ręcznie. Pauza zatrzymuje również upływ czasu świata.
 
@@ -527,8 +544,7 @@ Materiały tworzą stosy do 64 sztuk. Sprzęt zajmuje osobne pola.
   znajdziesz po obu stronach miejsca startu krzemień, patyk i trzy kępy
   trawy. Przytrzymaj **LPM** przez 0,48 s na każdym znalezisku. Odłóż
   wcześniej narzędzie lub broń. Z trawy upleć linę w **Materiałach**.
-  Następnie wybierz **Krzemień → Kilof**. W dawnych światach bez biomów
-  część otoczaków daje krzemień.
+  Następnie wybierz **Krzemień → Kilof**.
 - Jeśli miejsce budowy zajmuje kępa trawy, **PPM** z blokiem zastąpi ją
   bez zbierania plonu. Dotyczy to też zasianej trawy. Gdy stawianie jest
   niemożliwe, trawa i materiał budowlany pozostają na miejscu.
@@ -542,7 +558,7 @@ Materiały tworzą stosy do 64 sztuk. Sprzęt zajmuje osobne pola.
   na deski, a różne liście można łączyć w przepisach na odzież.
 - **Korony:** nowe drzewa tworzą piętra gałęzi z bocznymi odnogami. Liście wyrastają przy ścianach drewna. Po usunięciu ostatniego podparcia znikają sąsiednie naturalne liście, ale nie te postawione ręcznie.
 - **Sadzenie:** przy rąbaniu powalonego drzewa z co najmniej trzema kłodami wypada jedna sadzonka danego gatunku.
-  Użyj PPM na ziemi lub darni. Co 20 sekund aktywnej gry pojawia się kolejny etap:
+  Użyj PPM na ziemi lub darni. Wiosną co 20 sekund aktywnej gry pojawia się kolejny etap:
   mały pień, wyższy pień i dorosłe drzewo. Zostaw wokół pnia po trzy pola i do 13 pól
   wysokości. Przeszkody lub gracz w miejscu wzrostu wstrzymują etap, a po odsłonięciu
   miejsca gra ponawia próbę. Postęp jest zapisywany. Limit: 256 rosnących sadzonek.

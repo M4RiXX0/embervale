@@ -5,7 +5,10 @@ use std::{
     time::SystemTime,
 };
 
-pub const SAVE_DIR: &str = "saves-v18";
+pub const SAVE_VERSION: &str = "1.0";
+pub fn save_dir() -> String {
+    format!("saves-v{SAVE_VERSION}")
+}
 pub const PAGE: usize = 5;
 pub const MAX_NAME: usize = 24;
 pub fn allowed(c: char) -> bool {
@@ -91,7 +94,7 @@ pub fn scan(root: &Path) -> io::Result<Vec<Entry>> {
     Ok(list)
 }
 pub fn root() -> PathBuf {
-    crate::paths::data().join(SAVE_DIR)
+    crate::paths::data().join(save_dir())
 }
 
 /// Atomic save replacement changes the inode. Lock a stable sibling file

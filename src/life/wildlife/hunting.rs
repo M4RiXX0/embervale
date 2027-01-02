@@ -214,7 +214,7 @@ mod tests {
             .push(Animal::new(Species::Chamois, 1, p, 0));
         assert!(wildlife.challenge(&w, eye, false).is_none());
         wildlife.animals.push(Animal::new(Species::Boar, 2, p, 0));
-        assert!(wildlife.challenge(&w, eye, true).is_none());
+        assert!(wildlife.challenge(&w, eye - Vec3::Z * 6., true).is_none());
         assert!(wildlife.challenge(&w, eye + 5. * Vec3::Z, false).is_none());
         let wall = p + IVec3::Z;
         w.set(wall, Some(Block::Bricks));
@@ -222,7 +222,7 @@ mod tests {
         assert!(wildlife.challenge(&w, eye, false).is_none());
         w.set(wall, None);
         w.set(wall + IVec3::Y, None);
-        assert_eq!(wildlife.challenge(&w, eye, false), Some("reward.warning"));
+        assert_eq!(wildlife.challenge(&w, eye, true), Some("reward.warning"));
         assert!(wildlife.challenge(&w, eye, false).is_none());
         assert_eq!(wildlife.animals[1].charge, WINDUP_TICKS + RUSH_TICKS);
         wildlife.animals[1].charge = 0;

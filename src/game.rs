@@ -21,7 +21,7 @@ use crate::{
 };
 use crate::{
     loot::DropItem,
-    pack::{LIMIT, Pack, SLOTS, Stack, WIDTH},
+    pack::{LIMIT, Pack, Stack, WIDTH},
 };
 use bevy::{
     prelude::*,
@@ -34,11 +34,7 @@ use serde::{Deserialize, Serialize};
 pub struct Stats {
     pub pack: Pack,
     pub training: Training,
-    #[serde(default)]
     pub needs: Needs,
-    // Derived from the world on load. The original generator lacks food and water.
-    #[serde(skip)]
-    pub legacy_terrain: bool,
     pub spell: crate::magic::Spell,
     #[serde(skip)]
     pub sprinting: bool,
@@ -61,7 +57,7 @@ pub struct ToolDefinition {
     pub head: Block,
     basic_damage: u8,
     damage: u8,
-    swing_seconds: f32,
+    pub(crate) swing_seconds: f32,
 }
 
 impl ToolDefinition {
@@ -175,6 +171,12 @@ impl Stats {
         let item = self.pack.get(self.selected)?;
         Some((item.block.tool_index()?, item.condition?))
     }
+
+    /// What another player can see, without inventory counts or durability.
+    pub(crate) fn in_hand(&self) -> Option<(Block, bool)> {
+        let stack = self.pack.get(self.selected)?;
+        Some((stack.block, stack.condition.is_some_and(|c| c.basic)))
+    }
     pub fn uses(&self, i: usize) -> u8 {
         self.held()
             .filter(|(k, _)| *k == i)
@@ -228,12 +230,7 @@ impl Stats {
             {
                 Some(0)
             }
-            b if b.log()
-                || b.fallen()
-                || matches!(b, Block::Planks | Block::Chest | Block::ToolBench) =>
-            {
-                Some(1)
-            }
+            b if b.timber() || b == Block::ToolBench => Some(1),
             Block::Bush | Block::RaspberryBush | Block::BlueberryBush => Some(4),
             _ => None,
         }
@@ -250,10 +247,6 @@ impl Stats {
     pub fn mining_drop(&self, world: &World, p: IVec3, block: Block) -> Block {
         if block == Block::Grass && self.tool(block) != Some(2) {
             Block::Dirt
-        } else if block == Block::Pebble && self.legacy_terrain && p.z.rem_euclid(2) == 1 {
-            // The original v18 generator predates flint. Keep its terrain
-            // untouched and expose flint in half the loose stones instead.
-            Block::Flint
         } else {
             world.single_drop(p, block)
         }
@@ -289,7 +282,7 @@ impl Stats {
         if !b.catalog() {
             return;
         }
-        if let Some(i) = (0..SLOTS).find(|&i| self.at(i) == Some(b)) {
+        if let Some(i) = (0..self.pack.capacity()).find(|&i| self.at(i) == Some(b)) {
             if i < WIDTH {
                 self.selected = i;
             } else {
@@ -302,7 +295,7 @@ impl Stats {
                 Some(Stack {
                     condition: None,
                     block: b,
-                    count: LIMIT,
+                    count: if b.stackable() { LIMIT } else { 1 },
                 }),
             );
         }

@@ -1,7 +1,7 @@
 # Serwer gry i połączenia LAN
 
 [Instrukcja dla graczy](rozgrywka.md#multiplayer-w-sieci-lokalnej) ·
-[Format świata](game-data.md#zgodność-świata-v18)
+[Format świata](game-data.md#format-świata-10)
 
 ## Przebieg klatki
 
@@ -26,8 +26,7 @@
 
 Serwer osadzony działa w procesie gospodarza. `Frame` udostępnia mu na czas
 kroku wyłączny dostęp do buforów świata i postaci lokalnej. Po kroku prezentacja
-korzysta z tych samych danych bez serializacji dużej mapy. Ze względu na
-strukturę v18 uprawy i łupy pozostają w głównym `Stats`. Metoda `exchange_shared`
+korzysta z tych samych danych bez serializacji dużej mapy. Uprawy i łupy pozostają w głównym `Stats`. Metoda `exchange_shared`
 na czas kroku gościa przekazuje mu wspólne kolekcje, w tym faunę, skrzynie
 i paleniska. Do profilu trafia tylko osobisty stan po ich zwróceniu.
 
@@ -36,7 +35,7 @@ i sprawdzeniu rozłączeń ustala `Session.paused`. Otwarty plecak lub mapa
 wyłącza sterowanie ruchem, ale serwer przetwarza polecenia z menu, grawitację,
 walkę, potrzeby i zapis automatyczny. Przy śmierci serwer wyłącza ciało
 gracza. Odrzuca bieżące akcje i sprawdza miejsce powrotu ponownie, gdy
-otrzyma `Input.respawn`. Zapis v18 zawiera postać przygotowaną do powrotu.
+otrzyma `Input.respawn`. Zapis 1.0 zawiera postać przygotowaną do powrotu.
 Ekran śmierci i krótka ochrona przed kolejną szarżą dotyczą bieżącej sesji.
 
 ## Serwer dedykowany
@@ -44,7 +43,7 @@ Ekran śmierci i krótka ochrona przed kolejną szarżą dotyczą bieżącej ses
 1. Utwórz świat lub wczytaj istniejący. Włącz udostępnianie LAN i wybierz
    **Zapisz i wróć do menu**.
 2. W katalogu projektu uruchom poniższe polecenie z nazwą lub numerem świata.
-   Numer znajdziesz po `world-` w nazwie pliku w `saves-v18`. Argument złożony
+   Numer znajdziesz po `world-` w nazwie pliku w `saves-v1.0`. Argument złożony
    z cyfr oznacza numer. Serwer korzysta z tego samego katalogu danych co gra.
    Możesz wskazać inny przez `EMBERVALE_DATA`.
 
@@ -80,7 +79,7 @@ nazwę i identyfikator uruchomienia. Adres pochodzi z datagramu. Wpisy bez
 odpowiedzi wygasają po czterech sekundach. Zamknięcie udostępniania usuwa
 nasłuch i połączenia także wtedy, gdy klient ma jeszcze wpis w pamięci.
 
-Wersja protokołu LAN to 2. Zaktualizuj klientów i serwer razem.
+Wersja protokołu LAN to 5. Serwer synchronizuje dzień i czas od północy. Zaktualizuj klientów i serwer razem.
 `network::Link` przesyła RON z czterobajtową długością w kolejności sieciowej.
 Pierwsza wiadomość `Hello` podaje wersję protokołu, identyfikator uruchomienia,
 identyfikator profilu, język i wygląd. Serwer nadaje odrębny identyfikator

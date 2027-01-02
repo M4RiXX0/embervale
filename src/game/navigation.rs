@@ -8,7 +8,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct Navigation {
     pub home: Option<[i32; 3]>,
     pub flag: Option<[i32; 2]>,
@@ -29,7 +29,7 @@ impl Navigation {
     pub(super) fn valid(self, world: &World) -> bool {
         let canonical = |p| world.settings.canonical(p) == Some(p);
         self.home.map(IVec3::from_array).is_none_or(|p| {
-            canonical(p) && world.editable(p) && world.block(p) == Some(Block::Hearth)
+            world.settings.editable_cell(p) == Some(p) && world.block(p) == Some(Block::Hearth)
         }) && self
             .flag
             .is_none_or(|[x, z]| canonical(IVec3::new(x, 0, z)))

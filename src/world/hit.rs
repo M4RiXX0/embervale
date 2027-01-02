@@ -57,7 +57,9 @@ impl Hitbox {
 impl World {
     pub(crate) fn solid_boxes(&self, cell: IVec3, mut emit: impl FnMut(Hitbox)) {
         if let Some(b) = self.block(cell).filter(|b| b.solid()) {
-            if self.shaped(cell, b) {
+            if b.hinged() {
+                emit(self.panel_bounds(cell, b));
+            } else if self.shaped(cell, b) {
                 self.wood_boxes(cell, b, emit);
             } else {
                 emit(Hitbox::placed(cell, b));
@@ -114,9 +116,9 @@ impl World {
             if exit > 0.
                 && let Some(b) = self.block(cell)
             {
-                if self.shaped(cell, b) {
+                if self.shaped(cell, b) || b.hinged() || b.fire() {
                     let mut nearest = None;
-                    self.wood_boxes(cell, b, |bounds| {
+                    self.solid_boxes(cell, |bounds| {
                         if let Some((near, _, face)) = bounds.clip(eye, dir, reach)
                             && nearest.is_none_or(|(t, _)| near < t)
                         {
@@ -131,17 +133,16 @@ impl World {
                         }
                         return Some((cell, adjacent, b));
                     }
-                } else if b.fire() {
-                    if let Some((_, _, face)) = Hitbox::placed(cell, b).clip(eye, dir, reach) {
-                        let mut adjacent = previous;
-                        if let Some(axis) = face {
-                            adjacent = cell;
-                            adjacent[axis] -= step[axis];
-                        }
-                        return Some((cell, adjacent, b));
-                    }
                 } else if b.solid() {
                     return Some((cell, previous, b));
+                } else if gather && let Some(parts) = pieces::forage(b) {
+                    let local = eye - cell.as_vec3();
+                    if parts
+                        .iter()
+                        .any(|part| part.bounds.clip(local, dir, reach).is_some())
+                    {
+                        return Some((cell, previous, b));
+                    }
                 } else if gather {
                     let size = self.plant_size(cell, b);
                     let min = cell.as_vec3() + (Vec3::ONE - size) * Vec3::new(0.5, 0., 0.5);

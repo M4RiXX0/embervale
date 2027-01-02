@@ -1,40 +1,23 @@
 //! Save schema, validation and atomic file replacement.
 use super::*;
-use crate::{
-    player,
-    world::{MAX_Y, MIN_Y},
-};
+use crate::{library::SAVE_VERSION, player};
 use std::{fs, io, path::Path};
 const MAX_BYTES: usize = 64 * 1024 * 1024;
-pub(super) const SAVE_VERSION: u8 = 18;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Save {
-    pub(super) version: u8,
+    pub(super) version: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) shared: bool,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub(super) guests: std::collections::BTreeMap<u64, server::Profile>,
-    #[serde(default)]
-    pub(super) scaling_xp: bool,
-    #[serde(default)]
-    pub(super) biomes: bool,
-    #[serde(default)]
-    pub(super) ranges: bool,
-    #[serde(default)]
-    pub(super) highlands: bool,
-    #[serde(default)]
-    pub(super) wide_biomes: bool,
-    #[serde(default)]
-    pub(super) lush_meadows: bool,
-    #[serde(default)]
-    pub(super) wild_spawn: bool,
     pub(super) forest: crate::world::Forest,
     pub(super) depleted: Vec<[i32; 3]>,
     pub(super) chests: Vec<([i32; 3], Chest)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) fixtures: Vec<([i32; 3], crate::world::fixtures::Fixture)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) hearths: Vec<([i32; 3], camp::Hearth)>,
-    #[serde(default)]
     pub(super) navigation: navigation::Navigation,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) explored: exploration::Survey,
@@ -77,27 +60,15 @@ impl Save {
     pub(super) fn read(path: &Path) -> io::Result<(Self, World)> {
         let mut save: Self = ron::de::from_bytes(&crate::paths::read_limited(path, MAX_BYTES)?)
             .map_err(io::Error::other)?;
-        // Preserve the old level and its fractional progress before validating
-        // learned talents, attribute budgets, spells and resource pools.
-        if !save.scaling_xp {
-            let old = u32::try_from(save.stats.xp).map_err(io::Error::other)?;
-            save.stats.xp = Stats::migrate_flat_xp(old);
-            save.scaling_xp = true;
-        }
         let eye = Vec3::from_array(save.pos);
-        let bad = || io::Error::other("Nieprawidlowy zapis");
-        if save.version != SAVE_VERSION
-            || !save.stats.valid_character()
-            || !eye.is_finite()
-            || !(MIN_Y as f32..=MAX_Y as f32 + 4.).contains(&eye.y)
-            || !save.player.valid()
-            || !save.sun.valid()
-            || (save.player.flying && !save.stats.creative)
-        {
-            return Err(bad());
-        }
+        let bad = || io::Error::from(io::ErrorKind::InvalidData);
         let settings = save.settings;
-        if !settings.valid() {
+        if save.version != SAVE_VERSION
+            || !settings.valid()
+            || !save.stats.valid_character()
+            || !save.player.valid_at(settings, eye, save.stats.creative)
+            || !save.sun.valid()
+        {
             return Err(bad());
         }
         if save.stats.drops.len() > crate::loot::MAX_DROPS
@@ -106,39 +77,9 @@ impl Save {
             return Err(bad());
         }
         let mut world = World::generate(save.stats.seed, settings);
-        use crate::world::Generator;
-        world.generator = match (
-            save.biomes,
-            save.ranges,
-            save.highlands,
-            save.wide_biomes,
-            save.lush_meadows,
-        ) {
-            (false, false, false, false, false) => Generator::Legacy,
-            (true, false, false, false, false) => Generator::Biomes,
-            (true, true, false, false, false) => Generator::Ranges,
-            (true, true, true, false, false) => Generator::Highlands,
-            (true, true, true, true, false) => Generator::BroadOriginal,
-            (true, true, true, true, true) => Generator::Broad,
-            _ => return Err(bad()),
-        };
-        if save.wild_spawn {
-            if world.generator != Generator::Broad {
-                return Err(bad());
-            }
-            world.generator = Generator::Wild;
-        }
-        save.stats.legacy_terrain = world.generator == Generator::Legacy;
-        if save.stats.legacy_terrain {
-            save.stats.needs = default();
-        }
         for &xyz in &save.depleted {
             let p = IVec3::from_array(xyz);
-            if !(MIN_Y + 1..=MAX_Y).contains(&p.y)
-                || !world.editable(p)
-                || settings.canonical(p) != Some(p)
-                || !world.has_iron(p)
-            {
+            if settings.editable_cell(p) != Some(p) || !world.has_iron(p) {
                 return Err(bad());
             }
             world.depleted.insert(p);
@@ -148,10 +89,8 @@ impl Save {
             let p = IVec3::from_array(xyz);
             if (b.is_some_and(|b| {
                 !b.placeable() && !(b.gather() && (save.stats.creative || b.sapling() || b.flora()))
-            }) && !(b == Some(Block::Tuft) && save.stats.remaining(p).is_some()))
-                || !(MIN_Y + 1..=MAX_Y).contains(&p.y)
-                || !world.editable(p)
-                || settings.canonical(p) != Some(p)
+            }) && !(b == Some(Block::Tuft) && save.stats.crop(p).is_some()))
+                || settings.editable_cell(p) != Some(p)
                 || world
                     .edits
                     .entry(p.xz())
@@ -165,6 +104,18 @@ impl Save {
                 waterweeds.push(p);
             }
         }
+        for (xyz, fixture) in save.fixtures.drain(..) {
+            if world
+                .fixtures
+                .insert(IVec3::from_array(xyz), fixture)
+                .is_some()
+            {
+                return Err(bad());
+            }
+        }
+        if !world.valid_fixtures() {
+            return Err(bad());
+        }
         // Support may appear later in the edit list, especially after digging.
         if waterweeds
             .into_iter()
@@ -172,21 +123,16 @@ impl Save {
         {
             return Err(bad());
         }
-        let r = settings.radius as f32;
-        if !(-r..r).contains(&eye.x)
-            || !(-r..r).contains(&eye.z)
-            || player::collides(&world, eye, save.player.lowering())
-        {
+        if player::collides(&world, eye, save.player.lowering()) {
             return Err(bad());
         }
         let mut seen = std::collections::HashSet::new();
         for &(xyz, ref chest) in &save.chests {
             let pos = IVec3::from_array(xyz);
-            let r = settings.radius;
-            if !(-r..r).contains(&pos.x)
-                || !(-r..r).contains(&pos.z)
-                || !world.editable(pos)
-                || world.block(pos) != Some(Block::Chest)
+            if settings.editable_cell(pos) != Some(pos)
+                || !world
+                    .block(pos)
+                    .is_some_and(|b| chest.matches(b) && world.fixture_root(pos, b) == Some(pos))
                 || !seen.insert(xyz)
                 || !chest.valid()
             {
@@ -201,8 +147,7 @@ impl Save {
         }
         for &(xyz, hearth) in &save.hearths {
             let pos = IVec3::from_array(xyz);
-            if settings.canonical(pos) != Some(pos)
-                || !world.editable(pos)
+            if settings.editable_cell(pos) != Some(pos)
                 || !world.block(pos).is_some_and(Block::fire)
                 || !seen.insert(xyz)
                 || !hearth.valid()
@@ -268,22 +213,20 @@ impl Session {
         sun: &SolarTime,
     ) -> Save {
         Save {
-            version: SAVE_VERSION,
+            version: SAVE_VERSION.into(),
             shared: self.shared,
             guests: self.guests.clone(),
-            scaling_xp: true,
-            biomes: world.generator != crate::world::Generator::Legacy,
-            ranges: world.generator.ranges(),
-            highlands: world.generator.highlands(),
-            wide_biomes: world.generator.wide_biomes(),
-            lush_meadows: world.generator.lush_meadows(),
-            wild_spawn: world.generator == crate::world::Generator::Wild,
             forest: world.forest.clone(),
             depleted: world.depleted.iter().map(|p| p.to_array()).collect(),
             hearths: self
                 .hearths
                 .iter()
                 .map(|(p, h)| (p.to_array(), *h))
+                .collect(),
+            fixtures: world
+                .fixtures
+                .iter()
+                .map(|(p, f)| (p.to_array(), *f))
                 .collect(),
             chests: self
                 .chests

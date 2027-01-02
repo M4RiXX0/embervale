@@ -58,8 +58,9 @@ i medianę czasu kroku z ośmiu serii po 1000 kroków. W grze symulacja działa
 10 razy na sekundę. Pomiar pomija renderowanie i przesyłanie danych do GPU.
 
 Do sprawdzenia rzeźby terenu służą dwa testy z wydrukiem wyników.
-`cargo test --locked ranges_leave -- --nocapture` próbkuje kolumny co 9 pól
+`cargo test --locked mountain_ranges -- --nocapture` próbkuje kolumny co 9 pól
 na czterech ziarnach. Liczy lokalne różnice wysokości i szuka szczytów.
+Pomiar obejmuje osobno zbocza od 112 bloków wzwyż oraz głębokość oceanów.
 `cargo test --locked terrain_beyond_the_start -- --nocapture` sprawdza na
 pięciu ziarnach trawiaste działki 11 × 11 oddalone o co najmniej 128 pól od
 startu. Dopuszcza różnicę dwóch bloków między najwyższym a najniższym
@@ -163,9 +164,8 @@ ograniczoną pamięć podręczną wysokości i szumu. Przy tworzeniu całej
 minimapy wątki dzielą między siebie wiersze. Po zmianie bloku wystarczy
 odświeżyć jego kolumnę i sąsiednie pola korzystające z niej przy cieniowaniu.
 
-Opcja `--highlands` poleceń `bench` i `smoke` odtwarza poprzedni układ
-biomów na potrzeby porównań z wersją 01fa9de. Bez niej pomiary dotyczą
-nowych światów. Zestawiaj wyniki z tym samym ziarnem i tym samym generatorem.
+Pomiary i sceny testowe używają generatora bieżącej wersji.
+Zestawiaj wyniki z tym samym ziarnem i tym samym generatorem.
 W logu `First complete mesh set` podaje czas do ukończenia pierwszego kompletu
 siatek i liczbę wątków puli zadań asynchronicznych.
 
@@ -173,6 +173,10 @@ siatek i liczbę wątków puli zadań asynchronicznych.
 
 Widoki `display world shadows sky` pokazują zakładki grafiki. `fullscreen`
 wywołuje dwukrotnie F11 i sprawdza tryb oraz rozmiar okna w systemie.
+Polecenie `python3 tools/dev.py smoke spring summer autumn winter --shot`
+pokazuje brzeg tego samego jeziora w czterech porach roku. Zmiana dnia
+podmienia parametry materiału roślinności bez przebudowy siatek terenu.
+
 Sceny `clouds mist above valley` pokazują warstwę chmur z różnych wysokości.
 Do sprawdzania napisów i mniejszych okien można wybrać `--language pl` lub
 `--language en`, np. `python3 tools/dev.py smoke map hearth display --language en --shot`.
@@ -213,7 +217,7 @@ Dodaj `--profiler` do `python3 tools/dev.py smoke fixed --release`, aby zebrać 
 nakładających się przebiegów. Do porównania FPS wyłącz profiler. `camera chunks`
 liczy instancje terenu z listy `VisibleEntities` głównej kamery, nie wywołania GPU.
 
-Do porównań biomów uruchom `python3 tools/dev.py smoke meadow lake panorama dive --release`.
+Do porównań biomów uruchom `python3 tools/dev.py smoke meadow lake ocean panorama dive ranges cliffs --release`.
 `python3 tools/dev.py smoke ranges cliffs hollow --release --shot` pokazuje
 śnieżny grzbiet, naturalną ścianę skalną i uroczysko z działającą symulacją fauny.
 Sceny `wildlife` i `shoal` ustawiają modele do oględzin. Rozmieszczenie gatunków

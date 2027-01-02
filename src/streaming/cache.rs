@@ -14,7 +14,7 @@ use std::{
 
 // Bump when changing generators, mesh layouts, tile UVs or water geometry.
 // One file per (x mod 32, z mod 32) bounds usage across all worlds to 192 MiB.
-const VERSION: u32 = 2;
+const VERSION: u32 = 6;
 const LIMIT: usize = 192 * 1024;
 type Layers = (world::TerrainLayers, Option<Mesh>);
 
@@ -38,7 +38,6 @@ impl GeometryCache {
             VERSION,
             cfg!(target_endian = "big"),
             snapshot.pristine_seed()?,
-            snapshot.generator as u8,
             s.radius,
             s.wrap,
             key.x,
@@ -253,9 +252,6 @@ mod tests {
         let collision = disk.entry(&world, k + IVec2::X * 32, true).unwrap();
         assert_eq!(collision.0, a.0);
         assert_ne!(collision.1, a.1);
-        world.generator = world::Generator::Legacy;
-        assert_ne!(key(&world).unwrap(), a);
-        world.generator = world::Generator::Wild;
         world.settings.wrap = false;
         assert_ne!(key(&world).unwrap(), a);
         world.settings.wrap = true;

@@ -35,7 +35,7 @@ pub fn data() -> &'static Path {
         }
         let base = assets().parent().unwrap();
         if base.join("Cargo.toml").is_file()
-            || base.join(crate::library::SAVE_DIR).is_dir()
+            || base.join(crate::library::save_dir()).is_dir()
             || base.join("portable.txt").is_file()
         {
             return base.to_owned();

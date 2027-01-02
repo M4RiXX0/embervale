@@ -1,6 +1,6 @@
 //! Sea and lake water. A separate transparent surface lets the bed remain
 //! visible, and keeps water out of the solid voxel and shadow passes.
-use super::{CHUNK, Generator, SEA, World};
+use super::{CHUNK, SEA, World};
 use bevy::{
     mesh::{Indices, MeshVertexBufferLayoutRef},
     pbr::{MaterialPipeline, MaterialPipelineKey},
@@ -67,9 +67,6 @@ impl World {
     /// Depth of a natural water column. Placing a block displaces water;
     /// removing it opens the cell again. Excavations on dry land stay dry.
     fn water_bed(&self, pos: IVec2) -> Option<(IVec2, i32)> {
-        if self.generator == Generator::Legacy {
-            return None;
-        }
         let p = self
             .settings
             .canonical(IVec3::new(pos.x, SEA - 1, pos.y))?
@@ -139,9 +136,6 @@ impl World {
     }
 
     pub fn water_mesh(&self, chunk: IVec2) -> Option<Mesh> {
-        if self.generator == Generator::Legacy {
-            return None;
-        }
         let base = chunk * CHUNK;
         let mut depth = [[0; SIDE + 2]; SIDE + 2];
         let mut wet = [[false; SIDE]; SIDE];

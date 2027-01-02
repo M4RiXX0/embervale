@@ -556,13 +556,13 @@ fn building_replaces_tufts_atomically_and_removes_crop_tracking() {
     let body = Observer::new(Transform::from_translation(pos.as_vec3() + 0.5), &default());
     pawn.tick(&mut scene.frame(), Nearby(vec![body]));
     assert_eq!(scene.world.block(pos), Some(Block::Tuft));
-    assert!(scene.session.stats.remaining(pos).is_some());
+    assert!(scene.session.stats.crop(pos).is_some());
     assert_eq!(scene.session.stats.pack.count(Block::Bricks), 2);
     hold_mouse(&mut pawn, &mut scene, 2, 1);
     assert_eq!(scene.world.block(pos), Some(Block::Bricks));
     assert_eq!(scene.world.block(pos + IVec3::Z), None);
     assert_eq!(scene.session.stats.pack.count(Block::Bricks), 1);
-    assert!(scene.session.stats.remaining(pos).is_none());
+    assert!(scene.session.stats.crop(pos).is_none());
     assert!(scene.session.stats.valid_crops(&scene.world));
 }
 
@@ -765,7 +765,7 @@ fn host_and_guest_use_the_same_movement_and_inventory_rules() {
 }
 
 #[test]
-fn legacy_and_shared_world_settings_do_not_leak_between_sessions() {
+fn solo_and_shared_world_settings_do_not_leak_between_sessions() {
     let mut scene = Scene::new();
     let root = std::env::temp_dir().join(format!("ember-shared-{}", std::process::id()));
     std::fs::create_dir(&root).unwrap();
@@ -792,4 +792,169 @@ fn legacy_and_shared_world_settings_do_not_leak_between_sessions() {
         assert!(Server::open(&mut scene.frame(), false, default(), &locale).is_none());
     }
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn fixtures_replicate_after_partial_updates_and_bag_capacity_follows_the_guest() {
+    use crate::{game::inventory::Pick, pack::CHEST_START};
+    let mut host = Scene::new();
+    host.session.stats.creative = false;
+    host.session.stats.pack = default();
+    let p = IVec3::new(0, 200, -3);
+    let door = p + IVec3::X * 4;
+    for (at, b) in [
+        (p, Block::LargeChest),
+        (door, Block::OakDoor),
+        (door + IVec3::X, Block::OakDoor),
+    ] {
+        host.world
+            .place_fixture(at, b, default(), |_, _| false)
+            .unwrap();
+    }
+    host.world.replica_changes = Some(default());
+    let mut chest = Chest::new(Block::LargeChest);
+    chest.0[5][8] = Some(Stack::tool(3, false, 19));
+    host.session.chests.insert(p, chest);
+    let mut g = Guest::join(hello(83), &host.frame(), &[]).unwrap();
+    let mut replica = Scene::new();
+    replica.session.menu = true;
+    let sync = |host: &mut Scene, g: &mut Guest, replica: &mut Scene| {
+        let state = State::capture(&mut host.frame(), g, &[]);
+        let wire = ron::to_string(&state).unwrap();
+        let copy: State = ron::from_str(&wire).unwrap();
+        copy.apply(&mut replica.frame()).unwrap();
+        replica.session.menu = false;
+        host.world.fixture_changes.clear();
+        host.world.replica_changes.as_mut().unwrap().clear();
+        wire
+    };
+    g.tf.translation = Vec3::new(1.5, 200.5, 0.5);
+    sync(&mut host, &mut g, &mut replica);
+    assert_eq!(replica.world.fixtures, host.world.fixtures);
+    assert_eq!(replica.session.chests[&p], chest);
+    g.session.stats.pack.insert(Block::LargeBackpack, 1);
+    let withdraw = Order::Item(
+        53,
+        false,
+        false,
+        Some(Pick::Source(CHEST_START + 53, 1)),
+        Some(p),
+    );
+    g.pawn.input.orders = vec![withdraw, Order::Item(0, false, true, None, None), withdraw];
+    g.tick(&mut host.frame(), default());
+    assert_eq!(g.session.stats.pack.backpack(), Some(Block::LargeBackpack));
+    assert_eq!(g.session.stats.pack.get(53), chest.0[5][8]);
+    assert_eq!(host.session.chests[&p].used(), 0);
+    assert!(host.world.toggle_fixture(door, |_| false));
+    g.remember_changes(&host.world);
+    host.world.fixture_changes.clear();
+    let wire = sync(&mut host, &mut g, &mut replica);
+    assert!(wire.contains("columns:[]") && wire.contains("terrain:None"));
+    assert_eq!(replica.world.fixtures, host.world.fixtures);
+    assert_eq!(replica.session.stats.pack, g.session.stats.pack);
+    assert_eq!(replica.session.chests[&p].capacity(), 54);
+    assert!(replica.world.fixtures[&door].open);
+    host.world.set(door + IVec3::Y, None);
+    sync(&mut host, &mut g, &mut replica);
+    assert_eq!(replica.world.fixtures, host.world.fixtures);
+    assert!(!replica.world.fixtures[&(door + IVec3::X)].paired);
+    let rejoined = Guest::join(hello(83), &host.frame(), &[]).unwrap();
+    assert_eq!(rejoined.session.stats.pack, g.session.stats.pack);
+}
+
+#[test]
+fn building_opening_and_breaking_the_other_half_is_one_transaction() {
+    let (mut scene, mut pawn, pos) = gather_scene(Block::Tuft);
+    scene.world.set(pos + IVec3::X, Some(Block::Tuft));
+    scene.session.stats.pack.insert(Block::LargeChest, 1);
+    hold_mouse(&mut pawn, &mut scene, 2, 1);
+    assert_eq!(scene.world.block(pos), Some(Block::LargeChest));
+    assert_eq!(scene.world.block(pos + IVec3::X), Some(Block::LargeChest));
+    assert_eq!(scene.session.stats.pack.count(Block::LargeChest), 0);
+    scene.tf.translation.x += 1.;
+    scene.world.set(IVec3::new(1, 199, 0), Some(Block::Grass));
+    hold_mouse(&mut pawn, &mut scene, 2, 1);
+    assert!(matches!(pawn.open,Some(Open::Chest(p)) if p==pos));
+    assert_eq!(scene.session.chests[&pos].capacity(), 54);
+    scene.session.chests.get_mut(&pos).unwrap().0[5][8] = Some(Stack::tool(0, true, 1));
+    scene
+        .session
+        .stats
+        .pack
+        .set(0, Some(Stack::tool(1, false, 10)));
+    hold_mouse(&mut pawn, &mut scene, 1, 25);
+    assert_eq!(scene.world.block(pos), Some(Block::LargeChest));
+    scene.session.chests.get_mut(&pos).unwrap().0[5][8] = None;
+    hold_mouse(&mut pawn, &mut scene, 1, 25);
+    assert!(scene.world.block(pos).is_none());
+    assert!(scene.world.block(pos + IVec3::X).is_none());
+    assert_eq!(scene.session.stats.pack.count(Block::LargeChest), 1);
+    assert!(scene.session.chests.is_empty() && scene.world.fixtures.is_empty());
+}
+
+#[test]
+fn predator_warning_then_one_authoritative_bite_on_a_stationary_player() {
+    for (species, damage) in [
+        (crate::life::Species::Wolf, 3),
+        (crate::life::Species::Bear, 5),
+    ] {
+        let mut scene = Scene::new();
+        scene.session.stats.creative = false;
+        scene.session.stats.pack = default();
+        scene.tf.translation = Vec3::new(0.5, 5.62, 0.5);
+        scene
+            .session
+            .encounter
+            .preview_wildlife(&[(species, IVec3::new(0, 4, -2), 0)]);
+        let mut host = Pawn::new(true, Locale::read(Language::Pl));
+        let hp = scene.session.stats.hp;
+        for _ in 0..16 {
+            host.tick(&mut scene.frame(), default());
+        }
+        assert_eq!(scene.session.stats.hp, hp);
+        for _ in 0..44 {
+            host.tick(&mut scene.frame(), default());
+        }
+        assert_eq!(scene.session.stats.hp, hp - damage, "{species:?}");
+    }
+}
+
+#[test]
+fn the_closest_visible_guest_gets_the_predator_warning_and_hit() {
+    let mut scene = Scene::new();
+    scene.session.stats.creative = false;
+    scene.session.stats.pack = default();
+    scene.tf.translation = Vec3::new(0.5, 5.62, 2.5);
+    let mut guest = Guest::join(hello(42), &scene.frame(), &[]).unwrap();
+    guest.tf.translation = Vec3::new(0.5, 5.62, 0.5);
+    scene.session.encounter.preview_wildlife(&[(
+        crate::life::Species::Wolf,
+        IVec3::new(0, 4, -2),
+        0,
+    )]);
+    let mut host = Pawn::new(true, Locale::read(Language::Pl));
+    let hp = scene.session.stats.hp;
+    let guest_hp = guest.session.stats.hp;
+    let mut warned = false;
+    for _ in 0..60 {
+        host.tick(
+            &mut scene.frame(),
+            Nearby(vec![Observer::new(guest.tf, &guest.player)]),
+        );
+        guest.tick(&mut scene.frame(), Nearby::default());
+        if matches!(
+            guest.session.message,
+            crate::i18n::Message::Key("reward.wolf_warning")
+        ) {
+            warned = true;
+            assert_eq!(guest.session.stats.hp, guest_hp);
+        }
+        assert!(!matches!(
+            scene.session.message,
+            crate::i18n::Message::Key("reward.wolf_warning")
+        ));
+    }
+    assert!(warned);
+    assert_eq!(scene.session.stats.hp, hp);
+    assert_eq!(guest.session.stats.hp, guest_hp - 3);
 }

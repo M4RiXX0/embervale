@@ -1,6 +1,7 @@
 use crate::{
     avatar,
     game::{Session, Stats},
+    lighting::SolarTime,
     player::Player,
     world::{Block, World},
 };
@@ -13,6 +14,7 @@ pub(crate) use wildlife::{Pose, Species};
 const GROW: f32 = 45.;
 const LIMIT: usize = 256;
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Crop {
     pos: [i32; 3],
     age: f32,
@@ -24,21 +26,21 @@ impl Stats {
             && self.crops.iter().all(|c| {
                 let p = IVec3::from_array(c.pos);
                 (0.0..=GROW).contains(&c.age)
-                    && world.settings.canonical(p) == Some(p)
-                    && world.editable(p)
+                    && world.settings.editable_cell(p) == Some(p)
                     && seen.insert(p)
                     && world.block(p) == Some(Block::Tuft)
                     && matches!(world.block(p - IVec3::Y), Some(Block::Grass | Block::Dirt))
             })
     }
-    fn growth_rate(&self) -> f32 {
-        1. + self.rank(crate::game::Discipline::Farm) as f32 * 0.03
+    fn growth_rate(&self, sun: &SolarTime) -> f32 {
+        sun.plant_growth() * (1. + self.rank(crate::game::Discipline::Farm) as f32 * 0.03)
     }
-    pub fn remaining(&self, p: IVec3) -> Option<u8> {
-        self.crops
-            .iter()
-            .find(|c| c.pos == p.to_array())
-            .map(|c| ((GROW - c.age) / self.growth_rate()).ceil() as u8)
+    pub fn crop(&self, p: IVec3) -> Option<&Crop> {
+        self.crops.iter().find(|c| c.pos == p.to_array())
+    }
+    pub fn remaining(&self, p: IVec3, sun: &SolarTime) -> Option<u8> {
+        let crop = self.crop(p)?;
+        Some(((GROW - crop.age) / self.growth_rate(sun)).ceil() as u8)
     }
     pub fn plant(&mut self, world: &mut World, pos: IVec3) -> Result<(), &'static str> {
         let Some(p) = world.settings.canonical(pos) else {
@@ -69,16 +71,17 @@ impl Stats {
         self.crops.retain(|c| c.pos != p.to_array());
     }
     pub fn harvest(&mut self, p: IVec3) -> Result<bool, &'static str> {
-        let Some(seconds) = self.remaining(p) else {
+        let Some(crop) = self.crop(p) else {
             return Err("crop.missing");
         };
+        let ready = crop.age >= GROW;
         let mut pack = self.pack;
-        if pack.insert(Block::Tuft, if seconds == 0 { 3 } else { 1 }) != 0 {
+        if pack.insert(Block::Tuft, if ready { 3 } else { 1 }) != 0 {
             return Err("crop.space");
         }
         self.pack = pack;
         self.uproot(p);
-        Ok(seconds == 0)
+        Ok(ready)
     }
 }
 impl Session {
@@ -100,6 +103,7 @@ pub struct Encounter {
 impl Encounter {
     pub(crate) fn valid_replica(&self, settings: crate::world::Settings) -> bool {
         self.wildlife.valid_replica(settings)
+            && self.magic.valid_replica()
             && self.strike.is_none_or(|a| {
                 (0.0..=1.).contains(&a.phase)
                     && a.weapon.is_none_or(|(i, _)| i < crate::game::tool_count())
@@ -119,7 +123,7 @@ pub struct Strike {
 }
 impl Strike {
     pub const CONTACT: f32 = 0.4;
-    fn new(weapon: Option<(usize, bool)>, stats: &Stats) -> Self {
+    pub(crate) fn new(weapon: Option<(usize, bool)>, stats: &Stats) -> Self {
         Self {
             weapon,
             phase: 0.,
@@ -141,6 +145,7 @@ fn in_hollow(world: &World, pos: Vec3) -> bool {
 /// World systems run exactly once, regardless of the number of pawns.
 pub fn population(
     nearby: Res<crate::game::server::Nearby>,
+    sun: Res<SolarTime>,
     mut s: ResMut<Session>,
     world: Res<World>,
     camera: Single<(&Transform, &Player)>,
@@ -151,23 +156,9 @@ pub fn population(
     let seed = s.stats.seed;
     let owner = s.present();
     let observers = &nearby.0[..];
+    s.encounter.wildlife.warning = None;
     if !s.stats.creative {
-        if s.encounter.wildlife.ready_to_step(dt) {
-            if owner
-                && let Some(message) =
-                    s.encounter
-                        .wildlife
-                        .challenge(&world, camera.translation, player.crouched)
-            {
-                s.notify(message);
-            }
-            for o in &nearby.0 {
-                s.encounter
-                    .wildlife
-                    .challenge(&world, o.tf.translation, o.quiet);
-            }
-        }
-        let growth = s.stats.growth_rate();
+        let growth = s.stats.growth_rate(&sun);
         for c in &mut s.stats.crops {
             c.age = (c.age + dt * growth).min(GROW);
         }
@@ -181,6 +172,12 @@ pub fn population(
     } else {
         return;
     };
+    if !s.stats.creative && s.encounter.wildlife.ready_to_step(dt) {
+        s.encounter.wildlife.warning =
+            s.encounter
+                .wildlife
+                .challenge_group(&world, eye.translation, quiet, rest);
+    }
     s.encounter
         .wildlife
         .tick_group(&world, seed, eye, quiet, dt, rest);
@@ -188,9 +185,10 @@ pub fn population(
 pub fn tick(
     mut s: ResMut<Session>,
     world: Res<World>,
-    camera: Single<&Transform, With<Player>>,
+    camera: Single<(&Transform, &Player)>,
     time: Res<Time>,
 ) {
+    let (camera, player) = *camera;
     let dt = time.delta_secs();
     let e = &mut s.encounter;
     if let Some(strike) = &mut e.strike {
@@ -202,15 +200,21 @@ pub fn tick(
     if s.stats.creative {
         return;
     }
+    // Every pawn sees the same pre-movement positions for this frame.
+    if let Some((eye, message)) = s.encounter.wildlife.warning
+        && eye == camera.translation
+    {
+        s.notify(message);
+    }
     let hp = s.stats.hp;
     s.stats.metabolism(dt);
     s.damage += hp.saturating_sub(s.stats.hp);
     s.tick_magic(&world, dt);
     if s.returning == 0.
-        && let Some(damage) = s
-            .encounter
-            .wildlife
-            .charge_contact(&world, camera.translation)
+        && let Some(damage) =
+            s.encounter
+                .wildlife
+                .contact(&world, camera.translation, player.lowering())
     {
         s.charge_hit(damage);
     }
@@ -270,9 +274,7 @@ pub struct Art {
     hurt: Handle<StandardMaterial>,
     ears: Handle<Mesh>,
     animals: [Vec<Handle<Mesh>>; Species::ALL.len()],
-    plumage: Handle<StandardMaterial>,
-    scales: Handle<StandardMaterial>,
-    fur: Handle<StandardMaterial>,
+    coats: [Handle<StandardMaterial>; Species::ALL.len()],
     vertex_color: Handle<StandardMaterial>,
 }
 pub fn setup(
@@ -281,16 +283,13 @@ pub fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    let mut coat = |name| {
+    let coats = Species::ALL.map(|species| {
         materials.add(StandardMaterial {
-            base_color_texture: Some(
-                images.add(crate::textures::sprite(&format!("textures/mobs/{name}"))),
-            ),
+            base_color_texture: Some(images.add(crate::textures::coat_image(species))),
             unlit: true,
             ..default()
         })
-    };
-    let (scales, plumage, fur) = (coat("scales"), coat("plumage"), coat("fur"));
+    });
     commands.insert_resource(Art {
         firefly: meshes.add(avatar::firefly()),
         hurt: materials.add(StandardMaterial {
@@ -309,9 +308,7 @@ pub fn setup(
                 .map(|pose| meshes.add(avatar::animal(species, pose)))
                 .collect()
         }),
-        scales,
-        plumage,
-        fur,
+        coats,
         vertex_color: materials.add(StandardMaterial {
             unlit: true,
             ..default()
@@ -370,18 +367,16 @@ pub fn display(
         for (index, (species, tf, frame)) in e.wildlife.poses(&world, eye).enumerate() {
             let material = if e.wildlife.flashing(index) {
                 &art.hurt
-            } else if species.swims() {
-                &art.scales
-            } else if species == Species::Pheasant {
-                &art.plumage
             } else {
-                &art.fur
+                &art.coats[species as usize]
             };
             show(tf, &art.animals[species as usize][frame.index()], material);
         }
         for crop in &s.stats.crops {
-            let mut d = IVec3::from_array(crop.pos).as_vec3() + Vec3::new(0.5, 0., 0.5) - eye;
-            world.settings.cross(&mut d);
+            let d = world.settings.delta(
+                eye,
+                IVec3::from_array(crop.pos).as_vec3() + Vec3::new(0.5, 0., 0.5),
+            );
             if crop.age >= GROW && d.length_squared() < 48. * 48. {
                 show(
                     Transform::from_translation(eye + d),
@@ -407,6 +402,12 @@ mod tests {
         stats.pack.insert(Block::Tuft, 1);
         stats.plant(&mut world, p).unwrap();
         assert!(stats.valid_crops(&world));
+        for (i, expected) in [45, 38, 50, 75].into_iter().enumerate() {
+            assert_eq!(
+                stats.remaining(p, &SolarTime::mid_season(i)),
+                Some(expected)
+            );
+        }
         assert_eq!(stats.harvest(p), Ok(false));
         assert_eq!(stats.xp, 0);
         assert_eq!(stats.pack.count(Block::Tuft), 1);
@@ -455,6 +456,7 @@ fn fireflies_only_appear_in_open_hollows() {
     app.insert_resource(w)
         .insert_resource(time)
         .init_resource::<Session>()
+        .init_resource::<SolarTime>()
         .init_resource::<crate::game::server::Nearby>()
         .add_systems(Update, (population, tick).chain());
     let id = app

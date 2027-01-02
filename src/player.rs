@@ -62,6 +62,7 @@ const FAST_FLIGHT: f32 = 40.;
 
 #[derive(Component, Default, Clone, serde::Serialize, serde::Deserialize)]
 #[require(Visibility)]
+#[serde(deny_unknown_fields)]
 pub struct Player {
     velocity: f32,
     grounded: bool,
@@ -108,6 +109,10 @@ impl Swim {
         target + (initial - target) * (response / (rate * dt).max(f32::EPSILON))
     }
 
+    pub(crate) fn stroke(self) -> (f32, f32, f32) {
+        (self.blend, self.phase, self.power())
+    }
+
     fn power(self) -> f32 {
         (self.drift.length() / 4.2).min(1.)
     }
@@ -121,22 +126,37 @@ enum Rest {
     Lying,
 }
 impl Player {
+    pub(crate) fn resting(lying: bool) -> Self {
+        Self {
+            grounded: true,
+            rest: if lying { Rest::Lying } else { Rest::Sitting },
+            ..default()
+        }
+    }
+
     pub fn lying(&self) -> bool {
         self.grounded && self.rest == Rest::Lying
     }
 
+    pub(crate) fn on_back(&self) -> bool {
+        self.rest == Rest::Lying
+    }
+    pub(crate) fn sitting(&self) -> bool {
+        self.rest == Rest::Sitting
+    }
+    pub(crate) fn heading(&self) -> Quat {
+        Quat::from_rotation_y(self.yaw)
+    }
+
     pub(crate) fn feet(&self, tf: &Transform) -> Vec3 {
-        let forward = -(Quat::from_rotation_y(tf.rotation.to_euler(EulerRot::YXZ).0) * Vec3::Z);
-        tf.translation
-            - Vec3::Y * (EYE - self.lowering())
-            - forward
-                * if self.rest == Rest::None {
-                    // Leave space around the reticle when the knees move forward.
-                    let lean = if self.crouched { 0.43 } else { 0.29 };
-                    0.02 + lean * (-tf.forward().y).clamp(0., 1.).powi(3)
-                } else {
-                    0.24
-                }
+        // Pitch does not slide the third-person model over the ground.
+        let back = tf.right().cross(Vec3::Y);
+        let offset = match self.rest {
+            Rest::None => 0.045,
+            Rest::Sitting => -0.07,
+            Rest::Lying => 0.,
+        };
+        tf.translation - Vec3::Y * (EYE - self.lowering()) + back * offset
     }
     pub fn swimming(&self, world: &World, eye: Vec3) -> bool {
         !self.flying && world.submerged(eye - Vec3::Y * (1.15 - self.stature))
@@ -175,7 +195,23 @@ impl Player {
             _ => 1.,
         }
     }
-    pub fn valid(&self) -> bool {
+    /// Shared constraints for saves, guest profiles and live replicas.
+    pub(crate) fn valid_at(
+        &self,
+        settings: crate::world::Settings,
+        eye: Vec3,
+        creative: bool,
+    ) -> bool {
+        let r = settings.radius as f32;
+        eye.is_finite()
+            && (-r..r).contains(&eye.x)
+            && (-r..r).contains(&eye.z)
+            && (MIN_Y as f32..=MAX_Y as f32 + 4.).contains(&eye.y)
+            && (!self.flying || creative)
+            && self.valid()
+    }
+
+    fn valid(&self) -> bool {
         let limits = if self.flying {
             -FAST_FLIGHT..=FAST_FLIGHT
         } else {
@@ -184,15 +220,26 @@ impl Player {
         (self.rest == Rest::None || (!self.flying && !self.crouched))
             && (-0.07..=0.26).contains(&self.stature)
             && self.yaw.is_finite()
-            && self.pitch.abs() <= 1.54
+            && (self.pitch.abs() <= 1.54 || (self.on_back() && (-2.25..=0.).contains(&self.pitch)))
             && limits.contains(&self.velocity)
     }
     pub(crate) fn turn(&mut self, delta: Vec2) {
         self.yaw = (self.yaw - delta.x * 0.0025) % std::f32::consts::TAU;
-        self.pitch = (self.pitch - delta.y * 0.0025).clamp(-1.54, 1.54);
+        // Negative pitch on the back can still reach a nearby hearth.
+        let (low, high) = if self.on_back() {
+            (-2.25, 0.92)
+        } else {
+            (-1.54, 1.54)
+        };
+        self.pitch = (self.pitch - delta.y * 0.0025).clamp(low, high);
     }
     pub fn rotation(&self) -> Quat {
-        Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(self.pitch)
+        let neutral = if self.on_back() {
+            std::f32::consts::FRAC_PI_2
+        } else {
+            0.
+        };
+        self.heading() * Quat::from_rotation_x(neutral + self.pitch)
     }
 }
 
@@ -219,6 +266,19 @@ pub(crate) fn body_at(eye: Vec3, lowering: f32) -> Hitbox {
     Hitbox {
         min: min + margin,
         max: max - margin,
+    }
+}
+
+impl Hitbox {
+    pub fn touches_player(
+        self,
+        settings: crate::world::Settings,
+        eye: Vec3,
+        lowering: f32,
+    ) -> bool {
+        let center = (self.min + self.max) * 0.5;
+        let delta = settings.delta(center, eye);
+        self.overlaps(body_at(center + delta, lowering))
     }
 }
 
@@ -295,6 +355,7 @@ pub(crate) fn near_hearth(world: &World, hearth: IVec3) -> Option<Vec3> {
                             && !b.leaf()
                             && !b.fallen()
                             && !b.fire()
+                            && !b.hinged()
                             && !world.shaped(floor, b)
                     });
                     let eye = cell.as_vec3() + Vec3::new(0.5, EYE + 0.03, 0.5);
@@ -359,6 +420,9 @@ fn posture(world: &World, eye: &mut Vec3, state: &mut Player, duck: bool, rest: 
     target.crouched = duck;
     let next = *eye + Vec3::Y * (state.lowering() - target.lowering());
     if next.y <= MAX_Y as f32 + 4. && !collides(world, next, target.lowering()) {
+        if state.on_back() != target.on_back() {
+            target.pitch = 0.;
+        }
         *eye = next;
         *state = target;
     }
@@ -410,7 +474,11 @@ pub fn movement(
             }
         }
     }
+    let lying = state.on_back();
     posture(&world, &mut transform.translation, state, duck, rest);
+    if state.on_back() != lying {
+        transform.rotation = state.rotation();
+    }
     if state.rest != Rest::None {
         wish = Vec3::ZERO;
     }
@@ -608,6 +676,7 @@ pub struct Gait {
     landing: f32,
     bow: f32,
     pub(crate) spread: f32,
+    pub(crate) twist: f32,
     falling_speed: f32,
     stride_buffer: Vec3,
     contact: bool,
@@ -640,7 +709,7 @@ impl Gait {
             let cadence = if crouched {
                 3.8
             } else {
-                2.31_f32.lerp(1.82, run)
+                2.64_f32.lerp(2.0, run)
             };
             self.phase = (self.phase + (distance * cadence).min(dt * 14.)) % std::f32::consts::TAU;
             let reach = if crouched { 0.24 } else { 0.44 + run * 0.16 };
@@ -654,7 +723,7 @@ impl Gait {
     pub fn camera_offset(&self) -> (Vec3, f32) {
         let amount = self.swing.length().min(0.65);
         let contact = (2. * self.phase).cos();
-        let lift = -contact - 0.20 * (4. * self.phase).cos();
+        let lift = contact - 0.17 * (4. * self.phase).cos();
         let side = self.phase.sin() * amount;
         (
             Vec3::new(
@@ -679,7 +748,7 @@ impl Gait {
         } else {
             -p.velocity
         };
-        let side = self.phase.sin().is_sign_positive();
+        let side = self.phase.cos().is_sign_positive();
         self.step(
             local,
             dt,
@@ -689,14 +758,14 @@ impl Gait {
         self.splash = splash;
         self.contact = splash
             || (landed && self.landing >= 0.24)
-            || (self.run > 0.36 && side != self.phase.sin().is_sign_positive());
+            || (self.run > 0.36 && side != self.phase.cos().is_sign_positive());
     }
 
     pub(crate) fn footfall(&self, tf: &Transform, p: &Player) -> Option<crate::impact::Footfall> {
         if !self.contact || p.flying || p.crouched {
             return None;
         }
-        let side = self.phase.sin().signum();
+        let side = self.phase.cos().signum();
         let right = Quat::from_rotation_y(p.yaw) * Vec3::X;
         let drift = self.swing.x * right + self.swing.y * right.cross(Vec3::Y);
         Some(crate::impact::Footfall {
@@ -730,8 +799,7 @@ pub fn gait(
         return;
     }
     let dt = time.delta_secs().min(0.1);
-    let mut delta = tf.translation - previous;
-    world.settings.cross(&mut delta);
+    let mut delta = world.settings.delta(previous, tf.translation);
     if session.remote {
         // A 20 Hz snapshot may cover several display frames.
         if player.flying || !player.grounded || delta.length_squared() > 2.25 {
@@ -750,19 +818,16 @@ pub fn gait(
     let facing = Quat::from_rotation_y(player.yaw + std::f32::consts::PI);
     gait.sample(facing.inverse() * delta, player, dt);
     gait.returning(session.returning);
+    gait.twist = crate::hand::turn(
+        session.stats.at(session.stats.selected),
+        session.encounter.strike.map(|a| a.phase),
+    );
     if let Some(step) = gait.footfall(tf, player) {
         steps.write(step);
     }
 }
-type OutsideAvatar = (Without<Body>, Without<crate::avatar::Arm>);
-type ArmPose<'a> = (
-    &'a mut Transform,
-    &'a crate::avatar::Arm,
-    Option<&'a mut crate::hand::RightArm>,
-);
 pub fn pose_body(
-    camera: Single<(&Transform, &Player), OutsideAvatar>,
-    mut arms: Query<ArmPose<'_>, Without<Body>>,
+    camera: Single<(&Transform, &Player), Without<Body>>,
     (session, menu, lens): (
         Res<Session>,
         Res<crate::menu::Menu>,
@@ -776,38 +841,6 @@ pub fn pose_body(
         race: session.stats.race,
         ..menu.look
     };
-    let swing = gait.swing * gait.phase.sin();
-    let stride = swing.y;
-    let lateral = swing.x * 0.22;
-    let breath = gait.breath.sin();
-    let swim = player.swim;
-    let pull = swim.phase.sin();
-    let reach = 0.17 + 0.42 * swim.power();
-    let lean = swim.blend * (0.08 + 0.42 * swim.power());
-    // Arm angles are relative to the leaning torso.
-    let lift = 1.38 + lean + 0.30 * tf.rotation.to_euler(EulerRot::YXZ).1.min(0.);
-    for (mut tr, &side, right) in &mut arms {
-        if session.menu {
-            continue;
-        }
-        tr.translation = look.shoulder(side);
-        if let Some(mut right) = right {
-            right.stride = stride;
-            right.breath = breath;
-            right.stroke = Vec3::new(
-                swim.blend,
-                lift + pull * reach,
-                0.04 + 0.23 * swim.phase.cos(),
-            );
-        } else {
-            let spread = 0.21 + 0.014 * breath - lateral + gait.spread;
-            let swing = -0.56 * stride - 0.12 + 0.022 * breath;
-            let relaxed = Quat::from_rotation_z(spread) * Quat::from_rotation_x(swing);
-            let paddle = Quat::from_rotation_y(0.04 - 0.23 * swim.phase.cos())
-                * Quat::from_rotation_x(-(lift - pull * reach));
-            tr.rotation = relaxed.slerp(paddle, swim.blend);
-        }
-    }
     let first = lens
         .single()
         .ok()
@@ -827,70 +860,18 @@ pub fn pose_body(
             continue;
         }
         *tr = part_pose(*part, look, tf, player, &gait);
+        if first && !player.on_back() {
+            // The body recedes under the chin when looking down. Keep the
+            // physical eye and world-space pose independent of the FOV.
+            let lean = if player.crouched { 0.40 } else { 0.23 };
+            tr.translation += tf.right().cross(Vec3::Y) * lean * (-tf.forward().y).max(0.).powi(3);
+        }
     }
 }
 
-pub(crate) fn part_pose(
-    part: Body,
-    look: crate::avatar::Look,
-    tf: &Transform,
-    player: &Player,
-    gait: &Gait,
-) -> Transform {
-    let facing =
-        Quat::from_rotation_y(tf.rotation.to_euler(EulerRot::YXZ).0 + std::f32::consts::PI);
-    let hip = look.legs() * UNIT;
-    let forward = facing * Vec3::Z;
-    let feet = player.feet(tf);
-    let swing = gait.swing * gait.phase.sin();
-    let stride = swing.y;
-    let lateral = swing.x * 0.22;
-    let swim = player.swim;
-    let lean = swim.blend * (0.08 + 0.42 * swim.power());
-    let side = match part {
-        Body::Head | Body::Torso => 0.,
-        Body::Thigh(side) | Body::Shin(side) => side as f32,
-    };
-    let (height, angle, stance, bend) = match player.rest {
-        Rest::Lying => (0.2, -std::f32::consts::FRAC_PI_2, 0., 0.),
-        Rest::Sitting => (0.13, -side.abs() * std::f32::consts::FRAC_PI_2, 0., 0.),
-        Rest::None => {
-            let height = (hip - player.pose_drop() - gait.bow).max(0.1);
-            // Equal-length segments project to hip * cos(bend). Lift only
-            // the recovering foot while the supporting leg stays extended.
-            let recovery = (-side * gait.swing.y * gait.phase.cos()).max(0.);
-            let bend =
-                (height / hip).acos() + recovery * (0.55 + 0.23 * gait.run) + gait.landing * 0.26;
-            (height, side * stride, side * (0.085 + lateral), bend)
-        }
-    };
-    // Lean from the shoulders, keeping the head clear of the camera.
-    let kick = side * (swim.phase * 2.).sin() * swim.blend;
-    let angle = angle
-        + lean
-        + kick * 0.32
-        + if side == 0. {
-            gait.run * 0.12 + gait.bow
-        } else {
-            0.
-        };
-    let bend = bend + kick.max(0.) * 0.29;
-    let pivot = feet
-        + Vec3::Y * (height - gait.landing * 0.025)
-        + forward
-            * if player.rest == Rest::Lying {
-                1.05
-            } else {
-                -0.61 * lean.sin()
-            };
-    let base = facing * Quat::from_rotation_z(stance) * Quat::from_rotation_x(angle);
-    let mut tr = body_transform(part, pivot, base, hip, bend);
-    if part == Body::Head {
-        let pitch = tf.rotation.to_euler(EulerRot::YXZ).1;
-        tr.rotation *= Quat::from_rotation_x((-0.75 * pitch - 0.6 * lean).clamp(-0.88, 0.82));
-    }
-    tr
-}
+mod pose;
+pub(crate) use pose::part_pose;
+
 impl Gait {
     pub(crate) fn follow(&mut self, tf: &Transform, p: &Player, dt: f32) {
         let previous = self
@@ -906,19 +887,12 @@ impl Gait {
         };
         self.sample(facing.inverse() * stride, p, dt);
     }
-    pub(crate) fn arm(&self, side: crate::avatar::Arm, p: &Player, action: f32) -> Quat {
-        let d = side.side();
-        let swing = self.swing.y * self.phase.sin();
-        let reach = if d < 0. { action } else { 0. };
-        let relaxed = Quat::from_rotation_z(d * (0.21 + 0.014 * self.breath.sin() + self.spread))
-            * Quat::from_rotation_y(0.35 * reach)
-            * Quat::from_rotation_x(-0.56 * d * swing - 0.12 - 1.65 * reach);
-        let swim = p.swim;
-        let lift = 1.38 + swim.blend * (0.08 + 0.42 * swim.power()) + 0.30 * p.pitch.min(0.);
-        let pull = d * swim.phase.sin() * (0.17 + 0.42 * swim.power());
-        let paddle = Quat::from_rotation_y(d * 0.04 - 0.23 * swim.phase.cos())
-            * Quat::from_rotation_x(pull - lift);
-        relaxed.slerp(paddle, swim.blend * (1. - reach))
+    pub(crate) fn rhythm(&self) -> (Vec2, f32, f32) {
+        (
+            self.swing * (self.phase - 0.18).sin(),
+            self.breath.sin(),
+            self.run,
+        )
     }
 }
 

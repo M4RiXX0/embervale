@@ -11,10 +11,11 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "target"
-VIEWS = ("hurt", "death", "return", "revival", "sprint", "fixed", "stream", "grove", "sun", "lantern", "oak", "species", "windfall",
+SAVE_DIR = "saves-v1.0"
+VIEWS = ("walk", "slash", "chop", "thrust", "duel", "stab", "swing", "sit", "recline", "lie", "wisp", "traveler", "fixtures", "opened", "boxes", "backpack", "bigchest", "storage", "catalog", "hurt", "death", "return", "revival", "sprint", "fixed", "stream", "grove", "sun", "lantern", "oak", "species", "windfall",
          "body", "crouch", "behind", "front", "clean", "wall", "stance", "level", "block", "item", "tool", "portrait", "outfit", "armor",
          "editor", "features", "styles", "settings", "dropdown", "reskin", "rear", "training", "inventory", "tooltip", "meal", "chest", "cooking",
-         "energy", "bindings", "drink", "spellbook", "hud", "welcome", "lake", "meadow", "panorama", "cabin", "map", "dive",
+         "energy", "bindings", "drink", "spellbook", "hud", "welcome", "spring", "summer", "autumn", "winter", "lake", "ocean", "meadow", "panorama", "cabin", "map", "dive",
          "swim", "forage", "workshop", "campcraft", "hearth", "weapons", "ranges", "cliffs", "cave", "bedrock", "hollow", "wildlife",
          "display", "world", "shadows", "sky", "nature", "fullscreen", "clouds", "mist", "above", "valley",
          "shade", "sunset", "night", "midnight", "nightcamp", "dawn", "impact", "benches", "workbench", "armorer", "leather", "hunter", "stations", "parts",
@@ -53,18 +54,9 @@ def check(args):
     run("cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings")
 
 
-def benchmark_env(highlands):
-    env = os.environ.copy()
-    if highlands:
-        env["EMBERVALE_BENCH_HIGHLANDS"] = "1"
-    else:
-        env.pop("EMBERVALE_BENCH_HIGHLANDS", None)
-    return env
-
-
-def game_env(data, highlands=False):
+def game_env(data):
     data.mkdir(parents=True, exist_ok=True)
-    env = dict(benchmark_env(highlands), EMBERVALE_DATA=str(data))
+    env = dict(os.environ, EMBERVALE_DATA=str(data))
     env.pop("BLOCKCRAFT_SCREENSHOT", None)
     return env
 
@@ -115,16 +107,16 @@ def lan(args):
         if "LAN trial completed" not in log or any(
                 not (root / role / f"{name}.png").is_file() for name in shots):
             sys.exit(f"Niepełny test LAN w {root / role}")
-    worlds = list((root / "host" / "saves-v18").glob("*.ron"))
+    worlds = list((root / "host" / SAVE_DIR).glob("*.ron"))
     saved = worlds[0].read_text(encoding="utf-8") if len(worlds) == 1 else ""
     if ("guests:" not in saved or "shared:true" in saved
-            or (root / "guest" / "saves-v18").exists()):
+            or (root / "guest" / SAVE_DIR).exists()):
         sys.exit(f"Błąd zapisu LAN w {root}")
     # A private save must stay private. Use an earlier, explicitly shared
     # snapshot of the same disposable world for the headless round trip.
     server = root / "dedicated"
     env = game_env(server)
-    dest = server / "saves-v18" / worlds[0].name
+    dest = server / SAVE_DIR / worlds[0].name
     dest.parent.mkdir()
     dest.write_bytes(worlds[0].read_bytes())
     command = [binary, "--dedicated", "1"]
@@ -149,7 +141,7 @@ def lan(args):
                     process.kill()
     if (process.returncode or not (solo / "running.png").is_file()
             or "LAN trial completed" not in (solo / "run.log").read_text(errors="replace")
-            or b"guests:" not in dest.read_bytes() or (solo / "saves-v18").exists()):
+            or b"guests:" not in dest.read_bytes() or (solo / SAVE_DIR).exists()):
         sys.exit(f"Błąd serwera dedykowanego w {root}")
     print("Test LAN i serwera dedykowanego zakończony pomyślnie")
 
@@ -159,7 +151,7 @@ def smoke(args):
     base.mkdir(parents=True, exist_ok=True)
     for view in args.views or ["fixed"]:
         out = Path(tempfile.mkdtemp(prefix=f"{view}-", dir=base))
-        env = game_env(out / "data", args.highlands)
+        env = game_env(out / "data")
         env["RUST_LOG"] = "info,wgpu=warn,naga=warn"
         if args.language:
             (out / "data/language.ron").write_text(args.language, encoding="utf-8")
@@ -215,7 +207,7 @@ def bench(args):
     TARGET.mkdir(exist_ok=True)
     output = run("cargo", "test", "--locked", "--release", "--", "compare_sizes",
                  "local_read_benchmark", "--ignored", "--nocapture", "--test-threads=1",
-                 env=benchmark_env(args.highlands), log=TARGET / "bench.log")
+                 log=TARGET / "bench.log")
     bench_summary(output)
 
 
@@ -252,9 +244,7 @@ def main():
     smoke_test.add_argument("--hidden", action="store_true", help="ukryj okno testów na X11 lub Windows")
     smoke_test.add_argument("--shot", action="store_true", help="zapisz PNG każdej sceny")
     smoke_test.add_argument("--profiler", action="store_true", help="włącz diagnostykę Bevy")
-    measure = command(bench, "oba pomiary CPU w release z medianami")
-    for sub in (smoke_test, measure):
-        sub.add_argument("--highlands", action="store_true", help="poprzedni generator do porównań wydajności")
+    command(bench, "oba pomiary CPU w release z medianami")
     command(package, "zbuduj i spakuj grę dla bieżącego systemu")
     args = parser.parse_args()
     if args.action is smoke:

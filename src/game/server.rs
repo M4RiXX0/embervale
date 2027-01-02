@@ -30,19 +30,12 @@ pub struct Profile {
     eye: Vec3,
     player: Player,
     navigation: navigation::Navigation,
-    #[serde(default)]
     explored: exploration::Survey,
 }
 impl Profile {
     pub(super) fn valid(&self, w: &World, host: &Stats) -> bool {
         let s = &self.stats;
-        let r = w.settings.radius as f32;
-        self.eye.is_finite()
-            && (-r..r).contains(&self.eye.x)
-            && (-r..r).contains(&self.eye.z)
-            && (crate::world::MIN_Y as f32..=crate::world::MAX_Y as f32 + 4.).contains(&self.eye.y)
-            && self.player.valid()
-            && (!self.player.flying || s.creative)
+        self.player.valid_at(w.settings, self.eye, s.creative)
             && s.creative == host.creative
             && s.seed == host.seed
             && s.drops.is_empty()
@@ -63,6 +56,7 @@ struct Guest {
     // None until the initial world has been queued. Afterwards only remember
     // column coordinates, so a slow reader cannot build a queue of snapshots.
     pending_columns: Option<HashSet<IVec2>>,
+    pending_fixtures: HashSet<IVec3>,
 }
 impl Guest {
     fn join(hello: Hello, frame: &Frame<'_>, occupied: &[Vec3]) -> io::Result<Self> {
@@ -91,7 +85,6 @@ impl Guest {
                 explored: default(),
             }
         });
-        profile.stats.legacy_terrain = s.stats.legacy_terrain;
         profile.stats.adapt(hello.look.race);
         if player::collides(frame.world, profile.eye, profile.player.lowering()) {
             profile.eye = player::guest_spawn(frame.world, occupied);
@@ -112,12 +105,14 @@ impl Guest {
                 ..default()
             },
             pending_columns: None,
+            pending_fixtures: default(),
         })
     }
     fn remember_changes(&mut self, world: &World) {
         if let (Some(pending), Some(changed)) = (&mut self.pending_columns, &world.replica_changes)
         {
             pending.extend(changed);
+            self.pending_fixtures.extend(&world.fixture_changes);
         }
     }
     fn tick(&mut self, host: &mut Frame<'_>, nearby: Nearby) {
@@ -347,6 +342,7 @@ impl Server {
         frame.session.paused = pause && !multiplayer && !frame.session.unattended;
         if !multiplayer {
             frame.world.replica_changes = None;
+            frame.world.fixture_changes.clear();
             self.avatars.clear();
             if !frame.session.paused {
                 self.local.tick(frame, Nearby::default());
@@ -453,6 +449,7 @@ impl Server {
                     .is_none_or(|g| !results.contains(&Some(g.id)))
             });
         }
+        frame.world.fixture_changes.clear();
         if let Some(changes) = &mut frame.world.replica_changes {
             changes.clear();
         }

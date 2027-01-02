@@ -7,8 +7,9 @@
 
 #import "shaders/celestial.wgsl"::{orbit, solar_direction, daylight}
 #import "shaders/clouds.wgsl"::{cloud_shadow, horizon_fade, atmosphere}
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> lantern: f32;
+@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> lanterns: array<vec4<f32>, 8>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var<uniform> visuals: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(109) var<uniform> season: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(106) var<uniform> hearths: array<vec4<f32>, 4>;
 
 @fragment
@@ -66,10 +67,18 @@ fn surface(v: VertexOutput, texel: vec4<f32>, n: vec3<f32>, eye: vec3<f32>,
     let forward = max(0.0, -dot(eye,l)*inv_distance);
     let green = smoothstep(0.035,0.16,texel.g-max(texel.r,texel.b));
     light += green * sunlit * vec3(0.078,0.045,0.012) * (0.42 + forward*forward);
-    if lantern > 0.0 && distance < 8.0 {
-        let facing = max(dot(n,eye) * inv_distance,0.0);
-        let falloff = 1.0 - smoothstep(0.0,8.0,distance);
-        light += vec3(0.46,0.29,0.10) * falloff * (0.32 + 0.68 * facing);
+    if lanterns[0].w > 0.0 {
+        for (var i = 0u; i < 8u; i++) {
+            let orb = lanterns[i];
+            if orb.w == 0.0 { break; }
+            let delta = orb.xyz - v.world_position.xyz;
+            let d2 = dot(delta, delta);
+            if d2 < 64.0 {
+                let facing = max(dot(n, delta) * inverseSqrt(max(d2, 0.001)), 0.0);
+                let falloff = (1.0 - smoothstep(0.0, 64.0, d2)) / (1.0 + 0.105 * d2);
+                light += vec3(0.78,0.51,0.19) * orb.w * falloff * (0.23 + 0.77 * facing);
+            }
+        }
     }
     if hearths[0].w > 0. {
         for (var i = 0u; i < 4u; i++) {
@@ -86,9 +95,11 @@ fn surface(v: VertexOutput, texel: vec4<f32>, n: vec3<f32>, eye: vec3<f32>,
         }
     }
     let tint = mix(vec3(1.0), vec3(1.05, 0.96, 0.84), clamp(visuals.z, 0.0, 1.0));
-    // Olive highlights and cooler foliage in shade, using the existing green mask.
-    let pigment = mix(texel.rgb, texel.rgb * vec3(0.92,0.70,0.92)
-        + texel.g * vec3(0.10,0.0,0.085), green);
+    let seasonal = vec3(texel.r, 0., texel.b) * (0.84 - 0.28 * season.w) + texel.g * season.rgb;
+    // Frost settles on upper faces only. Keep the colour variation of the grass.
+    let frost = season.w * max(0., n.y) * skylight;
+    let frosted = vec3(0.58, 0.69, 0.79) * (0.48 + 0.5 * texel.g);
+    let pigment = mix(texel.rgb, mix(seasonal, frosted, frost), green);
     let lit = pigment * light * orbit.y * scene::view.exposure * tint;
     let luminance = dot(lit, vec3(0.2126, 0.7152, 0.0722));
     // Pivot contrast at middle gray in linear space rather than clipping dark slopes.

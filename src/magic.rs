@@ -3,7 +3,9 @@ use crate::{game::Session, world::World};
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 mod wheel;
+mod wisp;
 pub use wheel::{Wheel, free_input, hud, move_pointer, select};
+pub use wisp::{MAX_LIGHTS, lanterns};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Spell {
@@ -113,6 +115,21 @@ struct Bolt {
     remaining: f32,
     damage: u8,
 }
+impl Magic {
+    pub(crate) fn valid_replica(&self) -> bool {
+        (0.0..=45.).contains(&self.light)
+            && (0.0..=12.).contains(&self.ward)
+            && (0.0..=0.6).contains(&self.pulse)
+            && self
+                .cooldowns
+                .iter()
+                .zip(Spell::ALL)
+                .all(|(t, spell)| (0.0..=spell.cooldown()).contains(t))
+            && self.bolt.is_none_or(|b| {
+                b.pos.is_finite() && (0.0..=15.).contains(&b.remaining) && b.dir.is_normalized()
+            })
+    }
+}
 impl Session {
     pub fn cast(&mut self, camera: &Transform) -> Result<(), &'static str> {
         let spell = self.stats.spell;
@@ -197,74 +214,42 @@ pub fn setup(
     mut mats: ResMut<Assets<StandardMaterial>>,
 ) {
     let cube = meshes.add(Cuboid::from_length(1.));
-    for (group, spell) in [Spell::Spark, Spell::Lantern].into_iter().enumerate() {
-        let material = mats.add(StandardMaterial {
-            base_color: spell.color(),
-            emissive: LinearRgba::from(spell.color()) * 3.,
-            unlit: true,
-            ..default()
-        });
-        for i in 0..5 {
-            commands.spawn((
-                Mote(group * 5 + i),
-                Mesh3d(cube.clone()),
-                MeshMaterial3d(material.clone()),
-                Visibility::Hidden,
-                bevy::light::NotShadowCaster,
-            ));
-        }
+    let color = Spell::Spark.color();
+    let material = mats.add(StandardMaterial {
+        base_color: color,
+        emissive: LinearRgba::from(color) * 3.,
+        unlit: true,
+        ..default()
+    });
+    for i in 0..5 {
+        commands.spawn((
+            Mote(i),
+            Mesh3d(cube.clone()),
+            MeshMaterial3d(material.clone()),
+            Visibility::Hidden,
+            bevy::light::NotShadowCaster,
+        ));
     }
+    commands.insert_resource(wisp::Art::new(&mut meshes, &mut mats));
 }
 
 pub fn display(
     s: Res<Session>,
     world: Res<World>,
-    camera: Single<&Transform, With<crate::player::Player>>,
-    terrain: Res<crate::TerrainMaterial>,
-    mut materials: ResMut<Assets<crate::ChunkMaterial>>,
+    eye: Single<&Transform, With<crate::player::Player>>,
     mut motes: Query<(&Mote, &mut Transform, &mut Visibility), Without<crate::player::Player>>,
 ) {
-    let m = &s.encounter.magic;
-    let lit = !s.menu && m.light > 0.;
-    if materials
-        .get(&terrain.1)
-        .is_some_and(|mat| mat.extension.lantern != f32::from(lit))
-        && let Some(mat) = materials.get_mut(&terrain.1)
-    {
-        mat.extension.lantern = f32::from(lit);
-    }
     for (mote, mut tf, mut vis) in &mut motes {
-        let i = (mote.0 % 5) as f32;
-        let angle = m.light * 3. + i * 1.57;
-        let (offset, size) = if mote.0 >= 5 && lit {
-            let center = *camera.forward() * 1.45
-                + *camera.left() * 0.72
-                + *camera.up() * (0.36 + 0.07 * (m.light * 2.).sin());
-            let orbit = if i == 0. {
-                Vec3::ZERO
-            } else {
-                *camera.right() * angle.sin() * 0.1 + *camera.up() * angle.cos() * 0.08
-            };
-            if !crate::life::clear(&world, camera.translation, center + orbit) {
-                vis.set_if_neq(Visibility::Hidden);
-                continue;
-            }
-            (center + orbit, if i == 0. { 0.045 } else { 0.012 })
-        } else if mote.0 < 5
-            && !s.menu
-            && let Some(b) = m.bolt
-        {
-            let mut delta = b.pos - camera.translation;
-            world.settings.cross(&mut delta);
-            (delta - b.dir * i * 0.125, 0.14 - i * 0.027)
-        } else {
+        let Some(b) = s.encounter.magic.bolt.filter(|_| !s.menu) else {
             vis.set_if_neq(Visibility::Hidden);
             continue;
         };
+        let i = mote.0 as f32;
+        let delta = world.settings.delta(eye.translation, b.pos);
         vis.set_if_neq(Visibility::Inherited);
-        *tf = Transform::from_translation(camera.translation + offset)
-            .with_scale(Vec3::splat(size))
-            .with_rotation(Quat::from_rotation_z(angle + 0.7));
+        *tf = Transform::from_translation(eye.translation + delta - b.dir * i * 0.125)
+            .with_scale(Vec3::splat(0.14 - i * 0.027))
+            .with_rotation(Quat::from_rotation_z(b.remaining * 1.2 + i * 1.57));
     }
 }
 #[cfg(test)]

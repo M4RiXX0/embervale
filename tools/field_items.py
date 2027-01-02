@@ -5,7 +5,6 @@ from generate import output_dir
 from PIL import Image, ImageDraw, ImageFilter
 
 items = output_dir("textures/items")
-blocks = output_dir("textures/blocks")
 wood = ['#382322','#673822','#99572f','#c68246','#e7ac64']
 rock = ['#2a2931','#444450','#636573','#898b96','#b5b6b9']
 rough = ['#322d30','#51494b','#736964','#998c7c','#c3b39c']
@@ -91,7 +90,6 @@ for i in range(5):
 d.line([(17,13),(17,7),(19,5)],wood[2],2)
 d.line([(2,28),(4,30)],wood[3],2)
 d.line([(23,9),(30,9)],wood[2],2)
-outline(stick,wood[0]).save(blocks/'stick.png')
 field_sprite(outline(stick,wood[0]), 'stick')
 pebble = blank()
 d = ImageDraw.Draw(pebble)
@@ -100,7 +98,6 @@ d.polygon([(2,15),(8,8),(19,5),(27,10),(24,17),(13,21),(4,19)],rock[2])
 d.polygon([(3,14),(9,8),(19,5),(25,10),(17,14),(9,15)],rock[3])
 d.line([(5,13),(10,9),(17,7)],rock[4],2)
 d.line([(18,18),(22,16)],rock[3],2)
-outline(pebble,rock[0]).save(blocks/'pebble.png')
 field_sprite(outline(pebble,rock[0]), 'pebble')
 
 # Knapped flint with a dark core, cool fracture planes and a chalky edge.

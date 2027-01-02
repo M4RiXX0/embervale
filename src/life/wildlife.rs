@@ -2,8 +2,10 @@
 //! interpolates between reserved foot positions with the shortest wrapped delta.
 use super::*;
 mod hunting;
+mod navigation;
 mod pursuit;
 use crate::world::{Biome, hash};
+use navigation::{occupied_cell, step_to};
 use std::sync::OnceLock;
 
 // A full shoal must not displace all nearby woodland animals (or vice versa).
@@ -64,12 +66,7 @@ impl Pose {
             )
             .chain(
                 (0..Self::STRIDE)
-                    .filter(move |_| {
-                        matches!(
-                            s,
-                            Species::Boar | Species::Chamois | Species::Wolf | Species::Bear
-                        )
-                    })
+                    .filter(move |_| s.can_charge())
                     .map(Self::Charge),
             )
     }
@@ -131,6 +128,10 @@ impl Species {
             Self::Herring | Self::Perch => 0.80,
             _ => 1.,
         }
+    }
+
+    fn can_charge(self) -> bool {
+        matches!(self, Self::Boar | Self::Chamois | Self::Wolf | Self::Bear)
     }
 
     fn predator(self) -> bool {
@@ -209,6 +210,14 @@ impl Species {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Hunt {
+    range: f32,
+    windup: u8,
+    recovery: u8,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Profile {
     species: Species,
     hp: u8,
@@ -217,6 +226,7 @@ struct Profile {
     combat_xp: u8,
     #[serde(default)]
     charge_speed: f32,
+    hunt: Option<Hunt>,
     loot: Vec<(Block, u8)>,
     speed: f32,
     alert: f32,
@@ -233,46 +243,34 @@ impl Profile {
     fn valid(&self) -> bool {
         self.hp > 0
             && (1..=100).contains(&self.combat_xp)
-            && match self.species {
-                Species::Boar | Species::Chamois | Species::Wolf | Species::Bear => {
-                    (1..=10).contains(&self.damage)
-                        && (self.speed..=6.).contains(&self.charge_speed)
+            && if self.species.can_charge() {
+                (1..=10).contains(&self.damage) && (self.speed..=6.).contains(&self.charge_speed)
+            } else {
+                self.damage == 0 && self.charge_speed == 0.
+            }
+            && match &self.hunt {
+                Some(hunt) => {
+                    self.species.predator()
+                        && (1.4..=self.alert.min(4.)).contains(&hunt.range)
+                        && (3..=15).contains(&hunt.windup)
+                        && (5..=60).contains(&hunt.recovery)
                 }
-                _ => self.damage == 0 && self.charge_speed == 0.,
+                None => !self.species.predator(),
             }
             && !self.loot.is_empty()
             && self.loot.iter().enumerate().all(|(i, &(item, count))| {
                 (1..=crate::pack::LIMIT).contains(&count)
-                    && matches!(
-                        item,
-                        Block::RawMeat
-                            | Block::Bone
-                            | Block::Hide
-                            | Block::Fur
-                            | Block::Tusk
-                            | Block::Horn
-                            | Block::RawFish
-                            | Block::Scales
-                            | Block::FoxMeat
-                            | Block::WolfMeat
-                            | Block::WolfPelt
-                            | Block::BearMeat
-                            | Block::BearHide
-                            | Block::BoarMeat
-                            | Block::HareMeat
-                            | Block::ChamoisMeat
-                            | Block::Venison
-                            | Block::FoxPelt
-                            | Block::HarePelt
-                            | Block::BoarHide
-                            | Block::DeerHide
-                            | Block::ChamoisHide
-                            | Block::Antler
-                            | Block::RawPerch
-                            | Block::RawHerring
-                            | Block::PheasantMeat
-                            | Block::Feather
-                    )
+                    && (crate::game::camp::cookable(item).is_some()
+                        || item.leather()
+                        || matches!(
+                            item,
+                            Block::Bone
+                                | Block::Tusk
+                                | Block::Horn
+                                | Block::Scales
+                                | Block::Antler
+                                | Block::Feather
+                        ))
                     && !self.loot[..i].iter().any(|&(b, _)| b == item)
             })
             && (1.0..=6.).contains(&self.speed)
@@ -284,14 +282,9 @@ impl Profile {
                     && match self.species {
                         Species::Perch => b == Biome::Lake,
                         Species::Herring => b == Biome::Ocean,
-                        _ => !matches!(
-                            b,
-                            Biome::Legacy
-                                | Biome::Ocean
-                                | Biome::Lake
-                                | Biome::Beach
-                                | Biome::Hollow
-                        ),
+                        _ => {
+                            !matches!(b, Biome::Ocean | Biome::Lake | Biome::Beach | Biome::Hollow)
+                        }
                     }
                     && !self.habitats[..i].iter().any(|h| h.0 == b)
             })
@@ -327,11 +320,6 @@ fn choose(b: Biome, roll: u32) -> Option<Species> {
     None
 }
 
-fn delta(w: &World, from: Vec3, to: Vec3) -> Vec3 {
-    let mut d = to - from;
-    w.settings.cross(&mut d);
-    d
-}
 fn center(p: IVec3) -> Vec3 {
     p.as_vec3() + Vec3::new(0.5, 0., 0.5)
 }
@@ -352,10 +340,11 @@ fn habitat_cell(w: &World, q: IVec2, species: Species) -> Option<IVec3> {
         return w.submerged(center(p)).then_some(p);
     }
     let p = w.settings.canonical(IVec3::new(q.x, h + 1, q.y))?;
-    if w.edits
-        .get(&p.xz())
-        .is_some_and(|e| e.contains_key(&h) || e.range(h + 1..=h + 5).any(|(_, b)| b.is_some()))
-        || w.solid(p)
+    if w.edits.get(&p.xz()).is_some_and(|e| {
+        e.contains_key(&h)
+            || e.range(h + 1..=h + 5)
+                .any(|(_, b)| b.is_some_and(Block::solid))
+    }) || w.solid(p)
         || w.solid(p + IVec3::Y)
         || w.submerged(center(p))
     {
@@ -366,26 +355,6 @@ fn habitat_cell(w: &World, q: IVec2, species: Species) -> Option<IVec3> {
         rock if species == Species::Chamois && (rock.rock() || rock == Block::Snow) => Some(p),
         _ => None,
     }
-}
-
-fn step_to(w: &World, from: IVec3, step: IVec2, species: Species) -> Option<IVec3> {
-    let to = habitat_cell(w, from.xz() + step, species)?;
-    let climb = (to.y - from.y).abs();
-    let lower = if to.y > from.y { from } else { to };
-    if climb > 1 || (climb != 0 && !species.swims() && w.solid(lower + IVec3::Y * 2)) {
-        return None;
-    }
-    // Never cut diagonally through tree trunks or a cliff corner.
-    if step.x != 0
-        && step.y != 0
-        && (climb != 0
-            || [step.with_x(0), step.with_y(0)]
-                .into_iter()
-                .any(|v| habitat_cell(w, from.xz() + v, species).is_none_or(|p| p.y != from.y)))
-    {
-        return None;
-    }
-    Some(to)
 }
 
 // A tick can span the last part of one step and the beginning of another.
@@ -419,22 +388,22 @@ impl Travel {
 
     fn position(self, w: &World, species: Species) -> Vec3 {
         let start = center(self.from);
-        let d = delta(w, start, center(self.to));
-        let t = self.progress;
+        let d = w.settings.delta(start, center(self.to));
+        let t = self.progress.clamp(0., 1.);
         let mut pos = start + d * t;
-        // Front feet rise before an uphill step, hind feet land last downhill.
-        let ease = |p: f32| {
-            let a = p.clamp(0., 1.);
-            a * a * (3. - 2. * a)
-        };
-        let lift = if species.swims() {
-            t
-        } else if d.y > 0. {
-            ease(t * 2.45)
-        } else {
-            1. - ease((1. - t) * 2.45)
-        };
-        pos.y = start.y + d.y * lift;
+        if d.y != 0. && !species.swims() {
+            // Clear the lip before the widest animal's front feet pass it.
+            // Reversing the same curve lands the hind feet last downhill.
+            let ease = |p: f32| {
+                let a = p.clamp(0., 1.);
+                a * a * (3. - 2. * a)
+            };
+            let up = if d.y > 0. { t } else { 1. - t };
+            let lift = ease(up / 0.4);
+            let across = ease((up - 0.27) / 0.73);
+            let offset = Vec3::new(across, lift, across);
+            pos = start + d * if d.y > 0. { offset } else { Vec3::ONE - offset };
+        }
         if species.swims() {
             pos.y += 0.08 * (t * std::f32::consts::TAU).sin();
         }
@@ -465,6 +434,9 @@ struct Animal {
     pursuit: pursuit::Pursuit,
     // Includes both the warning pose and the defensive rush.
     charge: u8,
+    // A long frame can advance several fixed steps before contact is tested.
+    #[serde(skip)]
+    rush_start: Option<Vec3>,
 }
 impl Animal {
     fn new(species: Species, group: u32, p: IVec3, roll: u32) -> Self {
@@ -481,6 +453,7 @@ impl Animal {
             flee: 0,
             pursuit: default(),
             charge: 0,
+            rush_start: None,
         }
     }
 
@@ -556,11 +529,15 @@ pub(super) struct Wildlife {
     fireflies: Vec<(Vec3, f32)>,
     elapsed: f32,
     ticks: u32,
+    // Consumed by the matching pawn before movement in this server frame.
+    #[serde(skip)]
+    pub(super) warning: Option<(Vec3, &'static str)>,
 }
 
 impl Wildlife {
     pub(super) fn valid_replica(&self, s: crate::world::Settings) -> bool {
-        self.animals.len() <= LIMIT
+        (0.0..STEP).contains(&self.elapsed)
+            && self.animals.len() <= LIMIT
             && self.fireflies.len() <= 256
             && self
                 .fireflies
@@ -568,13 +545,17 @@ impl Wildlife {
                 .all(|(p, t)| p.is_finite() && t.is_finite())
             && self.animals.iter().all(|a| {
                 a.charge <= a.species.ready()
+                    && (a.charge == 0 || a.species.can_charge())
+                    && a.pursuit.valid()
                     && a.pause <= 48
                     && a.facing.iter().all(|v| v.is_finite())
                     && (1..=a.species.profile().hp).contains(&a.hp)
                     && [a.path, a.previous].iter().all(|path| {
                         (0..8).contains(&path.heading)
-                            && path.progress.is_finite()
-                            && path.speed.is_finite()
+                            && (0.0..=1.).contains(&path.progress)
+                            && (0.0..=6.).contains(&path.speed)
+                            && (0.0..=1.).contains(&path.phase)
+                            && (0.0..=2.).contains(&path.cycles)
                             && [path.from, path.to].iter().all(|&p| {
                                 s.canonical(p) == Some(p)
                                     && (crate::world::MIN_Y..=crate::world::MAX_Y + 4)
@@ -599,6 +580,11 @@ impl Wildlife {
         dt: f32,
         others: &[crate::game::server::Observer],
     ) {
+        for a in &mut self.animals {
+            a.rush_start = (1..=RUSH_TICKS + 3)
+                .contains(&a.charge)
+                .then(|| a.motion(self.elapsed).position(w, a.species));
+        }
         self.elapsed += dt.min(0.3);
         while self.elapsed >= STEP {
             self.elapsed -= STEP;
@@ -624,16 +610,23 @@ impl Wildlife {
         self.update_fireflies(w, eye, seed);
         self.animals.retain_mut(|a| {
             let reach = if a.species.swims() { 28. } else { 42. };
-            if delta(w, eye, center(a.path.to)).length_squared() > reach * reach
+            if w.settings.delta(eye, center(a.path.to)).length_squared() > reach * reach
                 && others.iter().all(|o| {
-                    delta(w, o.tf.translation, center(a.path.to)).length_squared() > reach * reach
+                    w.settings
+                        .delta(o.tf.translation, center(a.path.to))
+                        .length_squared()
+                        > reach * reach
                 })
             {
                 return false;
             }
             // A new wall or removed floor invalidates the occupied cell.
-            if habitat_cell(w, a.path.to.xz(), a.species) != Some(a.path.to) {
-                return false;
+            if !occupied_cell(w, a.path.to, a.species) {
+                if a.path.progress >= 1. || !occupied_cell(w, a.path.from, a.species) {
+                    return false;
+                }
+                a.end_charge();
+                a.path = Travel::rest(a.path.from, a.path.heading);
             }
             // Finish a step interrupted by a hit before counting down the
             // warning. Otherwise a slowly walking boar could hit mid-turn.
@@ -648,10 +641,19 @@ impl Wildlife {
             a.flash = a.flash.saturating_sub(1);
             a.previous = a.path;
             if a.path.progress < 1. {
-                if habitat_cell(w, a.path.from.xz(), a.species) != Some(a.path.from) {
-                    return false;
+                if !occupied_cell(w, a.path.from, a.species) {
+                    a.path = Travel::rest(a.path.to, a.path.heading);
+                    a.previous = a.path;
+                } else {
+                    let step = DIRECTIONS[a.path.heading as usize];
+                    if step_to(w, a.path.from, step, a.species) != Some(a.path.to) {
+                        a.end_charge();
+                        a.path = Travel::rest(a.path.from, a.path.heading);
+                        a.previous = a.path;
+                    } else {
+                        a.path.progress += a.path.speed * STEP;
+                    }
                 }
-                a.path.progress += a.path.speed * STEP;
             }
             true
         });
@@ -663,11 +665,8 @@ impl Wildlife {
                 } else {
                     ((path.progress - 1.) / path.speed).clamp(0., STEP)
                 };
-                let nearest = std::iter::once((eye, quiet))
-                    .chain(others.iter().map(|o| (o.tf.translation, o.quiet)))
-                    .min_by_key(|(p, _)| delta(w, *p, center(path.to)).length_squared().to_bits())
-                    .unwrap();
-                self.decide(w, i, nearest.0, nearest.1, hash(roll, i as i32, 1));
+                let nearest = self.animals[i].closest(w, center(path.to), eye, quiet, others);
+                self.choose_step(w, i, nearest.map(|(eye, _)| eye), hash(roll, i as i32, 1));
                 // Even at the maximum profile speed a tick moves at most 0.6 blocks.
                 let next = &mut self.animals[i].path;
                 next.progress += remaining * next.speed;
@@ -769,7 +768,7 @@ impl Wildlife {
                 let Some(p) = habitat_cell(w, q + offset, species) else {
                     continue;
                 };
-                let d = delta(w, eye, center(p));
+                let d = w.settings.delta(eye, center(p));
                 if d.y.abs() > 10.
                     || d.xz().length_squared()
                         < if species.predator() {
@@ -784,7 +783,10 @@ impl Wildlife {
                         .any(|v| step_to(w, p, v, species).is_some())
                     || self.animals.iter().any(|a| {
                         let space = if a.group == roll { 1.8 } else { 6. };
-                        delta(w, center(a.path.to), center(p)).length_squared() < space * space
+                        w.settings
+                            .delta(center(a.path.to), center(p))
+                            .length_squared()
+                            < space * space
                     })
                 {
                     continue;
@@ -800,18 +802,40 @@ impl Wildlife {
         }
     }
 
-    pub(super) fn charge_contact(&mut self, w: &World, eye: Vec3) -> Option<u8> {
+    #[cfg(test)]
+    fn charge_contact(&mut self, w: &World, eye: Vec3) -> Option<u8> {
+        self.contact(w, eye, 0.)
+    }
+
+    pub(super) fn contact(&mut self, w: &World, eye: Vec3, lowering: f32) -> Option<u8> {
         for a in &mut self.animals {
             if !(1..=RUSH_TICKS).contains(&a.charge) {
                 continue;
             }
-            let shoulder =
-                a.motion(self.elapsed).position(w, a.species) + Vec3::Y * a.species.eye_height();
-            let d = delta(w, eye, shoulder);
-            if d.xz().length_squared() <= 1.35_f32.powi(2)
-                && d.y.abs() < 1.65
-                && d.xz().dot(DIRECTIONS[a.path.heading as usize].as_vec2()) <= 0.05
-                && clear(w, eye, d)
+            let heading = DIRECTIONS[a.path.heading as usize].as_vec2().normalize();
+            let body = crate::player::body_at(eye, lowering);
+            // Sweep the active part of the last tick, including the rendered
+            // position. A fast rush can cross the player between two frames.
+            let start = a
+                .rush_start
+                .unwrap_or_else(|| a.motion(self.elapsed).position(w, a.species));
+            let end = a.path.position(w, a.species);
+            let segment = w.settings.delta(start, end);
+            let relative = w.settings.delta(eye, start);
+            let t = (-relative.xz().dot(segment.xz()) / segment.xz().length_squared().max(1e-6))
+                .clamp(0., 1.);
+            let offset = relative + t * segment;
+            let muzzle = eye + offset + Vec3::Y * a.species.eye_height();
+            let height = muzzle.y.clamp(body.min.y, body.max.y);
+            // Aim above the ankle on a step. A ray to the sole would
+            // intersect the very block that supports the player.
+            let target = Vec3::new(eye.x, height.max(body.min.y + 0.8).min(body.max.y), eye.z);
+            let forward = -offset.xz().dot(heading);
+            if forward >= -0.05
+                && offset.xz().length_squared() <= 1.4_f32.powi(2)
+                && (height - muzzle.y).abs() <= 0.53
+                && clear(w, eye, muzzle - eye)
+                && clear(w, target, muzzle - target)
             {
                 a.end_charge();
                 return Some(a.species.profile().damage);
@@ -820,28 +844,26 @@ impl Wildlife {
         None
     }
 
+    #[cfg(test)]
     fn decide(&mut self, w: &World, i: usize, eye: Vec3, quiet: bool, roll: u32) {
+        let a = &self.animals[i];
+        let target = a.notices(w, center(a.path.to), eye, quiet).then_some(eye);
+        self.choose_step(w, i, target, roll);
+    }
+
+    fn choose_step(&mut self, w: &World, i: usize, eye: Option<Vec3>, roll: u32) {
         let a = &self.animals[i];
         let pos = center(a.path.to);
         let profile = a.species.profile();
-        let d = delta(w, eye, pos);
-        let alert = profile.alert
-            * if a.flee > 0 {
-                2.
-            } else if quiet {
-                0.5
-            } else {
-                1.
-            };
-        let mut danger =
-            (d.length_squared() < alert * alert && clear(w, eye, d + Vec3::Y * 0.4)).then_some(d);
+        let player = eye.map(|eye| w.settings.delta(eye, pos));
+        let mut danger = player;
         let mut leader = None;
         let mut prey: Option<Vec3> = None;
         for (j, other) in self.animals.iter().enumerate() {
             if i == j {
                 continue;
             }
-            let v = delta(w, pos, center(other.path.to));
+            let v = w.settings.delta(pos, center(other.path.to));
             if other.group == a.group
                 && j < i
                 && v.length_squared() > if a.species.swims() { 6. } else { 25. }
@@ -873,11 +895,13 @@ impl Wildlife {
         current.path = Travel::rest(current.path.to, current.path.heading);
         let heading_of = |v: Vec3| (v.x.atan2(v.z) / std::f32::consts::FRAC_PI_4).round() as i32;
         if current.charge > 0 {
-            if danger.is_none() {
-                current.end_charge();
+            if let Some(d) = player {
+                if current.charge > RUSH_TICKS {
+                    current.path.heading = heading_of(-d).rem_euclid(8);
+                    return;
+                }
             } else if current.charge > RUSH_TICKS {
-                current.path.heading = heading_of(-d).rem_euclid(8);
-                return;
+                current.end_charge();
             }
         }
         let charging = current.charge > 0;
@@ -915,7 +939,7 @@ impl Wildlife {
         };
         // A charge commits to the telegraphed direction. Sidestepping works,
         // and a tree or a cliff stops the rush instead of making it turn.
-        let heading = if charging {
+        let mut heading = if charging {
             current.path.heading
         } else {
             danger
@@ -925,6 +949,16 @@ impl Wildlife {
         };
         let from = current.path.from;
         let species = current.species;
+        if !charging && let Some(target) = prey.filter(|_| current.flee == 0) {
+            let direct = DIRECTIONS[heading.rem_euclid(8) as usize];
+            if step_to(w, from, direct, species).is_none_or(|to| self.reserved(to)) {
+                if let Some(dir) = self.detour(w, from, species, pos + target, heading) {
+                    heading = dir;
+                } else {
+                    return;
+                }
+            }
+        }
         let sign = if roll & 8 == 0 { 1 } else { -1 };
         let turns = [0, 1, -1, 2, -2, 3, -3, 4];
         for &offset in if charging { &turns[..1] } else { &turns[..] } {
@@ -934,11 +968,7 @@ impl Wildlife {
                 continue;
             };
             let climb = (to.y - from.y).abs();
-            if self
-                .animals
-                .iter()
-                .any(|b| b.path.to == to || b.path.from == to)
-            {
+            if self.reserved(to) {
                 continue;
             }
             let current = &mut self.animals[i];
@@ -961,8 +991,12 @@ impl Wildlife {
             current.path.speed = speed / ((step.length_squared() + climb) as f32).sqrt();
             return;
         }
-        self.animals[i].end_charge();
-        self.animals[i].pause = 6;
+        // A blocked next step must not cancel an in-range bite before
+        // life::tick tests contact against each player's body.
+        if !charging || player.is_none_or(|d| d.xz().length_squared() > 2.25) {
+            self.animals[i].end_charge();
+            self.animals[i].pause = 6;
+        }
     }
     pub(super) fn flashing(&self, index: usize) -> bool {
         self.animals[index].flash > 0
@@ -993,7 +1027,8 @@ impl Wildlife {
                 let pitch = 0.15 * slope * step + 0.009 * breath;
                 rotation *= Quat::from_rotation_x(pitch);
             }
-            let tf = Transform::from_translation(eye + delta(w, eye, pos)).with_rotation(rotation);
+            let tf = Transform::from_translation(eye + w.settings.delta(eye, pos))
+                .with_rotation(rotation);
             let frame = a.pose(path);
             (a.species, tf, frame)
         })
@@ -1097,7 +1132,7 @@ mod tests {
 
     #[test]
     fn habitat_weights_and_validation() {
-        for b in [Biome::Beach, Biome::Legacy, Biome::Hollow] {
+        for b in [Biome::Beach, Biome::Hollow] {
             assert_eq!(choose(b, 0), None);
         }
         for r in 0..64 {
@@ -1120,14 +1155,14 @@ mod tests {
             );
         }
         let mut p: Profile = ron::from_str(
-            "(species:Fox,hp:4,combat_xp:3,loot:[(Fur,1)],speed:3.0,alert:4.0,group:1,habitats:[(Forest,1)])",
+            "(species:Fox,hp:4,combat_xp:3,loot:[(FoxPelt,1)],speed:3.0,alert:4.0,group:1,habitats:[(Forest,1)])",
         )
         .unwrap();
         p.habitats.push((Biome::Forest, 1));
         assert!(!p.valid());
         p.habitats.pop();
         assert!(p.valid());
-        p.loot.push((Block::Fur, 1));
+        p.loot.push((Block::FoxPelt, 1));
         assert!(!p.valid());
         p.loot.pop();
         p.loot[0].1 = 0;
@@ -1142,6 +1177,18 @@ mod tests {
         p.charge_speed = p.speed - 0.1;
         assert!(!p.valid());
         p.charge_speed = 4.;
+        p.species = Wolf;
+        assert!(!p.valid());
+        p.hunt = Some(Hunt {
+            range: 3.,
+            windup: 5,
+            recovery: 13,
+        });
+        assert!(p.valid());
+        p.hunt.as_mut().unwrap().range = p.alert + 1.;
+        assert!(!p.valid());
+        p.hunt = None;
+        p.species = Boar;
         p.hp = 0;
         assert!(!p.valid());
         p.hp = 4;
@@ -1160,14 +1207,14 @@ mod tests {
                 wildlife.step(&w, 42, &camera, false);
                 assert!(wildlife.animals.len() <= LIMIT);
                 for (i, a) in wildlife.animals.iter().enumerate() {
-                    assert_eq!(habitat_cell(&w, a.path.to.xz(), a.species), Some(a.path.to));
+                    assert!(occupied_cell(&w, a.path.to, a.species));
                     assert!(
                         wildlife.animals[..i]
                             .iter()
                             .all(|other| other.path.to != a.path.to)
                     );
                     assert!((a.path.to.y - a.path.from.y).abs() <= 1);
-                    let d = delta(&w, center(a.path.from), center(a.path.to));
+                    let d = w.settings.delta(center(a.path.from), center(a.path.to));
                     assert!(d.length_squared() <= 2.);
                     moved |= a.path.from != a.path.to;
                     let p = a.motion(0.05).position(&w, a.species);
@@ -1197,7 +1244,7 @@ mod tests {
     fn schools_follow_their_water_body_and_displaced_water() {
         let mut world = World::generate(0, default());
         let lake = IVec2::new(-6, -31);
-        let ocean = IVec2::new(-18, 28);
+        let ocean = IVec2::new(1670, 28);
         for (q, species, wrong) in [(lake, Perch, Herring), (ocean, Herring, Perch)] {
             let fish = habitat_cell(&world, q, species).unwrap();
             assert!(world.submerged(center(fish)));
@@ -1307,7 +1354,7 @@ mod simulation {
     fn hollow_flights_stay_in_open_cells_and_respond_to_building() {
         let mut w = World::generate(0, default());
         let mut wildlife = Wildlife::default();
-        let eye = Vec3::new(395.5, 5.6, -560.5);
+        let eye = crate::smoke::HOLLOW_EYE;
         let camera = Transform::from_translation(eye);
         let mut occupied = None;
         for _ in 0..60 {
@@ -1337,7 +1384,7 @@ mod simulation {
     fn schools_spawn_and_swim_without_intersecting_the_bed() {
         let w = World::generate(0, default());
         let mut wildlife = Wildlife::default();
-        for (x, z, expected) in [(-6., -31., Species::Perch), (-18., 28., Species::Herring)] {
+        for (x, z, expected) in [(-6., -31., Species::Perch), (1670., 28., Species::Herring)] {
             let camera = Transform::from_xyz(x, -1.5, z);
             let mut seen = false;
             for _ in 0..360 {

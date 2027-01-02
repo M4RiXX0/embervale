@@ -437,7 +437,7 @@ mod tests {
                 gear.outer = [Some(layer); 4];
             }
             let mut atlas = SkinAtlas::new(default());
-            let mesh = Look::default().mesh(gear, &mut atlas);
+            let mesh = Look::default().mesh(gear, None, &mut atlas);
             for slot in 0..4 {
                 let index = Surface::Gear(layer, slot).index();
                 assert!(atlas.patches.keys().any(|(i, _)| *i == index));

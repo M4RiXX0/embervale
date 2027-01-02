@@ -84,11 +84,11 @@ O zatrzymaniu symulacji decyduje serwer w `Server::tick` na podstawie
 | Lista światów, nazwy plików i kosz | `library.rs`, `menu/worlds.rs` |
 | Katalogi zasobów i danych | `paths.rs` |
 | Bloki, generowanie, edycja i granice | `world.rs`, `world/trees.rs`, `world/windfall.rs`, `world/tests.rs` |
-| Rzeźba terenu, jaskinie i siatki | `world/biomes.rs`, `world/caves.rs`, `world/mesh.rs` |
+| Rzeźba terenu, jaskinie i siatki | `world/relief.rs`, `world/caves.rs`, `world/mesh.rs` |
 | Biomy, roślinność, woda i pływanie | `world/biomes.rs`, `world/trees.rs`, `world/water.rs`, `player.rs` |
 | Siatki terenu i wody, oświetlenie wierzchołków, zadania | `world/mesh.rs`, `streaming.rs` |
 | Ruch, interakcje, walka i uprawy | `player.rs`, `interaction.rs`, `life.rs` |
-| Dzika fauna, polowanie i animacje | `life/wildlife.rs`, `life/wildlife/hunting.rs`, `avatar/wildlife.rs`, `../assets/data/wildlife.ron` |
+| Dzika fauna, polowanie i animacje | `life/wildlife.rs`, `life/wildlife/navigation.rs`, `life/wildlife/pursuit.rs`, `life/wildlife/hunting.rs`, `avatar/wildlife.rs`, `../assets/data/wildlife.ron` |
 | Magia i zaklęcia | `magic.rs`, `magic/wheel.rs`, `magic/tests.rs` |
 | Plecak, receptury, przedmioty na ziemi | `pack.rs`, `loot.rs`, `menu/inventory.rs`, `menu/inventory/sidebar.rs`, `menu/inventory/tooltip.rs`, `menu/inventory/workshop.rs`, `menu/inventory/fire.rs`, `menu/inventory/training.rs` |
 | Nawigacja i wspólne widżety | `menu.rs` |
@@ -97,17 +97,17 @@ O zatrzymaniu symulacji decyduje serwer w `Server::tick` na podstawie
 | Grafika, sterowanie, wygląd postaci | `graphics.rs`, `controls.rs`, `avatar.rs`, `avatar/head.rs`, `avatar/surface.rs`, `menu/editor.rs` |
 | HUD, mapa, F3, HP/MP, podpowiedzi | `hud.rs`, `nameplates.rs`, `vitals.rs`, `minimap.rs`, `target.rs` |
 | Dane RON i ograniczenia odczytu | `data.rs`, `paths.rs`, [definicje gry](docs/game-data.md) |
+| Kalendarz, pory roku i wzrost roślin | `lighting/calendar.rs`, `life.rs`, `interaction.rs`, `../assets/data/seasons.ron` |
+| Konfiguracja scen testowych | `smoke/startup.rs`, `smoke.rs`, `../tools/dev.py` |
 | Oświetlenie, atlas, ręka, efekty trafień | `lighting.rs`, `textures.rs`, `hand.rs`, `impact.rs` |
 | Muzyka w menu | `music.rs`, `../assets/audio/music/ember.mp3` |
-| Sceny testowe i diagnostyka | `main.rs`, `smoke.rs` |
 | Język i komunikaty | `i18n.rs`, `../assets/i18n/{pl,en}.ron` |
 
 Nie zapisuj etykiet UI w świecie ani w konfiguracji sterowania. Gra obsługuje
-tylko wersję v18. Przy zmianie schematu uwzględnij `SAVE_VERSION` i `SAVE_DIR`.
+tylko wersję 1.0. Przy zmianie schematu sprawdź `SAVE_VERSION` w `src/library.rs` oraz `SAVE_DIR` w `tools/dev.py`.
 Przetestuj odtworzenie stanu, kopie oraz odrzucanie nieobsługiwanej wersji bez
-nadpisania pliku. W starszych światach v18 brak pola `biomes` oznacza dawny
-generator, a brak `berries` oznacza pusty zbiór czasów odrastania owoców.
-Pola `ranges` i `highlands` rozróżniają kolejne [wersje generatora](docs/game-data.md#zgodność-świata-v18).
+nadpisania pliku. [Schemat zapisu](docs/game-data.md#format-świata-10)
+opisuje pola wspólnego świata i stan kalendarza.
 Po zmianach uruchom `cargo test --locked game::` oraz
 `python3 tools/dev.py smoke ranges cave bedrock --shot`.
 
@@ -176,7 +176,7 @@ nowego katalogu `target/generated-*`. Zmiany w `assets/` wymagają jawnego
 
 - `textures` wykonuje po kolei `art.py`, `woodland.py`, `items.py`, `field_items.py`, `characters.py` i `features.py`.
   Ostatnie etapy zastępują część wcześniejszych grafik.
-- `biomes` uruchamia `biomes.py`, który generuje rośliny, owoce i podłoże.
+- `biomes` uruchamia `biomes.py`, który generuje rośliny, owoce i podłoże, oraz `coats.py` z teksturami fauny.
 - `ui` uruchamia `ui_icons.py`, `ui_skin.py` i `hud_icons.py`. Osobna grupa `logo`
   uruchamia `logo.py`.
 - `all` łączy wszystkie grupy. Generatory obejmują tylko część zasobów.

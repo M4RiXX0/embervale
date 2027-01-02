@@ -11,4 +11,11 @@
     (Stone, 1, KnifeBlade, 1),
     (Branch, 1, Stick, 2),
     (Flint, 1, KnifeBlade, 1),
+    (Birch, 1, BirchPlanks, 4),
+    (Spruce, 1, SprucePlanks, 4),
+    (Planks, 6, OakDoor, 1),
+    (BirchPlanks, 6, BirchDoor, 1),
+    (SprucePlanks, 6, SpruceDoor, 1),
+    (Stick, 6, StickWindow, 1),
+    (Chest, 2, LargeChest, 1),
 ]

@@ -157,8 +157,7 @@ pub fn display(
     };
     if !session.menu {
         for (&p, &hearth) in &session.hearths {
-            let mut delta = p.as_vec3() - eye.translation;
-            world.settings.cross(&mut delta);
+            let delta = world.settings.delta(eye.translation, p.as_vec3());
             let near = (eye.translation + delta).round().as_ivec3();
             if delta.length_squared() > (range + 2.).powi(2) {
                 continue;

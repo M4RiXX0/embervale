@@ -91,6 +91,25 @@ fn properties(item: Stack, stats: &Stats, locale: &Locale) -> Vec<Field> {
                 },
             ),
         ]);
+    } else if b.backpack() {
+        lines.push((
+            "inventory.slots",
+            format!(
+                "+{}",
+                if b == Block::SmallBackpack {
+                    WIDTH
+                } else {
+                    WIDTH * 2
+                }
+            ),
+            theme::FOCUS,
+        ));
+    } else if b.chest() {
+        lines.push((
+            "inventory.slots",
+            crate::pack::Chest::new(b).capacity().to_string(),
+            GOLD,
+        ));
     } else if let Some((layer, _)) = b.garment() {
         lines.push((
             "inventory.protection",
@@ -124,12 +143,12 @@ fn properties(item: Stack, stats: &Stats, locale: &Locale) -> Vec<Field> {
             ("camp.capacity", format!("{:.0} s", camp::capacity(b)), GOLD),
             (
                 "camp.meat_time",
-                format!("{:.0} s", camp::time_at(b, Block::RawMeat)),
+                format!("{:.0} s", camp::time_at(b, Block::FoxMeat)),
                 CREAM,
             ),
             (
                 "camp.fish_time",
-                format!("{:.0} s", camp::time_at(b, Block::RawFish)),
+                format!("{:.0} s", camp::time_at(b, Block::RawPerch)),
                 CREAM,
             ),
         ]);
@@ -311,9 +330,9 @@ mod tests {
         };
         let original = Stack::tool(1, true, 3);
         s.chests.entry(pos).or_default().0[0][1] = Some(original);
-        let axe = inspect(&menu, &s, Action::Belt(SLOTS + 1)).unwrap();
+        let axe = inspect(&menu, &s, Action::Belt(CHEST_START + 1)).unwrap();
         assert_eq!(axe, original);
-        assert!(inspect(&menu, &s, Action::Belt(SLOTS)).is_none());
+        assert!(inspect(&menu, &s, Action::Belt(CHEST_START)).is_none());
         let new = inspect(&menu, &s, Action::Make(Job::Forge(1, false))).unwrap();
         assert_eq!(new.condition.unwrap().left, 96);
         let locale = Locale::read(Language::Pl);

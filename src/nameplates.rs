@@ -47,8 +47,7 @@ pub fn update(
     {
         let eye = tf.translation();
         let mut show = |pos: Vec3, name: &str, hp: u32, max: u32, height: f32| {
-            let mut delta = pos - eye;
-            world.settings.cross(&mut delta);
+            let delta = world.settings.delta(eye, pos);
             if hp == 0
                 || max == 0
                 || delta.length_squared() > 32. * 32.

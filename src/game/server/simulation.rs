@@ -123,13 +123,10 @@ impl Observer {
     }
 }
 impl Nearby {
-    pub fn overlaps(&self, settings: Settings, p: IVec3, b: Block) -> bool {
-        self.0.iter().any(|other| {
-            let mut d = other.tf.translation - p.as_vec3();
-            settings.cross(&mut d);
-            player::body_at(d, other.lowering)
-                .overlaps(crate::world::Hitbox::placed(IVec3::ZERO, b))
-        })
+    pub fn overlaps(&self, settings: Settings, bounds: crate::world::Hitbox) -> bool {
+        self.0
+            .iter()
+            .any(|other| bounds.touches_player(settings, other.tf.translation, other.lowering))
     }
 }
 

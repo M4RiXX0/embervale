@@ -38,35 +38,46 @@ fn packed_uv(uv: [f32; 2]) -> [u16; 2] {
     uv.map(|v| (v * 65535. + 0.5) as u16)
 }
 
+pub(crate) fn panel_mesh(block: Block, right: bool, held: bool) -> Mesh {
+    let mut buffers = Buffers::new(480);
+    let center = Vec3::new(0.5, if block.door() { 1. } else { 0.5 }, 0.5);
+    pieces::panel(block, right, |piece| buffers.part(-center, piece));
+    if held {
+        let scale = if block.door() { 0.56 } else { 1. };
+        for p in &mut buffers.positions {
+            *p = (Vec3::from_array(*p) * scale + 0.5).to_array();
+        }
+    }
+    buffers.finish()
+}
+
 impl Buffers {
-    fn fire(&mut self, p: IVec3, b: Block) {
-        fire::pieces(b, |piece| {
-            let size = piece.bounds.max - piece.bounds.min;
-            let offset = p.as_vec3() + piece.bounds.min;
-            for &(normal, corner, u, v) in &FACES {
-                let axis = if normal.x != 0 {
-                    0
-                } else if normal.y != 0 {
-                    1
-                } else {
-                    2
-                };
-                let tile = piece.face(axis);
-                let start = self.positions.len() as u32;
-                let uv = tile.beam_uv((v * size).length(), (u * size).length());
-                let [r, g, b] = piece.tint;
-                for (point, texel) in [corner, corner + u, corner + u + v, corner + v]
-                    .into_iter()
-                    .zip(uv)
-                {
-                    self.positions.push((offset + point * size).to_array());
-                    self.normals.push(axis_normal(normal));
-                    self.colors.push([r, g, b, 255]);
-                    self.uvs.push(packed_uv(texel));
-                }
-                self.indices.extend([0, 1, 2, 0, 2, 3].map(|i| start + i));
+    fn part(&mut self, offset: Vec3, piece: pieces::Part) {
+        let size = piece.bounds.max - piece.bounds.min;
+        let offset = offset + piece.bounds.min;
+        for &(normal, corner, u, v) in &FACES {
+            let axis = if normal.x != 0 {
+                0
+            } else if normal.y != 0 {
+                1
+            } else {
+                2
+            };
+            let tile = piece.face(axis);
+            let start = self.positions.len() as u32;
+            let uv = tile.beam_uv((v * size).length(), (u * size).length());
+            let [r, g, b] = piece.tint;
+            for (point, texel) in [corner, corner + u, corner + u + v, corner + v]
+                .into_iter()
+                .zip(uv)
+            {
+                self.positions.push((offset + point * size).to_array());
+                self.normals.push(axis_normal(normal));
+                self.colors.push([r, g, b, 255]);
+                self.uvs.push(packed_uv(texel));
             }
-        });
+            self.indices.extend([0, 1, 2, 0, 2, 3].map(|i| start + i));
+        }
     }
 
     fn new(vertices: usize) -> Self {
@@ -207,7 +218,7 @@ impl Occlusion {
         }
         let i = (y - MIN_Y) as usize;
         let bit = 1u64 << (i % 64);
-        if block.is_some_and(|b| b.solid() && !b.leaf() && !b.fire()) {
+        if block.is_some_and(|b| b.solid() && !b.leaf() && !b.fire() && !b.hinged()) {
             self.0[i / 64] |= bit;
         } else {
             self.0[i / 64] &= !bit;
@@ -535,7 +546,6 @@ impl World {
     pub fn mesh_snapshot(&self, chunk: IVec2) -> Self {
         let mut copy = Self {
             seed: self.seed,
-            generator: self.generator,
             settings: self.settings,
             ..default()
         };
@@ -567,9 +577,15 @@ impl World {
                 }
             }
         }
-        if !self.forest.owned.is_empty() {
+        if !self.forest.owned.is_empty() || !self.fixtures.is_empty() {
             for (&q, e) in &copy.edits {
                 for (&y, b) in e {
+                    if b.is_some_and(Block::chest) {
+                        let p = IVec3::new(q.x, y, q.y);
+                        if let Some(&pose) = self.fixtures.get(&p) {
+                            copy.fixtures.insert(p, pose);
+                        }
+                    }
                     if b.is_some_and(Block::log) {
                         let p = IVec3::new(q.x, y, q.y);
                         if let Some(&owner) = self.forest.owned.get(&p) {
@@ -728,6 +744,32 @@ impl World {
             } = buffers;
             let (normal, corner, u, v) = FACES[face];
             let tile = block.tile(normal);
+            if block.chest() {
+                let root = self.fixture_root(p, block).unwrap_or(p);
+                let facing = self
+                    .fixtures
+                    .get(&root)
+                    .map(|pose| pose.facing)
+                    .unwrap_or_default();
+                let start = positions.len() as u32;
+                let shade = if distant {
+                    [255; 4]
+                } else {
+                    face_light(opaque, p + normal, u.as_ivec3(), v.as_ivec3())
+                };
+                for (i, d) in [corner, corner + u, corner + u + v, corner + v]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let (tile, [s, t]) = facing.chest_uv(block, p != root, normal, d);
+                    positions.push((p.as_vec3() + d).to_array());
+                    normals.push(axis_normal(normal));
+                    colors.push([shade[i], shade[i], shade[i], 255]);
+                    uvs.push(packed_uv(tile.at(s, t)));
+                }
+                indices.extend([0, 1, 2, 0, 2, 3].map(|i| start + i));
+                return;
+            }
             if distant {
                 patches.add::<SIDE>(face, p, tile);
                 return;
@@ -791,7 +833,7 @@ impl World {
                         }
                     }
                 }
-                if col.caves.has_bedrock {
+                if col.height.is_some() {
                     if candidates.is_empty() {
                         col.caves.walls(sides, low, |y, face| {
                             let block = col.block(y).expect("solid cave wall");
@@ -824,8 +866,11 @@ impl World {
                     } else {
                         &mut surface
                     };
+                    if block.hinged() {
+                        continue;
+                    }
                     if block.fire() {
-                        buffers.fire(p, block);
+                        fire::pieces(block, |piece| buffers.part(p.as_vec3(), piece));
                         continue;
                     }
                     if shaped(p, block) {
@@ -861,6 +906,14 @@ impl World {
                         continue;
                     }
                     if !block.solid() {
+                        if (!distant || !block.flora() && self.edits.contains_key(&q))
+                            && let Some(parts) = pieces::forage(block)
+                        {
+                            for &piece in parts {
+                                buffers.part(p.as_vec3(), piece);
+                            }
+                            continue;
+                        }
                         if let Some(seed) = self.seed {
                             if block.flora() || block == Block::Tuft || block.sapling() {
                                 let target = if split { &mut plants } else { buffers };
@@ -893,39 +946,6 @@ impl World {
                         } else {
                             block.bounds()
                         };
-                        if matches!(block, Block::Pebble | Block::Flint) && self.seed.is_some() {
-                            // Square stone, inset from the voxel edges. Its base sits on the turf.
-                            for &(normal, corner, u, v) in &faces {
-                                if normal == IVec3::NEG_Y {
-                                    continue;
-                                }
-                                let start = positions.len() as u32;
-                                for d in [corner, corner + u, corner + u + v, corner + v] {
-                                    let local = Vec3::new(d.x - 0.5, d.y, d.z - 0.5);
-                                    positions.push((center + size * local).to_array());
-                                    normals.push(axis_normal(normal));
-                                    // Project onto the two face axes at native texel density.
-                                    let point = size * local;
-                                    uvs.push(packed_uv(
-                                        Tile::RockChip.project(point.dot(v), point.dot(u)),
-                                    ));
-                                    // A blue-black core with a pale chipped edge.
-                                    colors.push(if block == Block::Flint {
-                                        if d.y > 0. && d.x == 0. && d.z == 0. {
-                                            [199, 236, 255, 255]
-                                        } else if normal == IVec3::Y {
-                                            [37, 58, 103, 255]
-                                        } else {
-                                            [15, 23, 45, 255]
-                                        }
-                                    } else {
-                                        [255; 4]
-                                    });
-                                }
-                                indices.extend([0, 1, 2, 0, 2, 3].map(|i| start + i));
-                            }
-                            continue;
-                        }
                         let flat = block == Block::Stick && self.seed.is_some();
                         for sign in [-1., 1.] {
                             let (up, across, origin) = if flat {
@@ -986,6 +1006,7 @@ impl World {
                         if neighbor.is_some_and(|b| {
                             b.solid()
                                 && !b.fire()
+                                && !b.hinged()
                                 && !shaped(p + normal, b)
                                 && (!b.leaf() || block.leaf())
                         }) {

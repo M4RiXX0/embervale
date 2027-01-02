@@ -485,7 +485,7 @@ pub fn display(
     }
 }
 #[derive(PartialEq)]
-pub struct ShaderSettings(ShaderStyle, Vec4, Vec4, Vec2, Vec4);
+pub struct ShaderSettings(ShaderStyle, Vec4, Vec4, Vec2, Vec4, Vec4);
 
 #[allow(clippy::too_many_arguments)]
 pub fn update_shader_materials(
@@ -506,6 +506,7 @@ pub fn update_shader_materials(
         settings.sky_style(),
         solar.orbit(),
         settings.foliage_params(),
+        solar.foliage_tint(),
     );
     if last.as_ref() == Some(&state) {
         return;
@@ -521,6 +522,7 @@ pub fn update_shader_materials(
     };
     sky.orbit = solar.orbit();
     ground.extension.orbit = sky.orbit;
+    ground.extension.season = solar.foliage_tint();
     ground.extension.foliage = settings.foliage_params();
     water.orbit = sky.orbit;
     sky.sky_style = settings.sky_style();

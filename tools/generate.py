@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Later passes replace the base palette, tool sprites and gathering items.
 GROUPS = {
     "textures": ("art", "woodland", "items", "field_items", "grass", "camp", "stations", "characters", "features"),
-    "biomes": ("biomes",),
+    "biomes": ("biomes", "coats"),
     "ui": ("ui_icons", "ui_skin", "hud_icons"),
     "logo": ("logo",),
 }

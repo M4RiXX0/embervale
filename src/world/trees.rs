@@ -19,16 +19,17 @@ pub(super) const FALLEN: u32 = 1 << 28;
 const STEP: f32 = 20.;
 const REGROW_SECONDS: f32 = 75.;
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Bud {
     variant: u32,
     time: f32,
     stage: u8,
 }
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Forest {
     pub down: Vec<DownTree>,
     buds: HashMap<IVec3, Bud>,
-    #[serde(default)]
     berries: HashMap<IVec3, (Block, f32)>,
     // Ownership is removed on any player edit, even replacing a log with the same material.
     pub(super) owned: HashMap<IVec3, (IVec3, u32)>,
@@ -310,21 +311,13 @@ impl World {
                 _ => shape(root, v),
             };
             if next.iter().any(|&(p, _)| {
-                let Some(q) = self.settings.canonical(p) else {
+                let Some(q) = self.settings.editable_cell(p) else {
                     return true;
                 };
-                let mut relative = p.as_vec3() - eye;
-                if self.settings.wrap {
-                    let width = (self.settings.radius * 2) as f32;
-                    for i in [0, 2] {
-                        relative[i] -= (relative[i] / width).round() * width;
-                    }
-                }
-                !self.editable(p)
-                    || crate::player::overlaps(-relative, IVec3::ZERO, 0.)
+                let relative = self.settings.delta(q.as_vec3(), eye);
+                crate::player::overlaps(relative, IVec3::ZERO, 0.)
                     || others.iter().any(|o| {
-                        let mut d = o.tf.translation - p.as_vec3();
-                        self.settings.cross(&mut d);
+                        let d = self.settings.delta(q.as_vec3(), o.tf.translation);
                         crate::player::overlaps(d, IVec3::ZERO, o.lowering)
                     })
                     || (p != root

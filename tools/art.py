@@ -47,7 +47,6 @@ start(earth[2])
 grain(earth[1:5], 150, 5, 3)
 grain(earth, 70, 2, 1)
 save('dirt')
-save('grass_block_side')
 start(moss[3])
 grain(moss[1:5], 130, 4, 3)
 for _ in range(52):
@@ -106,28 +105,6 @@ for name, colors, width in [('bricks',palette('493342 813d3b a44839 b95c46 d0755
                 a,b = x+rand(2,width-4),y+rand(1,6)
                 pen.line((a,b,a+rand(1,4),b),pick(colors[2:5]))
     save(name)
-pen.rectangle((0,0,31,31),outline=rock[0],width=2)
-for x in [3,25]:
-    pen.rectangle((x,1,x+3,30),rock[1],rock[0])
-    for y in [4,24]:
-        pen.rectangle((x+1,y,x+2,y+1),oak[5])
-pen.rectangle((0,10,31,12),rock[0])
-pen.rounded_rectangle((11,8,20,19),2,'#d78938',oak[0])
-pen.rectangle((13,9,18,11),'#ffdf75')
-pen.rectangle((15,13,16,16),oak[0])
-save('chest')
-start()
-for w,c in zip([6,4,2],[oak[0],oak[3],oak[5]]):
-    pen.line([(3,20),(16,15),(28,13)],c,w)
-    pen.line([(16,15),(20,9)],c,max(1,w-1))
-save('stick')
-start()
-pen.rounded_rectangle((2,6,29,25),3,rock[1],rock[0])
-pen.rounded_rectangle((2,5,29,19),3,rock[3],rock[0])
-pen.line((5,7,26,7),rock[5],2)
-for x,y in [(7,13),(13,9),(22,15),(16,14)]:
-    pen.rectangle((x,y,x+2,y+1),rock[2])
-save('pebble')
 start()
 for x in [3,27,9,22,15,1,29,12,21,6,25,17]:
     y = rand(1,16)

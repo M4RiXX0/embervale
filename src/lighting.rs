@@ -9,83 +9,8 @@ use bevy::{
     render::view::Hdr,
 };
 
-use std::f64::consts::{PI, TAU};
-
-/// One second of play advances the sky by one in-game minute.
-const DAY_SECONDS: f64 = 24. * 60.;
-const DAWN_HOUR: f64 = 7.;
-
-#[derive(Resource, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct SolarTime {
-    angle: f64,
-    moving: bool,
-}
-impl SolarTime {
-    pub fn valid(&self) -> bool {
-        (0.0..TAU).contains(&self.angle)
-    }
-
-    pub fn running() -> Self {
-        Self {
-            moving: true,
-            ..default()
-        }
-    }
-
-    pub(crate) fn at(hour: f64) -> Self {
-        Self {
-            angle: Self::phase((hour - 6.) / 24. * TAU),
-            moving: false,
-        }
-    }
-
-    fn phase(angle: f64) -> f64 {
-        // A tiny negative input can round to exactly one revolution.
-        let a = angle.rem_euclid(TAU);
-        if a >= TAU { 0. } else { a }
-    }
-
-    fn advance(&mut self, dt: f64, manual: f64) {
-        let speed = if self.moving { TAU / DAY_SECONDS } else { 0. };
-        self.angle = Self::phase(self.angle + (speed + manual * 0.4) * dt);
-    }
-
-    pub fn minutes(&self) -> u16 {
-        ((self.angle * 1440. / TAU + 360. + 1e-8).floor() as u16) % 1440
-    }
-
-    pub fn moving(&self) -> bool {
-        self.moving
-    }
-
-    pub fn night(&self) -> bool {
-        self.angle >= PI
-    }
-
-    pub fn until_morning(&self) -> Option<f32> {
-        self.night()
-            .then(|| ((TAU + Self::at(DAWN_HOUR).angle - self.angle) * (DAY_SECONDS / TAU)) as f32)
-    }
-
-    pub fn wake(&mut self) {
-        self.angle = Self::at(DAWN_HOUR).angle;
-    }
-
-    /// The primary light is always above the horizon. Only the sign and
-    /// reference illuminance are static material data, never the moving angle.
-    pub fn orbit(&self) -> Vec2 {
-        Vec2::new(if self.night() { -1. } else { 1. }, lux::RAW_SUNLIGHT)
-    }
-}
-
-impl Default for SolarTime {
-    fn default() -> Self {
-        Self {
-            angle: 0.65,
-            moving: false,
-        }
-    }
-}
+mod calendar;
+pub use calendar::{SolarTime, update};
 
 // This axis is perpendicular to the entire orbit. World up would flip
 // the shadow basis by half a turn as the light passed through the zenith.
@@ -150,6 +75,7 @@ pub fn setup(
             volume: volume.0.clone(),
         }),
     ));
+    let initial_sun = sun_direction(solar.angle());
     commands.insert_resource(solar);
     commands.insert_resource(DirectionalLightShadowMap {
         size: settings.shadow_size(),
@@ -169,7 +95,7 @@ pub fn setup(
             intensity: 1.,
         },
         cascades(*settings),
-        body_transform(sun_direction(0.65)),
+        body_transform(initial_sun),
     ));
 }
 pub fn cascades(settings: Graphics) -> bevy::light::CascadeShadowConfig {
@@ -197,28 +123,6 @@ pub fn camera() -> impl Bundle {
     )
 }
 
-pub fn update(
-    controls: Res<crate::controls::Controls>,
-    time: Res<Time>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mut solar: ResMut<SolarTime>,
-    mut session: ResMut<crate::game::Session>,
-) {
-    use crate::controls::CommandKey::*;
-    if controls.tap(&keys, Sun) {
-        solar.moving = !solar.moving;
-        session.notify(if solar.moving {
-            "time.running"
-        } else {
-            "time.stopped"
-        });
-    }
-    let manual = f64::from(controls.down(&keys, Later)) - f64::from(controls.down(&keys, Earlier));
-    if solar.moving || manual != 0. {
-        solar.advance(time.delta_secs_f64(), manual);
-    }
-}
-
 // One shadow map set is shared by sun and moon. Direct illumination goes
 // to zero as they swap at the horizon, so shadows cannot flip abruptly.
 pub fn sync(
@@ -229,7 +133,7 @@ pub fn sync(
     if !solar.is_changed() {
         return;
     }
-    let sun = sun_direction(solar.angle as f32);
+    let sun = sun_direction(solar.angle());
     let primary = sun * solar.orbit().x;
     let (tf, body) = &mut *light;
     **tf = body_transform(primary);
@@ -249,47 +153,6 @@ pub fn sync(
 mod tests {
     use super::*;
     #[test]
-    fn solar_clock_wraps_both_ways_and_does_not_move_when_paused() {
-        for (h, m) in [
-            (0., 0),
-            (5.5, 330),
-            (6., 360),
-            (12., 720),
-            (18., 1080),
-            (23.75, 1425),
-        ] {
-            let solar = SolarTime::at(h);
-            assert!(solar.valid());
-            assert_eq!(solar.minutes(), m);
-            assert_eq!(solar.night(), !(6. ..18.).contains(&h));
-            assert_eq!(solar.until_morning().is_some(), solar.night());
-            let mut paused = solar.clone();
-            paused.advance(98., 0.);
-            assert_eq!(paused, solar);
-            let mut live = solar.clone();
-            live.moving = true;
-            live.advance(DAY_SECONDS, 0.);
-            assert_eq!(live.minutes(), m);
-            live.advance(1., 0.);
-            assert_eq!(live.minutes(), m + 1);
-        }
-        let mut time = SolarTime::at(6.);
-        time.advance(0.01, -1.);
-        assert!(time.night());
-        time.advance(0.02, 1.);
-        assert!(!time.night());
-        for angle in [f64::NAN, f64::INFINITY, TAU, -1.] {
-            assert!(
-                !SolarTime {
-                    angle,
-                    moving: false
-                }
-                .valid()
-            );
-        }
-    }
-
-    #[test]
     fn daylight_sync_hands_the_same_shadow_maps_to_the_moon() {
         let mut app = App::new();
         app.insert_resource(SolarTime::default())
@@ -308,7 +171,7 @@ mod tests {
             assert!(tf.rotation.is_finite());
             assert!(tf.back().y >= -0.00001);
             assert!(
-                (tf.back().as_vec3() * clock.orbit().x).distance(sun_direction(clock.angle as f32))
+                (tf.back().as_vec3() * clock.orbit().x).distance(sun_direction(clock.angle()))
                     < 0.0001
             );
             if (hour - 18.).abs() < 0.001 || (hour - 6.).abs() < 0.001 {
